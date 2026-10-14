@@ -1,0 +1,22 @@
+# 构建工具（便携，不进库）
+.tools/
+
+# 依赖与构建产物
+node_modules/
+dist/
+
+# 打包产物（归档到 releases/ 由人工管理，不随提交流通）
+*.fpk
+
+# 敏感配置（含令牌/密码，绝不入库）
+config.env
+.env
+*.local
+
+# 本地助手数据
+.workbuddy/
+
+# 系统垃圾
+.DS_Store
+Thumbs.db
+*.log
