@@ -102,7 +102,7 @@ func listContainers(sock string) ([]containerInfo, error) {
 	return out, nil
 }
 
-func listContainersHandler(sock string) gin.HandlerFunc {
+func listContainersHandler(sock string, store *Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		list, err := listContainers(sock)
 		if err != nil {
@@ -113,6 +113,14 @@ func listContainersHandler(sock string) gin.HandlerFunc {
 				"reason":     err.Error(),
 			})
 			return
+		}
+		// 标记已收录的容器（与 items.container_id 关联）
+		if adopted, aerr := store.AdoptedContainerIDs(ownerLocal); aerr == nil {
+			for i := range list {
+				if adopted[list[i].ID] {
+					list[i].Adopted = true
+				}
+			}
 		}
 		c.JSON(http.StatusOK, gin.H{"containers": list, "available": true})
 	}

@@ -1,11 +1,11 @@
 package main
 
-// KwinkGuide 服务端骨架（M0）
-// 权威副本：NAS 本地 SQLite；浏览器插件为可离线副本（同步引擎 M1 接入）
+// KwinkGuide 服务端（M1）
+// 权威副本：NAS 本地 SQLite；浏览器插件为可离线副本（同步引擎 M4 接入）。
 //
 // 运行形态：监听 Unix Socket（统一网关 app.sock），路由同时兼容
-「网关剥离开关」两种行为——中间件统一剥掉 GATEWAY_PREFIX 后再进路由，
-无论 fnOS 网关是否转发前缀，/api/* 与静态页都能命中。
+// 「网关剥离开关」两种行为——中间件统一剥掉 GATEWAY_PREFIX 后再进路由，
+// 无论 fnOS 网关是否转发前缀，/api/* 与静态页都能命中。
 
 import (
 	"context"
@@ -30,6 +30,7 @@ type config struct {
 	StaticDir     string // 前端构建产物目录
 	DockerSock    string // /var/run/docker.sock
 	DevPort       string // 本地开发端口（SOCKET_PATH 为空时启用）
+	DBPath        string // SQLite 文件路径
 }
 
 func loadConfig() config {
@@ -53,6 +54,7 @@ func loadConfig() config {
 	if cfg.DataDir == "" {
 		cfg.DataDir = "."
 	}
+	cfg.DBPath = filepath.Join(cfg.DataDir, "kwinkguide.db")
 	return cfg
 }
 
@@ -61,11 +63,12 @@ func main() {
 	log.SetFlags(log.LstdFlags | log.Lmsgprefix)
 	log.SetPrefix("kwinkguide ")
 
-	db, err := openDB(filepath.Join(cfg.DataDir, "kwinkguide.db"))
+	db, err := openDB(cfg.DBPath)
 	if err != nil {
 		log.Fatalf("open db: %v", err)
 	}
 	defer db.Close()
+	store := newStore(db)
 
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
@@ -88,7 +91,21 @@ func main() {
 		api.GET("/health", func(c *gin.Context) {
 			c.JSON(http.StatusOK, gin.H{"status": "ok", "service": "kwinkguide"})
 		})
-		api.GET("/containers", listContainersHandler(cfg.DockerSock))
+		// 公开：配对流程不需要令牌
+		api.POST("/pair/start", handlePairStart(store))
+		api.POST("/pair", handlePairRedeem(store))
+		// 需鉴权：令牌绑定设备 + 归属用户
+		auth := api.Group("")
+		auth.Use(authMiddleware(store))
+		{
+			auth.GET("/changes", handleChangesGet(store))
+			auth.POST("/changes", handleChangesPost(store))
+			auth.GET("/items", handleListItems(store))
+			auth.GET("/settings", handleSettingsGet(store))
+			auth.PUT("/settings", handleSettingsPut(store))
+			auth.GET("/containers", listContainersHandler(cfg.DockerSock, store))
+			auth.POST("/containers/:id/adopt", handleContainerAdopt(store, cfg.DockerSock))
+		}
 	}
 
 	// 静态资源（Vue 构建产物，M2 接入；M0 为占位页）
@@ -113,7 +130,6 @@ func main() {
 		if err != nil {
 			log.Fatalf("listen unix %s: %v", cfg.SocketPath, err)
 		}
-		// 网关进程需要读写权限
 		_ = os.Chmod(cfg.SocketPath, 0o660)
 		log.Printf("listening on unix socket %s (prefix %s)", cfg.SocketPath, cfg.GatewayPrefix)
 		go serve(server, ln)

@@ -19,7 +19,7 @@ desktop_applaunchname=kwinkguide.main
 ; Go 静态二进制无运行时依赖，不需要 install_dep_apps
 ; install_dep_apps=
 
-; 统一网关要求的最低系统版本（需在目标 NAS 真机核对后调整）
+; 统一网关最低系统版本；实测目标机 fnOS v1.2.0800（x86），统一网关在 1.1+ 已支持
 os_min_version=1.1.3100
 
 ; 常驻服务：显示启动/停止/状态
