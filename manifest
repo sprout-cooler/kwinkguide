@@ -8,8 +8,8 @@ maintainer_url=https://gitee.com/cool_fashion_palace_2514978304/kwink-guide
 distributor_url=https://gitee.com/cool_fashion_palace_2514978304/kwink-guide
 source=thirdparty
 
-; 含 Go 静态二进制 → x86 / arm 分别打包（构建脚本会改写本行后打包，不手改）
-; 本文件是 canonical 版本，默认 x86；arm 包由 scripts/build.sh 生成
+; 含 Go 静态二进制 → 仅 amd64（x86）；用户 2026-10-15 决定不做 arm/ARM
+; 本文件即最终打包配置，platform 固定 x86，无需构建脚本改写
 platform=x86
 
 desktop_uidir=ui

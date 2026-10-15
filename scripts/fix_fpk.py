@@ -4,7 +4,7 @@
 fnpack 在 Windows 上打包时无法设置 Unix 执行位，导致：
   - 顶层 cmd/* 生命周期脚本无 +x，fnOS 无法调用 start/stop/status
   - app.tgz 内的 Go 二进制 app/server/kwinkguide-server 无 +x，服务无法启动
-同时裁掉 x86 包里多余的 app/bin/*（双架构二进制，本包只发当前架构）。
+同时裁掉 app/bin/ 下的冗余构建产物（本包只发 app/server/kwinkguide-server，仅 amd64）。
 
 用法: python3 fix_fpk.py <input.fpk> [output.fpk]
 """
