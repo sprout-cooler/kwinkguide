@@ -1,0 +1,3 @@
+#!/bin/bash
+# cmd/config_init —— 配置变更前钩子
+exit 0

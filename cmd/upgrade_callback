@@ -1,0 +1,4 @@
+#!/bin/bash
+# cmd/upgrade_callback —— 升级后钩子
+mkdir -p "${TRIM_PKGVAR}" "${TRIM_PKGVAR}/data" 2>/dev/null || true
+exit 0

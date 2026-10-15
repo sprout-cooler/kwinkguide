@@ -29,6 +29,8 @@ status_app() {
 start_app() {
   if status_app; then return 0; fi
   log_msg "Starting kwinkguide..."
+  # 防御：确保二进制可执行（部分解包流程不保留 +x 位）
+  chmod +x "${APP_DIR}/kwinkguide-server" 2>/dev/null || true
   [ -x "${APP_DIR}/kwinkguide-server" ] || {
     echo "Missing binary: ${APP_DIR}/kwinkguide-server" > "${TRIM_TEMP_LOGFILE}"
     log_msg "ERROR missing binary ${APP_DIR}/kwinkguide-server"

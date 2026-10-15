@@ -1,0 +1,3 @@
+#!/bin/bash
+# cmd/upgrade_init —— 升级前钩子
+exit 0

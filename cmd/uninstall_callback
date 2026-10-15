@@ -1,0 +1,4 @@
+#!/bin/bash
+# cmd/uninstall_callback —— 卸载后钩子
+# 保留用户数据（TRIM_PKGVAR）不主动删除，避免误删导航/同步数据；如确需清理可在此 rm -rf
+exit 0

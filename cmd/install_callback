@@ -1,0 +1,5 @@
+#!/bin/bash
+# cmd/install_callback —— 文件就位后钩子
+# 确保运行期数据目录存在（SQLite / op_log / 配对态都落在这里）
+mkdir -p "${TRIM_PKGVAR}" "${TRIM_PKGVAR}/data" 2>/dev/null || true
+exit 0
