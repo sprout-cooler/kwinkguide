@@ -1,0 +1,35 @@
+appname=kwinkguide
+version=0.1.0
+display_name=KwinkGuide 导航
+desc=个人导航页 + Docker 容器自动识别 + 多端数据同步（NAS 权威副本）
+maintainer=sprout-cooler
+distributor=sprout-cooler
+maintainer_url=https://gitee.com/cool_fashion_palace_2514978304/kwink-guide
+distributor_url=https://gitee.com/cool_fashion_palace_2514978304/kwink-guide
+source=thirdparty
+
+; 含 Go 静态二进制 → x86 / arm 分别打包（构建脚本会改写本行后打包，不手改）
+; 本文件是 canonical 版本，默认 x86；arm 包由 scripts/build.sh 生成
+platform=x86
+
+desktop_uidir=ui
+; 必须与 app/ui/config 里的入口 ID 一致
+desktop_applaunchname=kwinkguide.main
+
+; Go 静态二进制无运行时依赖，不需要 install_dep_apps
+; install_dep_apps=
+
+; 统一网关要求的最低系统版本（需在目标 NAS 真机核对后调整）
+os_min_version=1.1.3100
+
+; 常驻服务：显示启动/停止/状态
+ctl_stop=true
+
+; 统一网关走 app.sock，不暴露独立端口
+; service_port=8080
+; checkport=true
+
+; 前端暂不调用 @trimjs/web-app JS SDK，不声明 micro_app
+; micro_app=true
+
+changelog=M0 骨架：服务可安装、可启动、可停止；健康检查与容器探测接口就绪

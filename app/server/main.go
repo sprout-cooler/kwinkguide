@@ -1,0 +1,150 @@
+package main
+
+// KwinkGuide 服务端骨架（M0）
+// 权威副本：NAS 本地 SQLite；浏览器插件为可离线副本（同步引擎 M1 接入）
+//
+// 运行形态：监听 Unix Socket（统一网关 app.sock），路由同时兼容
+「网关剥离开关」两种行为——中间件统一剥掉 GATEWAY_PREFIX 后再进路由，
+无论 fnOS 网关是否转发前缀，/api/* 与静态页都能命中。
+
+import (
+	"context"
+	"errors"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/gin-gonic/gin"
+)
+
+type config struct {
+	SocketPath    string // 统一网关 socket（TRIM_APPDEST/app.sock）
+	DataDir       string // TRIM_PKGVAR，SQLite 与日志落点
+	GatewayPrefix string // /app/kwinkguide
+	StaticDir     string // 前端构建产物目录
+	DockerSock    string // /var/run/docker.sock
+	DevPort       string // 本地开发端口（SOCKET_PATH 为空时启用）
+}
+
+func loadConfig() config {
+	cfg := config{
+		SocketPath:    os.Getenv("SOCKET_PATH"),
+		DataDir:       os.Getenv("DATA_DIR"),
+		GatewayPrefix: os.Getenv("GATEWAY_PREFIX"),
+		StaticDir:     os.Getenv("STATIC_DIR"),
+		DockerSock:    os.Getenv("DOCKER_SOCK"),
+		DevPort:       os.Getenv("DEV_PORT"),
+	}
+	if cfg.GatewayPrefix == "" {
+		cfg.GatewayPrefix = "/app/kwinkguide"
+	}
+	if cfg.DockerSock == "" {
+		cfg.DockerSock = "/var/run/docker.sock"
+	}
+	if cfg.StaticDir == "" {
+		cfg.StaticDir = "www"
+	}
+	if cfg.DataDir == "" {
+		cfg.DataDir = "."
+	}
+	return cfg
+}
+
+func main() {
+	cfg := loadConfig()
+	log.SetFlags(log.LstdFlags | log.Lmsgprefix)
+	log.SetPrefix("kwinkguide ")
+
+	db, err := openDB(filepath.Join(cfg.DataDir, "kwinkguide.db"))
+	if err != nil {
+		log.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	gin.SetMode(gin.ReleaseMode)
+	r := gin.New()
+	r.Use(gin.Recovery())
+
+	// 前缀归一化：兼容网关「转发带前缀」与「剥离开关」两种行为
+	r.Use(func(c *gin.Context) {
+		p := c.Request.URL.Path
+		if cfg.GatewayPrefix != "" && strings.HasPrefix(p, cfg.GatewayPrefix) {
+			c.Request.URL.Path = strings.TrimPrefix(p, cfg.GatewayPrefix)
+			if c.Request.URL.Path == "" {
+				c.Request.URL.Path = "/"
+			}
+		}
+		c.Next()
+	})
+
+	api := r.Group("/api")
+	{
+		api.GET("/health", func(c *gin.Context) {
+			c.JSON(http.StatusOK, gin.H{"status": "ok", "service": "kwinkguide"})
+		})
+		api.GET("/containers", listContainersHandler(cfg.DockerSock))
+	}
+
+	// 静态资源（Vue 构建产物，M2 接入；M0 为占位页）
+	r.NoRoute(func(c *gin.Context) {
+		path := c.Request.URL.Path
+		if path == "/" || !strings.Contains(filepath.Base(path), ".") {
+			c.File(filepath.Join(cfg.StaticDir, "index.html"))
+			return
+		}
+		c.File(filepath.Join(cfg.StaticDir, filepath.Clean(path)))
+	})
+
+	server := &http.Server{Handler: r}
+
+	if cfg.SocketPath != "" {
+		// 统一网关模式：Unix Socket
+		if err := os.MkdirAll(filepath.Dir(cfg.SocketPath), 0o755); err != nil {
+			log.Fatalf("mkdir socket dir: %v", err)
+		}
+		_ = os.Remove(cfg.SocketPath)
+		ln, err := net.Listen("unix", cfg.SocketPath)
+		if err != nil {
+			log.Fatalf("listen unix %s: %v", cfg.SocketPath, err)
+		}
+		// 网关进程需要读写权限
+		_ = os.Chmod(cfg.SocketPath, 0o660)
+		log.Printf("listening on unix socket %s (prefix %s)", cfg.SocketPath, cfg.GatewayPrefix)
+		go serve(server, ln)
+	} else {
+		// 本地开发模式：TCP
+		addr := ":" + cfg.DevPort
+		if cfg.DevPort == "" {
+			addr = ":8080"
+		}
+		ln, err := net.Listen("tcp", addr)
+		if err != nil {
+			log.Fatalf("listen tcp %s: %v", addr, err)
+		}
+		log.Printf("dev mode listening on %s", addr)
+		go serve(server, ln)
+	}
+
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGTERM, syscall.SIGINT)
+	<-quit
+	log.Printf("shutting down...")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := server.Shutdown(ctx); err != nil {
+		log.Printf("shutdown: %v", err)
+	}
+}
+
+func serve(server *http.Server, ln net.Listener) {
+	if err := server.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Fatalf("serve: %v", err)
+	}
+}

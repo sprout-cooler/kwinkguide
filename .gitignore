@@ -5,6 +5,10 @@
 node_modules/
 dist/
 
+# Go 构建产物（交叉编译输出，不入库）
+/app/server/kwinkguide-server
+/app/server/kwinkguide-server.exe
+
 # 打包产物（归档到 releases/ 由人工管理，不随提交流通）
 *.fpk
 

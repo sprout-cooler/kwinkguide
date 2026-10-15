@@ -1,0 +1,75 @@
+#!/bin/bash
+# cmd/main —— KwinkGuide Native 常驻服务启停脚本
+# 退出码：start/stop 0=成功 1=失败；status 0=运行中 3=未运行
+# 幂等：安装/升级/配置都可能重跑，所有动作可重复执行
+
+LOG_FILE="${TRIM_PKGVAR}/app.log"
+PID_FILE="${TRIM_PKGVAR}/app.pid"
+
+APP_DIR="${TRIM_APPDEST}/server"
+SOCKET_PATH="${TRIM_APPDEST}/app.sock"
+GATEWAY_PREFIX="/app/kwinkguide"
+DOCKER_SOCK="/var/run/docker.sock"
+
+mkdir -p "${TRIM_PKGVAR}"
+
+log_msg() { echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "$LOG_FILE"; }
+check_process() { kill -0 "$1" 2>/dev/null; }
+
+status_app() {
+  if [ -f "$PID_FILE" ]; then
+    local pid
+    pid="$(head -n 1 "$PID_FILE" | tr -d '[:space:]')"
+    if [ -n "$pid" ] && check_process "$pid"; then return 0; fi
+    rm -f "$PID_FILE"
+  fi
+  return 1
+}
+
+start_app() {
+  if status_app; then return 0; fi
+  log_msg "Starting kwinkguide..."
+  [ -x "${APP_DIR}/kwinkguide-server" ] || {
+    echo "Missing binary: ${APP_DIR}/kwinkguide-server" > "${TRIM_TEMP_LOGFILE}"
+    log_msg "ERROR missing binary ${APP_DIR}/kwinkguide-server"
+    exit 1
+  }
+  rm -f "${SOCKET_PATH}"
+
+  # 环境变量全部经 cmd/main 注入，服务端不猜路径
+  DATA_DIR="${TRIM_PKGVAR}" \
+  SOCKET_PATH="${SOCKET_PATH}" \
+  GATEWAY_PREFIX="${GATEWAY_PREFIX}" \
+  STATIC_DIR="${APP_DIR}/../www" \
+  DOCKER_SOCK="${DOCKER_SOCK}" \
+  TRIM_APPDEST="${TRIM_APPDEST}" \
+  TRIM_PKGETC="${TRIM_PKGETC}" \
+    "${APP_DIR}/kwinkguide-server" >> "$LOG_FILE" 2>&1 &
+
+  echo "$!" > "$PID_FILE"
+  log_msg "Started pid=$(cat "$PID_FILE")"
+}
+
+stop_app() {
+  log_msg "Stopping kwinkguide..."
+  [ ! -f "$PID_FILE" ] && return 0
+  local pid
+  pid="$(head -n 1 "$PID_FILE" | tr -d '[:space:]')"
+  if [ -z "$pid" ] || ! check_process "$pid"; then rm -f "$PID_FILE"; return 0; fi
+
+  kill -TERM "$pid" 2>> "$LOG_FILE" || true
+  local count=0
+  while check_process "$pid" && [ "$count" -lt 10 ]; do sleep 1; count=$((count + 1)); done
+  if check_process "$pid"; then kill -KILL "$pid" 2>> "$LOG_FILE" || true; fi
+
+  rm -f "$PID_FILE"
+  rm -f "${SOCKET_PATH}"
+  log_msg "Stopped"
+}
+
+case "$1" in
+  start) start_app ;;
+  stop) stop_app ;;
+  status) if status_app; then exit 0; fi; exit 3 ;;
+  *) echo "Unknown command: $1" > "${TRIM_TEMP_LOGFILE}"; exit 1 ;;
+esac
