@@ -1,41 +1,77 @@
-// 同步核心（SW 与扩展页面共用）：配对 / 拉取 / 推送 / 离线脏行重试。
-// 通道与服务端 M1 完全一致：GET /api/changes 游标拉取、POST /api/changes 推送（LWW）。
+// 同步核心（SW 与扩展页面共用）：账号授权登录 / 配对码 / 拉取 / 推送 / 离线脏行重试。
+//
+// 双入口（借鉴 fnosvault 真机验证方案）：
+//  - 设备直连端口（推荐）：http://<NAS-IP>:39231/api/...，Bearer-only，
+//    与 NAS 网页登录态无关（统一网关对 /app/* 每个请求都校验登录态，插件必须绕行）。
+//  - 统一网关：仅授权流程（grant.html 依赖 fnOS 登录态）与 Web 页面使用。
 
 import { uuidV7 } from './uuid.js'
 import * as db from './db.js'
 
 export const GATEWAY_PREFIX = '/app/kwinkguide'
+export const DEFAULT_DEVICE_PORT = 39231
 export function nowISO() { return new Date().toISOString() }
 
 export async function getConfig() {
-  const { nasOrigin = '', auth = null, cursor = 0, lastSync = '' } =
-    await chrome.storage.local.get(['nasOrigin', 'auth', 'cursor', 'lastSync'])
-  return { nasOrigin, auth, cursor, lastSync }
+  const { nasOrigin = '', gatewayBase = '', auth = null, cursor = 0, lastSync = '' } =
+    await chrome.storage.local.get(['nasOrigin', 'gatewayBase', 'auth', 'cursor', 'lastSync'])
+  return { nasOrigin, gatewayBase, auth, cursor, lastSync }
 }
 
-function apiBase(origin) {
-  return origin.replace(/\/+$/, '') + GATEWAY_PREFIX
+// ---- NAS 地址解析与探测 ----
+
+// 把用户输入的 NAS 网页地址归一化：{origin, appBase}
+export function normalizeGateway(raw) {
+  let s = String(raw || '').trim()
+  if (!s) return null
+  if (!/^https?:\/\//i.test(s)) s = 'http://' + s
+  let u
+  try { u = new URL(s) } catch { return null }
+  const origin = u.origin
+  const appBase = origin + GATEWAY_PREFIX
+  return { origin, appBase }
 }
 
-async function req(path, opts = {}, retried = false) {
-  const { nasOrigin, auth } = await getConfig()
-  if (!nasOrigin || !auth || !auth.token) throw new Error('未配置 NAS 地址或尚未配对')
-  const headers = { ...(opts.headers || {}) }
-  headers.Authorization = 'Bearer ' + auth.token
-  if (opts.body) headers['Content-Type'] = 'application/json'
-  const res = await fetch(apiBase(nasOrigin) + path, { ...opts, headers })
-  if (res.status === 401 && !retried) throw new Error('令牌已失效，请在设置页重新配对')
-  if (!res.ok) {
-    let msg = 'HTTP ' + res.status
-    try { const j = await res.json(); if (j.error) msg = j.error } catch { /* ignore */ }
-    throw new Error(msg)
+// 网关地址 → 设备直连候选（host 相同、端口 39231/注入端口）
+export function deviceCandidates(gwOrigin, devicePort) {
+  const host = new URL(gwOrigin).hostname
+  const list = []
+  if (devicePort) list.push(`http://${host}:${devicePort}`)
+  list.push(`http://${host}:${DEFAULT_DEVICE_PORT}`)
+  return [...new Set(list)]
+}
+
+// 探测设备直连地址：/api/health 返回 JSON 且 status=ok 即可达
+export async function probeDevice(candidates) {
+  for (const base of candidates) {
+    try {
+      const ctrl = new AbortController()
+      const timer = setTimeout(() => ctrl.abort(), 3000)
+      const res = await fetch(base + '/api/health', { signal: ctrl.signal })
+      clearTimeout(timer)
+      const ct = res.headers.get('content-type') || ''
+      if (!res.ok || !ct.includes('json')) continue
+      const data = await res.json().catch(() => null)
+      if (data && data.status === 'ok') return base
+    } catch { /* 下一个候选 */ }
   }
-  return res.json()
+  return ''
 }
 
-// 配对：code 来自 Web 端「设置 → 生成配对码」
+// 动态申请站点权限：Chrome 走 optional_host_permissions；
+// Firefox MV3 的 host_permissions 本身即"可选"，同样用 permissions.request 授予。
+export async function ensureOriginPermission(origin) {
+  const u = new URL(origin).origin + '/*'
+  const api = globalThis.browser ?? chrome
+  const has = await api.permissions.contains({ origins: [u] })
+  if (has) return true
+  return api.permissions.request({ origins: [u] })
+}
+
+// ---- 配对（方式二：Web 端 6 位配对码，设备端口直连兑换） ----
+
 export async function pair(origin, code, name) {
-  const r = await fetch(apiBase(origin) + '/api/pair', {
+  const r = await fetch(origin.replace(/\/+$/, '') + '/api/pair', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ code, name: name || 'ext' }),
@@ -46,26 +82,146 @@ export async function pair(origin, code, name) {
     throw new Error(msg)
   }
   const data = await r.json()
-  await chrome.storage.local.set({ nasOrigin: origin.replace(/\/+$/, ''), auth: data, cursor: 0 })
+  await chrome.storage.local.set({
+    nasOrigin: origin.replace(/\/+$/, ''),
+    gatewayBase: '',
+    auth: { device_id: data.device_id, token: data.token },
+    cursor: 0,
+  })
   return data
 }
 
 export async function unpair() {
-  await chrome.storage.local.remove(['nasOrigin', 'auth', 'cursor', 'lastSync'])
+  await chrome.storage.local.remove(['nasOrigin', 'gatewayBase', 'auth', 'cursor', 'lastSync'])
 }
 
 export function isConfigured() {
   return getConfig().then((c) => !!(c.nasOrigin && c.auth))
 }
 
-// 动态申请 NAS 站点权限：Chrome 走 optional_host_permissions；
-// Firefox MV3 的 host_permissions 本身即"可选"，同样用 permissions.request 授予。
-export async function ensureOriginPermission(origin) {
-  const u = new URL(origin).origin + '/*'
-  const api = globalThis.browser ?? chrome
-  const has = await api.permissions.contains({ origins: [u] })
-  if (has) return true
-  return api.permissions.request({ origins: [u] })
+// ---- 「NAS 账号授权登录」（方式一，推荐）：identity.launchWebAuthFlow + grant/mint ----
+
+function identityApi() {
+  return globalThis.browser?.identity ?? chrome.identity
+}
+function getRedirectURL() {
+  return identityApi().getRedirectURL()
+}
+function launchWebAuthFlow(opts) {
+  if (globalThis.browser?.identity) return globalThis.browser.identity.launchWebAuthFlow(opts) // FF: Promise
+  return new Promise((resolve, reject) => {
+    chrome.identity.launchWebAuthFlow(opts, (url) => {
+      const e = chrome.runtime.lastError
+      e ? reject(new Error(e.message)) : resolve(url)
+    })
+  })
+}
+function platformName() {
+  if (globalThis.browser?.identity && globalThis.browser) {
+    // Firefox 与 Chromium 都可能暴露 browser（FF 原生）；以 UA 细分
+  }
+  if (/Firefox\//.test(navigator.userAgent || '')) return 'firefox'
+  if (/Edg\//.test(navigator.userAgent || '')) return 'edge'
+  return 'chrome'
+}
+
+/**
+ * 账号授权编排：预申请权限（用户手势内）→ launchWebAuthFlow 打开 grant.html
+ * → 登录 fnOS + 点授权 → mint 签发设备令牌（fragment 回传）→ 探测设备直连地址。
+ * 令牌先落盘再探测；探测失败不清令牌（调用方引导手动补地址 + 重新检查）。
+ */
+export async function accountAuth(gatewayInput, deviceName) {
+  const gw = normalizeGateway(gatewayInput)
+  if (!gw) throw new Error('NAS 地址格式不正确')
+  const idApi = identityApi()
+  if (!idApi) throw new Error('当前浏览器不支持扩展授权窗口，请改用配对码方式')
+
+  // 1) 预申请权限：授权窗口返回后手势可能已失效，必须在 launchWebAuthFlow 之前
+  const candidates = deviceCandidates(gw.origin, DEFAULT_DEVICE_PORT)
+  for (const base of [gw.origin, ...candidates]) {
+    try { await ensureOriginPermission(base) } catch { /* 单个候选被拒不阻断，可手动补 */ }
+  }
+
+  // 2) 打开授权窗口
+  const redirectUri = getRedirectURL()
+  const state = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
+  const qs = new URLSearchParams({
+    device_id: uuidV7(),
+    device_name: deviceName || '浏览器插件',
+    platform: platformName(),
+    redirect_uri: redirectUri,
+    state,
+  })
+  const finalUrl = await launchWebAuthFlow({ url: `${gw.appBase}/grant.html?${qs}`, interactive: true })
+  if (!finalUrl) throw new Error('授权窗口被关闭，未完成授权')
+
+  // 3) 解析 fragment（#后，不进服务端日志）
+  const resp = new URLSearchParams(String(finalUrl).replace(/^[^#]*#?/, ''))
+  if (resp.get('error') === 'access_denied') throw new Error('你在授权页选择了「拒绝」')
+  if (resp.get('state') !== state) throw new Error('授权回调 state 校验失败，请重试')
+  const token = resp.get('access_token') || ''
+  if (!token) throw new Error('授权回调中没有设备令牌，请重试')
+
+  // 4) 令牌先落盘（只出现这一次）；地址探测失败也不清令牌
+  const devicePort = resp.get('device_port') || String(DEFAULT_DEVICE_PORT)
+  const auth = {
+    device_id: resp.get('device_id') || '',
+    token,
+    username: resp.get('username') || '',
+  }
+  const picked = await probeDevice(deviceCandidates(gw.origin, devicePort))
+  await chrome.storage.local.set({
+    nasOrigin: picked || '',
+    gatewayBase: gw.appBase,
+    auth,
+    cursor: 0,
+  })
+  return { picked, candidates: deviceCandidates(gw.origin, devicePort), username: auth.username }
+}
+
+// 授权后「重新检查」：重试设备直连候选，成功则补全 nasOrigin
+export async function recheckDevice() {
+  const { gatewayBase, auth } = await getConfig()
+  if (!auth) throw new Error('尚未授权或配对')
+  let gwOrigin = ''
+  if (gatewayBase) {
+    try { gwOrigin = new URL(gatewayBase).origin } catch { gwOrigin = '' }
+  }
+  const candidates = gwOrigin ? deviceCandidates(gwOrigin, DEFAULT_DEVICE_PORT) : []
+  const picked = await probeDevice(candidates)
+  if (picked) await chrome.storage.local.set({ nasOrigin: picked })
+  return picked
+}
+
+// ---- 请求封装（设备直连，Bearer-only）----
+// 响应解析：先读文本再 JSON.parse；2xx 非 JSON（如误配到网关收到登录页 HTML）
+// 抛带操作指引的 BAD_RESPONSE，永远不允许把 null 当数据返回。
+
+async function req(path, opts = {}, retried = false) {
+  const { nasOrigin, auth } = await getConfig()
+  if (!nasOrigin || !auth || !auth.token) throw new Error('未连接 NAS（请完成账号授权或配对）')
+  const headers = { ...(opts.headers || {}) }
+  headers.Authorization = 'Bearer ' + auth.token
+  if (opts.body) headers['Content-Type'] = 'application/json'
+  const res = await fetch(nasOrigin.replace(/\/+$/, '') + path, { ...opts, headers })
+  if (res.status === 401 && !retried) throw new Error('设备令牌已失效，请重新授权或配对')
+  const text = await res.text()
+  let data = null
+  try { data = JSON.parse(text) } catch { data = null }
+  if (!res.ok) {
+    let msg = (data && data.error) || `HTTP ${res.status}`
+    if (!data && /^\s*</.test(text)) msg = '返回了网页而不是接口数据（地址可能配成了网关入口），请检查设备直连地址'
+    const err = new Error(msg)
+    err.code = !data ? 'BAD_RESPONSE' : 'HTTP_ERROR'
+    err.status = res.status
+    throw err
+  }
+  if (data === null) {
+    const err = new Error('NAS 返回了无法解析的响应')
+    err.code = 'BAD_RESPONSE'
+    throw err
+  }
+  return data
 }
 
 // ---- 拉取：按 seq 游标增量应用到本地库 ----
@@ -151,13 +307,15 @@ export async function localUpsert(fields) {
   const prev = fields.id ? await db.getItem(fields.id) : null
   const row = {
     id: fields.id || uuidV7(),
-    type: 'link',
-    title: fields.title || '',
-    url: fields.url || '',
-    icon: fields.icon || '',
-    group_id: '',
-    pos: fields.pos != null ? fields.pos : 0,
-    container_id: '',
+    type: fields.type || prev?.type || 'link',
+    title: fields.title ?? prev?.title ?? '',
+    url: fields.url ?? prev?.url ?? '',
+    lan_url: fields.lan_url ?? prev?.lan_url ?? '',
+    wan_url: fields.wan_url ?? prev?.wan_url ?? '',
+    icon: fields.icon ?? prev?.icon ?? '',
+    group_id: fields.group_id ?? prev?.group_id ?? '',
+    pos: fields.pos != null ? fields.pos : (prev?.pos ?? 0),
+    container_id: fields.container_id ?? prev?.container_id ?? '',
     rev: prev ? prev.rev || 0 : 0,
     updated_at: nowISO(),
     deleted: 0,

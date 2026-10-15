@@ -52,35 +52,42 @@
   }
 
   // src/shared/sync.js
-  var GATEWAY_PREFIX = "/app/kwinkguide";
   function nowISO() {
     return (/* @__PURE__ */ new Date()).toISOString();
   }
   async function getConfig() {
-    const { nasOrigin = "", auth = null, cursor = 0, lastSync = "" } = await chrome.storage.local.get(["nasOrigin", "auth", "cursor", "lastSync"]);
-    return { nasOrigin, auth, cursor, lastSync };
-  }
-  function apiBase(origin) {
-    return origin.replace(/\/+$/, "") + GATEWAY_PREFIX;
+    const { nasOrigin = "", gatewayBase = "", auth = null, cursor = 0, lastSync = "" } = await chrome.storage.local.get(["nasOrigin", "gatewayBase", "auth", "cursor", "lastSync"]);
+    return { nasOrigin, gatewayBase, auth, cursor, lastSync };
   }
   async function req2(path, opts = {}, retried = false) {
     const { nasOrigin, auth } = await getConfig();
-    if (!nasOrigin || !auth || !auth.token) throw new Error("\u672A\u914D\u7F6E NAS \u5730\u5740\u6216\u5C1A\u672A\u914D\u5BF9");
+    if (!nasOrigin || !auth || !auth.token) throw new Error("\u672A\u8FDE\u63A5 NAS\uFF08\u8BF7\u5B8C\u6210\u8D26\u53F7\u6388\u6743\u6216\u914D\u5BF9\uFF09");
     const headers = { ...opts.headers || {} };
     headers.Authorization = "Bearer " + auth.token;
     if (opts.body) headers["Content-Type"] = "application/json";
-    const res = await fetch(apiBase(nasOrigin) + path, { ...opts, headers });
-    if (res.status === 401 && !retried) throw new Error("\u4EE4\u724C\u5DF2\u5931\u6548\uFF0C\u8BF7\u5728\u8BBE\u7F6E\u9875\u91CD\u65B0\u914D\u5BF9");
-    if (!res.ok) {
-      let msg = "HTTP " + res.status;
-      try {
-        const j = await res.json();
-        if (j.error) msg = j.error;
-      } catch {
-      }
-      throw new Error(msg);
+    const res = await fetch(nasOrigin.replace(/\/+$/, "") + path, { ...opts, headers });
+    if (res.status === 401 && !retried) throw new Error("\u8BBE\u5907\u4EE4\u724C\u5DF2\u5931\u6548\uFF0C\u8BF7\u91CD\u65B0\u6388\u6743\u6216\u914D\u5BF9");
+    const text = await res.text();
+    let data = null;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = null;
     }
-    return res.json();
+    if (!res.ok) {
+      let msg = data && data.error || `HTTP ${res.status}`;
+      if (!data && /^\s*</.test(text)) msg = "\u8FD4\u56DE\u4E86\u7F51\u9875\u800C\u4E0D\u662F\u63A5\u53E3\u6570\u636E\uFF08\u5730\u5740\u53EF\u80FD\u914D\u6210\u4E86\u7F51\u5173\u5165\u53E3\uFF09\uFF0C\u8BF7\u68C0\u67E5\u8BBE\u5907\u76F4\u8FDE\u5730\u5740";
+      const err = new Error(msg);
+      err.code = !data ? "BAD_RESPONSE" : "HTTP_ERROR";
+      err.status = res.status;
+      throw err;
+    }
+    if (data === null) {
+      const err = new Error("NAS \u8FD4\u56DE\u4E86\u65E0\u6CD5\u89E3\u6790\u7684\u54CD\u5E94");
+      err.code = "BAD_RESPONSE";
+      throw err;
+    }
+    return data;
   }
   async function pullNow() {
     const { auth } = await getConfig();

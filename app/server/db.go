@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -394,6 +395,34 @@ func (s *Store) RedeemPairing(code, name string) (deviceID, token string, err er
 	}
 	_, _ = s.db.Exec("DELETE FROM pairings WHERE code=?", code)
 	return deviceID, token, nil
+}
+
+// GrantDevice 以 device_id 为主键签发/刷新设备令牌（「NAS 账号授权登录」通道）。
+// 与配对码通道殊途同归：都落到 devices 表，令牌存哈希。
+func (s *Store) GrantDevice(owner, deviceID, name, platform string) (token, finalID string, err error) {
+	id := strings.TrimSpace(deviceID)
+	if id == "" {
+		id = uuidV7()
+	}
+	if len(id) > 128 {
+		id = id[:128]
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = "浏览器插件"
+	}
+	token = randToken()
+	hash := sha256Hex(token)
+	now := time.Now().UTC().Format(time.RFC3339)
+	_, err = s.db.Exec(`
+		INSERT INTO devices (device_id, owner_uid, name, token_hash, last_seen, min_cursor) VALUES (?,?,?,?,?,0)
+		ON CONFLICT(device_id) DO UPDATE SET
+			owner_uid=excluded.owner_uid, name=excluded.name, token_hash=excluded.token_hash, last_seen=excluded.last_seen`,
+		id, owner, name, hash, now)
+	if err != nil {
+		return "", "", err
+	}
+	return token, id, nil
 }
 
 // DeviceOwner 校验令牌并返回归属用户。

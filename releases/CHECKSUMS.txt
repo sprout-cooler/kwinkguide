@@ -11,3 +11,7 @@ b335f2d9e6cbb2f7257a7cc1e5540dd86734c3ee1d53638769dac74718aafe2f  kwinkguide_0.3
 51145273bd0f3f2f455237c69229dc54ff579e9794b50c6fa6445dccd4a66318  kwinkguide-ext-0.4.1-edge.zip  version=0.4.1 date=2026-10-16 00:42:53 git=7f006ee (插件三端交付)
 375631ad50c1d6c4dc20a8c66a4849b7c50354cd3e2e954a8b6f557ec08f4250  kwinkguide-ext-0.4.1-firefox.zip  version=0.4.1 date=2026-10-16 00:42:54 git=7f006ee (插件三端交付)
 1d6add2be7dad05b3b115a6f7af9e8ad6e2c3227de2bce58a20588dc5e5a71d7  kwinkguide_0.3.9_x86_20261016.fpk  version=0.3.9 date=2026-10-16 00:49:33 git=7f006ee
+4155b8f18fa864d65168411e247eef803223f8ec835e202fa458244d50f9afd3  kwinkguide_0.4.0_x86_20261016.fpk  version=0.4.0 date=2026-10-16 01:48:46 git=75f9eba
+f01c5822f928239d5471b0a33ae4a267604b6676f866223e15a1be8129cf4bb5  kwinkguide-ext-0.4.2-chrome.zip  version=0.4.2 date=2026-10-16 01:49:07 git=75f9eba (插件三端交付·账号授权)
+f01c5822f928239d5471b0a33ae4a267604b6676f866223e15a1be8129cf4bb5  kwinkguide-ext-0.4.2-edge.zip  version=0.4.2 date=2026-10-16 01:49:09 git=75f9eba (插件三端交付·账号授权)
+9c1769361abeee9bce73fb50e3448a76af7bbf4d76866a1868c3713a784e75fe  kwinkguide-ext-0.4.2-firefox.zip  version=0.4.2 date=2026-10-16 01:49:11 git=75f9eba (插件三端交付·账号授权)

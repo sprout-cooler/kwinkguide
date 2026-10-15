@@ -1,10 +1,17 @@
 <script setup>
-// 扩展设置页：NAS 地址 + 配对码配对、同步状态、手动同步、解除配对
+// 扩展设置页：方式一「NAS 账号授权登录」（推荐）/ 方式二「配对码」；设备直连地址管理。
 import { ref, onMounted } from 'vue'
-import { pair, unpair, syncNow, getConfig, isConfigured, ensureOriginPermission } from '../shared/sync.js'
+import {
+  pair, unpair, syncNow, getConfig, isConfigured,
+  accountAuth, recheckDevice,
+} from '../shared/sync.js'
 
-const origin = ref('')
-const code = ref('')
+const gwInput = ref('')        // 方式一：NAS 网页地址
+const deviceName = ref('')     // 设备名
+const origin = ref('')         // 方式二：设备直连地址（或网关地址）
+const code = ref('')           // 方式二：6 位配对码
+const manualOrigin = ref('')   // 手动补地址（授权成功但探测失败时）
+
 const auth = ref(null)
 const cursor = ref(0)
 const lastSync = ref('')
@@ -16,39 +23,86 @@ const msgOk = ref(false)
 function say(text, ok = false) {
   msg.value = text
   msgOk.value = ok
-  setTimeout(() => { if (msg.value === text) msg.value = '' }, 6000)
+  setTimeout(() => { if (msg.value === text) msg.value = '' }, 8000)
 }
 
 async function load() {
   const c = await getConfig()
+  try { gwInput.value = c.gatewayBase ? new URL(c.gatewayBase).origin : gwInput.value } catch { /* keep */ }
   origin.value = c.nasOrigin || origin.value
+  manualOrigin.value = c.nasOrigin || manualOrigin.value
   auth.value = c.auth
   cursor.value = c.cursor
   lastSync.value = c.lastSync
   paired.value = await isConfigured()
 }
 
+// ---- 方式一：NAS 账号授权登录 ----
+async function doAccountAuth() {
+  msg.value = ''
+  busy.value = true
+  try {
+    const name = (deviceName.value || '').trim() || '浏览器插件'
+    const r = await accountAuth(gwInput.value, name)
+    await load()
+    if (r.picked) {
+      say(`授权成功（${r.username || '已登录'}），已连通 ${r.picked}`, true)
+      await syncNow()
+      await load()
+    } else {
+      say('✅ NAS 账号已授权成功，但暂时连不上设备直连地址（39231）。请在下方「直连地址」手动填写后点「重新检查」', true)
+    }
+  } catch (e) {
+    say('❌ ' + (e.message || String(e)))
+  }
+  busy.value = false
+}
+
+// ---- 方式二：配对码 ----
 async function doPair() {
   msg.value = ''
   const o = (origin.value || '').trim()
   const c = (code.value || '').trim()
   if (!o || !c) { say('请填写 NAS 地址与 6 位配对码'); return }
-  // 权限申请必须在用户手势内最先执行（Chrome/Firefox 均为运行时授权）
+  // 权限申请必须在用户手势内最先执行
   let granted = false
   try { granted = await ensureOriginPermission(o) } catch (e) { say('权限申请失败：' + (e.message || e)); return }
   if (!granted) { say('未授予该站点的访问权限，无法同步'); return }
   busy.value = true
   try {
-    const name = 'ext-' + (navigator.userAgent.includes('Firefox') ? 'firefox' : 'chromium') + '-' + Math.random().toString(36).slice(2, 5)
-    const d = await pair(o, c, name)
-    auth.value = d
+    const name = (deviceName.value || '').trim() || '浏览器插件'
+    await pair(o, c, name)
     say('配对成功，正在首次同步…', true)
     await syncNow()
     await load()
     code.value = ''
     say('配对完成，数据已同步', true)
   } catch (e) {
-    say(e.message || String(e))
+    say('❌ ' + (e.message || String(e)))
+  }
+  busy.value = false
+}
+
+// ---- 直连地址管理（授权成功但探测失败时手动补地址 + 重新检查） ----
+async function doRecheck() {
+  busy.value = true
+  try {
+    const manual = (manualOrigin.value || '').trim()
+    if (manual) {
+      await chrome.storage.local.set({ nasOrigin: manual.replace(/\/+$/, '') })
+    }
+    const picked = await recheckDevice()
+    await load()
+    const finalOrigin = picked || manual
+    if (finalOrigin) {
+      say(`✅ 已连通 ${finalOrigin}`, true)
+      await syncNow()
+      await load()
+    } else {
+      say('❌ 仍未连通。请确认 NAS 防火墙放行 39231 端口，或填写正确地址')
+    }
+  } catch (e) {
+    say('❌ ' + (e.message || String(e)))
   }
   busy.value = false
 }
@@ -62,13 +116,13 @@ async function doSync() {
     const l = r.pull && r.pull.error ? `拉取失败(${r.pull.error})` : `拉取 ${r.pull?.applied ?? 0} 条`
     say(`${p}，${l}`, !r.push?.error && !r.pull?.error)
   } catch (e) {
-    say(e.message || String(e))
+    say('❌ ' + (e.message || String(e)))
   }
   busy.value = false
 }
 
 async function doUnpair() {
-  if (!window.confirm('清除本机配对信息？NAS 端设备记录不会自动吊销。')) return
+  if (!window.confirm('清除本机配对/授权信息？NAS 端设备记录不会自动吊销。')) return
   await unpair()
   await load()
   say('已清除', true)
@@ -81,37 +135,70 @@ onMounted(load)
   <div class="wrap">
     <h1>KwinkGuide 扩展设置</h1>
 
-    <section class="card">
-      <div class="sec-title">连接 NAS</div>
-      <template v-if="!paired">
-        <label class="field"><span>NAS 地址（fnOS 门户，含端口）</span>
-          <input v-model="origin" type="text" placeholder="例如：http://192.168.31.204:5666" />
+    <!-- 已连接：状态卡 -->
+    <section v-if="paired" class="card">
+      <div class="sec-title">连接状态</div>
+      <div class="kv"><span>直连地址</span><b class="mono">{{ origin || '未连通' }}</b></div>
+      <div class="kv"><span>账号</span><b>{{ auth?.username || '—' }}</b></div>
+      <div class="kv"><span>设备 ID</span><b class="mono">{{ auth?.device_id?.slice(0, 18) }}…</b></div>
+      <div class="kv"><span>同步游标</span><b class="mono">{{ cursor }}</b></div>
+      <div class="kv"><span>上次同步</span><b>{{ lastSync ? new Date(lastSync).toLocaleString() : '—' }}</b></div>
+      <div class="row-btns">
+        <button class="btn primary" :disabled="busy" @click="doSync">{{ busy ? '同步中…' : '立即同步' }}</button>
+        <button class="btn" @click="doUnpair">清除本机授权</button>
+      </div>
+      <p v-if="msg" class="msg" :class="{ ok: msgOk }">{{ msg }}</p>
+    </section>
+
+    <!-- 未连接：两种方式 -->
+    <template v-if="!paired">
+      <section class="card">
+        <div class="sec-title">方式一：NAS 账号授权登录（推荐）</div>
+        <label class="field"><span>NAS 网页地址（fnOS 门户，含端口）</span>
+          <input v-model="gwInput" type="text" placeholder="例如：http://192.168.31.204:5666" />
+        </label>
+        <label class="field"><span>设备名称（可选）</span>
+          <input v-model="deviceName" type="text" placeholder="例如：我的 Chrome" />
+        </label>
+        <button class="btn primary" :disabled="busy" @click="doAccountAuth">
+          {{ busy ? '处理中…' : '使用飞牛账号授权' }}
+        </button>
+        <p class="dim">
+          弹出窗口中登录飞牛 NAS 账号并点「授权」，即可获得本机设备令牌——无需配对码。
+        </p>
+      </section>
+
+      <section class="card">
+        <div class="sec-title">方式二：配对码</div>
+        <label class="field"><span>NAS 设备直连地址（或网关地址）</span>
+          <input v-model="origin" type="text" placeholder="例如：http://192.168.31.204:39231" />
         </label>
         <label class="field"><span>6 位配对码（Web 端 KwinkGuide → 设置 → 生成配对码）</span>
           <input v-model="code" type="text" inputmode="numeric" maxlength="6" placeholder="000000" />
         </label>
-        <button class="btn primary" :disabled="busy" @click="doPair">{{ busy ? '配对中…' : '配对' }}</button>
-        <p class="dim">配对码 10 分钟内有效。配对后本机获得独立设备令牌，数据与 NAS 及其他设备双向同步。</p>
-      </template>
-      <template v-else>
-        <div class="kv"><span>NAS</span><b class="mono">{{ origin }}</b></div>
-        <div class="kv"><span>设备 ID</span><b class="mono">{{ auth?.device_id?.slice(0, 18) }}…</b></div>
-        <div class="kv"><span>同步游标</span><b class="mono">{{ cursor }}</b></div>
-        <div class="kv"><span>上次同步</span><b>{{ lastSync ? new Date(lastSync).toLocaleString() : '—' }}</b></div>
-        <div class="row-btns">
-          <button class="btn primary" :disabled="busy" @click="doSync">{{ busy ? '同步中…' : '立即同步' }}</button>
-          <button class="btn" @click="doUnpair">清除本机配对</button>
-        </div>
-        <p class="dim">重新配对：在 Web 端生成新的配对码后点「清除本机配对」，再重新填写。</p>
-      </template>
-      <p v-if="msg" class="msg" :class="{ ok: msgOk }">{{ msg }}</p>
-    </section>
+        <button class="btn" :disabled="busy" @click="doPair">{{ busy ? '配对中…' : '配对' }}</button>
+        <p class="dim">配对码 10 分钟内有效。</p>
+      </section>
+
+      <!-- 授权成功但直连未连通：手动补地址 -->
+      <section v-if="auth && !origin" class="card">
+        <div class="sec-title">直连地址（手动补填）</div>
+        <label class="field"><span>设备直连地址（含 39231 端口，不带 /app/ 前缀）</span>
+          <input v-model="manualOrigin" type="text" placeholder="例如：http://192.168.31.204:39231" />
+        </label>
+        <button class="btn" :disabled="busy" @click="doRecheck">{{ busy ? '检查中…' : '重新检查' }}</button>
+        <p class="dim">授权已成功且令牌已保存，补上可达地址即可同步，无需重新授权。</p>
+      </section>
+    </template>
+
+    <p v-if="msg && paired" class="msg" :class="{ ok: msgOk }">{{ msg }}</p>
 
     <section class="card">
       <div class="sec-title">说明</div>
       <p class="dim">
         · 新标签页数据保存在本机 IndexedDB，离线可用；改动以脏标记方式排队，联网后自动推送到 NAS。<br />
         · 后台每 5 分钟自动增量同步；打开新标签页、本地写入后也会即时同步。<br />
+        · 同步走设备直连端口（Bearer 令牌），不依赖浏览器里的 fnOS 登录态。<br />
         · 冲突策略：以最新修订为准，被覆盖的一方在服务端保留冲突副本（基础版）。
       </p>
     </section>
@@ -136,6 +223,7 @@ h1 { font-size: 20px; color: #1f2d3d; margin-bottom: 18px; }
   color: #1f2d3d; cursor: pointer; font-size: 14px; }
 .btn.primary { background: #3d7bff; color: #fff; border-color: #3d7bff; }
 .btn.primary:disabled { opacity: .6; }
+.btn:disabled { opacity: .6; }
 .dim { color: #6b7a90; font-size: 12px; line-height: 1.8; }
 .msg { margin-top: 12px; font-size: 13px; color: #e5484d; word-break: break-all; }
 .msg.ok { color: #2fa96e; }

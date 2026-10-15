@@ -39,18 +39,18 @@ export TEMP="$TMPDIR"
 export TMP="$TMPDIR"
 mkdir -p "$TMPDIR"
 
-# ---- [0/6] 自动版本递增 ----
-bump() { # x.y.z -> x.y.(z+1)
-  local a b c
-  IFS=. read -r a b c <<< "$1"
-  echo "$a.$b.$((c + 1))"
-}
+# ---- [0/6] 自动版本递增（BUMP=patch|minor|major，默认 patch） ----
 CUR="$(sed -n 's/^version[[:space:]]*=[[:space:]]*//p' manifest | head -n1 | tr -d '[:space:]')"
-if ! [[ "$CUR" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+if ! [[ "$CUR" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
   echo "ERROR: manifest version='$CUR' 不符合 x.y.z，拒绝自动递增（请手工修正后再打包）" >&2
   exit 1
 fi
-NEW="$(bump "$CUR")"
+MAJ="${BASH_REMATCH[1]}"; MIN="${BASH_REMATCH[2]}"; PAT="${BASH_REMATCH[3]}"
+case "${BUMP:-patch}" in
+  minor) NEW="$MAJ.$((MIN + 1)).0" ;;
+  major) NEW="$((MAJ + 1)).0.0" ;;
+  *)     NEW="$MAJ.$MIN.$((PAT + 1))" ;;
+esac
 # 防御：即使 manifest 与 releases 脱节，也确保新版本号从未被任何历史包使用过
 while compgen -G "$REL_DIR/kwinkguide_${NEW}_x86_*.fpk" >/dev/null; do
   echo "    版本 $NEW 已有历史归档，继续递增"

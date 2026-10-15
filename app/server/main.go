@@ -1,11 +1,15 @@
 package main
 
-// KwinkGuide 服务端（M1）
-// 权威副本：NAS 本地 SQLite；浏览器插件为可离线副本（同步引擎 M4 接入）。
+// KwinkGuide 服务端（Docker 形态 + 双监听）
+// 权威副本：NAS 本地 SQLite；浏览器插件为可离线副本（双向增量同步）。
 //
-// 运行形态：监听 Unix Socket（统一网关 app.sock），路由同时兼容
-// 「网关剥离开关」两种行为——中间件统一剥掉 GATEWAY_PREFIX 后再进路由，
-// 无论 fnOS 网关是否转发前缀，/api/* 与静态页都能命中。
+// 双监听（借鉴 fnosvault 真机验证方案，规避统一网关登录态校验）：
+//   1) 统一网关 Unix Socket（TRIM_APPDEST/app.sock）：Web UI + grant.html 授权页 +
+//      /api/ext/grant/mint（fnOS 登录态保护，X-Trim-* 头只信此入口）
+//   2) 设备直连 TCP 端口（TRIM_SERVICE_PORT，manifest service_port）：浏览器插件直连，
+//      仅 /api/* + Bearer-only，与 NAS 网页登录态无关——网关对 /app/* 每个请求都校验
+//      网页登录态，插件没有该会话，必须绕行。
+// 前缀剥离：经 http.Handler 包装层在 gin 之前完成（gin 以原始路径路由，中间件改路径不重路由）。
 
 import (
 	"context"
@@ -29,7 +33,8 @@ type config struct {
 	GatewayPrefix string // /app/kwinkguide
 	StaticDir     string // 前端构建产物目录
 	DockerSock    string // /var/run/docker.sock
-	DevPort       string // 本地开发端口（SOCKET_PATH 为空时启用）
+	DevPort       string // 本地开发端口（SOCKET_PATH 为空时启用，服务网关引擎）
+	DevicePort    string // 设备直连端口（TRIM_SERVICE_PORT 注入；"0"/空 = 关闭）
 	DBPath        string // SQLite 文件路径
 }
 
@@ -41,6 +46,7 @@ func loadConfig() config {
 		StaticDir:     os.Getenv("STATIC_DIR"),
 		DockerSock:    os.Getenv("DOCKER_SOCK"),
 		DevPort:       os.Getenv("DEV_PORT"),
+		DevicePort:    os.Getenv("DEVICE_PORT"),
 	}
 	if cfg.GatewayPrefix == "" {
 		cfg.GatewayPrefix = "/app/kwinkguide"
@@ -58,28 +64,22 @@ func loadConfig() config {
 	return cfg
 }
 
-func main() {
-	cfg := loadConfig()
-	log.SetFlags(log.LstdFlags | log.Lmsgprefix)
-	log.SetPrefix("kwinkguide ")
-
-	db, err := openDB(cfg.DBPath)
-	if err != nil {
-		log.Fatalf("open db: %v", err)
+func sourceMiddleware(source string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Set("source", source)
+		c.Next()
 	}
-	defer db.Close()
-	store := newStore(db)
+}
 
-	gin.SetMode(gin.ReleaseMode)
-	r := gin.New()
-	r.Use(gin.Recovery())
-
+// registerAPI 注册全部 /api 路由（网关与设备引擎共用同一组处理函数）。
+// 配对接口公开（新设备引导通道）；其余一律 Bearer 设备令牌。
+func registerAPI(r *gin.Engine, cfg config, store *Store) {
 	api := r.Group("/api")
 	{
 		api.GET("/health", func(c *gin.Context) {
 			c.JSON(http.StatusOK, gin.H{"status": "ok", "service": "kwinkguide"})
 		})
-		// 公开：配对流程不需要令牌
+		// 公开：配对流程不需要令牌（设备端口上也可用，供插件直连引导）
 		api.POST("/pair/start", handlePairStart(store))
 		api.POST("/pair", handlePairRedeem(store))
 		// 需鉴权：令牌绑定设备 + 归属用户
@@ -95,8 +95,20 @@ func main() {
 			auth.POST("/containers/:id/adopt", handleContainerAdopt(store, cfg.DockerSock))
 		}
 	}
+}
 
-	// 静态资源（Vue 构建产物）
+// buildGatewayEngine 统一网关引擎：静态页（含 grant.html 授权页）+ 网关专属授权接口 + 全量 API。
+func buildGatewayEngine(cfg config, store *Store) *gin.Engine {
+	r := gin.New()
+	r.Use(gin.Recovery())
+	r.Use(sourceMiddleware("gateway"))
+	registerAPI(r, cfg, store)
+
+	// 网关专属：「NAS 账号授权登录」
+	r.POST("/api/ext/grant/mint", handleGrantMint(store, cfg.DevicePort))
+	r.GET("/api/auth/whoami", handleWhoami())
+
+	// 静态资源（Vue 构建产物 + grant.html 授权页）
 	r.NoRoute(func(c *gin.Context) {
 		path := c.Request.URL.Path
 		if strings.Contains(path, "..") { // 路径不可信：拒绝目录穿越
@@ -109,34 +121,67 @@ func main() {
 		}
 		c.File(filepath.Join(cfg.StaticDir, filepath.Clean(path)))
 	})
+	return r
+}
 
-	// ⚠️ 关键（0.3.2 真机 bug 根因）：gin 用「原始 URL.Path」匹配路由，发生在中间件
-	// 之前——中间件里改 URL.Path 不会重新路由。因此网关转发 /app/kwinkguide/api/*
-	// 时全部落 NoRoute 返回 index.html，前端把 HTML 当 JSON 解析报
-	// "Unexpected token '<'"。前缀剥离必须用 http.Handler 包装层在 gin 之前完成。
-	var handler http.Handler = r
-	if cfg.GatewayPrefix != "" {
-		prefix := cfg.GatewayPrefix
-		handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			if strings.HasPrefix(req.URL.Path, prefix) {
-				// 入口路径恰好等于前缀且无尾斜杠：302 补斜杠，
-				// 保证浏览器以正确基准解析相对资源（vite base:'./'）
-				if req.URL.Path == prefix {
-					http.Redirect(w, req, prefix+"/", http.StatusFound)
-					return
-				}
-				req.URL.Path = strings.TrimPrefix(req.URL.Path, prefix)
-				if req.URL.Path == "" {
-					req.URL.Path = "/"
-				}
-			}
-			r.ServeHTTP(w, req)
-		})
+// buildDeviceEngine 设备直连引擎：仅 /api/*（Bearer）；网关专属接口显式 403。
+func buildDeviceEngine(cfg config, store *Store) *gin.Engine {
+	r := gin.New()
+	r.Use(gin.Recovery())
+	r.Use(sourceMiddleware("device"))
+	registerAPI(r, cfg, store)
+	forbidden := func(c *gin.Context) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "该操作只能在 Web 端执行", "code": "GATEWAY_ONLY"})
 	}
-	server := &http.Server{Handler: handler}
+	r.Any("/api/ext/*rest", forbidden)
+	r.Any("/api/auth/*rest", forbidden)
+	return r
+}
+
+// withPrefixStrip 网关前缀剥离包装层（必须在 gin 路由匹配之前改写路径）。
+func withPrefixStrip(h http.Handler, prefix string) http.Handler {
+	if prefix == "" {
+		return h
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if strings.HasPrefix(req.URL.Path, prefix) {
+			// 入口路径恰好等于前缀且无尾斜杠：302 补斜杠，
+			// 保证浏览器以正确基准解析相对资源（vite base:'./'）
+			if req.URL.Path == prefix {
+				http.Redirect(w, req, prefix+"/", http.StatusFound)
+				return
+			}
+			req.URL.Path = strings.TrimPrefix(req.URL.Path, prefix)
+			if req.URL.Path == "" {
+				req.URL.Path = "/"
+			}
+		}
+		h.ServeHTTP(w, req)
+	})
+}
+
+func main() {
+	cfg := loadConfig()
+	log.SetFlags(log.LstdFlags | log.Lmsgprefix)
+	log.SetPrefix("kwinkguide ")
+
+	db, err := openDB(cfg.DBPath)
+	if err != nil {
+		log.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+	store := newStore(db)
+
+	gin.SetMode(gin.ReleaseMode)
+
+	// 网关引擎（unix socket / dev TCP）：Web UI + 授权 + 全量 API
+	gwEngine := buildGatewayEngine(cfg, store)
+	gwServer := &http.Server{Handler: withPrefixStrip(gwEngine, cfg.GatewayPrefix)}
+
+	// 设备直连引擎（TCP）：Bearer-only，插件通道
+	servers := []*http.Server{gwServer}
 
 	if cfg.SocketPath != "" {
-		// 统一网关模式：Unix Socket
 		if err := os.MkdirAll(filepath.Dir(cfg.SocketPath), 0o755); err != nil {
 			log.Fatalf("mkdir socket dir: %v", err)
 		}
@@ -146,10 +191,10 @@ func main() {
 			log.Fatalf("listen unix %s: %v", cfg.SocketPath, err)
 		}
 		_ = os.Chmod(cfg.SocketPath, 0o660)
-		log.Printf("listening on unix socket %s (prefix %s)", cfg.SocketPath, cfg.GatewayPrefix)
-		go serve(server, ln)
+		log.Printf("gateway listening on unix socket %s (prefix %s)", cfg.SocketPath, cfg.GatewayPrefix)
+		go serve(gwServer, ln)
 	} else {
-		// 本地开发模式：TCP
+		// 本地开发模式：TCP 承载网关引擎（含 Web UI）
 		addr := ":" + cfg.DevPort
 		if cfg.DevPort == "" {
 			addr = ":8080"
@@ -158,8 +203,22 @@ func main() {
 		if err != nil {
 			log.Fatalf("listen tcp %s: %v", addr, err)
 		}
-		log.Printf("dev mode listening on %s", addr)
-		go serve(server, ln)
+		log.Printf("dev mode (gateway engine) listening on %s", addr)
+		go serve(gwServer, ln)
+	}
+
+	// 设备直连端口（"0"/空 = 关闭）
+	if dport := strings.TrimSpace(cfg.DevicePort); dport != "" && dport != "0" {
+		ln, err := net.Listen("tcp", ":"+dport)
+		if err != nil {
+			log.Fatalf("listen device tcp %s: %v", dport, err)
+		}
+		devServer := &http.Server{Handler: buildDeviceEngine(cfg, store)}
+		servers = append(servers, devServer)
+		log.Printf("device direct listening on tcp %s (bearer only)", dport)
+		go serve(devServer, ln)
+	} else {
+		log.Printf("device direct port disabled (DEVICE_PORT=%q)", cfg.DevicePort)
 	}
 
 	quit := make(chan os.Signal, 1)
@@ -169,8 +228,10 @@ func main() {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := server.Shutdown(ctx); err != nil {
-		log.Printf("shutdown: %v", err)
+	for _, s := range servers {
+		if err := s.Shutdown(ctx); err != nil {
+			log.Printf("shutdown: %v", err)
+		}
 	}
 }
 

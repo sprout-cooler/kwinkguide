@@ -1,5 +1,5 @@
 appname=kwinkguide
-version=0.3.9
+version=0.4.0
 display_name=KwinkGuide 导航
 desc=个人导航页 + Docker 容器自动识别 + 多端数据同步（NAS 权威副本）
 maintainer=sprout-cooler
@@ -8,8 +8,7 @@ maintainer_url=https://gitee.com/cool_fashion_palace_2514978304/kwink-guide
 distributor_url=https://gitee.com/cool_fashion_palace_2514978304/kwink-guide
 source=thirdparty
 
-; 含 Go 静态二进制 → 仅 amd64（x86）；用户 2026-10-15 决定不做 arm/ARM
-; 本文件即最终打包配置，platform 固定 x86，无需构建脚本改写
+; 容器镜像多架构由 Dockerfile 决定，宿主仅 x86；用户 2026-10-15 决定不做 arm/ARM
 platform=x86
 
 desktop_uidir=ui
@@ -27,11 +26,11 @@ ctl_stop=true
 ; Docker 形态：由 compose 编排管理，无独立 TCP 端口
 checkport=false
 
-; 统一网关走 app.sock，不暴露独立端口
-; service_port=8080
-; checkport=true
+; 设备直连端口（浏览器插件 Bearer 通道，不经统一网关）：
+; fnOS 启动前检查占用，实际端口经 TRIM_SERVICE_PORT 注入，cmd/main 透传给容器
+service_port=39231
 
 ; 前端暂不调用 @trimjs/web-app JS SDK，不声明 micro_app
 ; micro_app=true
 
-changelog=转为 Docker 形态：Go 服务容器化（compose 编排），挂载 docker.sock 恢复 Docker 自动识别；数据持久化与网关接入不变
+changelog=新增飞牛账号授权登录：设备直连端口（service_port）+ grant 授权页 + mint 设备令牌签发；插件免配对码直连 NAS

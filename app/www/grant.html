@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>授权设备 · KwinkGuide</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+      font-family: 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+      background: linear-gradient(160deg, #eaf1fb, #dfe9f5); color: #1f2d3d; }
+    @media (prefers-color-scheme: dark) {
+      body { background: linear-gradient(160deg, #131c2b, #0d1420); }
+      .card { background: #1b2438 !important; }
+      .k { color: #93a3ba !important; }
+    }
+    .card { width: 420px; max-width: 92vw; background: #fff; border-radius: 16px;
+      box-shadow: 0 18px 60px rgba(15,35,70,.25); padding: 26px 28px; }
+    .logo { width: 42px; height: 42px; border-radius: 12px; background: linear-gradient(135deg, #3d7bff, #7a5cff);
+      color: #fff; font-weight: 700; font-size: 22px; display: flex; align-items: center; justify-content: center;
+      margin-bottom: 14px; }
+    .grant-title { font-size: 18px; font-weight: 700; margin-bottom: 6px; }
+    .grant-sub { font-size: 13px; color: #6b7a90; line-height: 1.7; margin: 0 0 16px; }
+    .kv { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0;
+      border-bottom: 1px solid rgba(15,40,80,.06); font-size: 13.5px; }
+    .k { color: #6b7a90; font-size: 12.5px; flex-shrink: 0; }
+    .v { text-align: right; word-break: break-all; font-weight: 600; }
+    ul { margin: 8px 0 0; padding-left: 18px; font-size: 12.5px; color: #6b7a90; line-height: 1.9; }
+    .btns { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+    .btn { padding: 9px 20px; border-radius: 10px; border: 1px solid rgba(15,40,80,.14);
+      background: #fff; font-size: 14px; cursor: pointer; color: #1f2d3d; }
+    .btn.primary { background: #3d7bff; border-color: #3d7bff; color: #fff; }
+    .btn.primary:disabled { opacity: .6; }
+    .msg { margin-top: 14px; font-size: 13px; color: #e5484d; word-break: break-all; display: none; }
+    .msg.ok { color: #2fa96e; display: block; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="logo">K</div>
+    <div class="grant-title">KwinkGuide 请求访问授权</div>
+    <p class="grant-sub">浏览器扩展正在请求以你的飞牛 NAS 账号身份接入导航数据。请确认以下信息后授权。</p>
+    <div class="kv"><span class="k">登录账号</span><span class="v" id="g-user">读取中…</span></div>
+    <div class="kv"><span class="k">设备名称</span><span class="v" id="g-device">—</span></div>
+    <div class="kv"><span class="k">设备平台</span><span class="v" id="g-platform">—</span></div>
+    <div class="kv"><span class="k">授权范围</span><span class="v">读写导航数据</span></div>
+    <ul>
+      <li>授权后本设备将获得独立令牌，可与 NAS 双向增量同步</li>
+      <li>令牌仅保存在浏览器扩展本地，不会泄露给第三方</li>
+    </ul>
+    <div class="btns">
+      <button id="g-deny" class="btn">拒绝</button>
+      <button id="g-allow" class="btn primary">授权</button>
+    </div>
+    <div id="g-msg" class="msg"></div>
+  </div>
+  <script>
+    const q = new URLSearchParams(location.search)
+    const redirectUri = q.get('redirect_uri') || ''
+    const state = q.get('state') || ''
+    const deviceName = q.get('device_name') || '浏览器插件'
+    const platform = q.get('platform') || ''
+    const deviceId = q.get('device_id') || ''
+
+    function redirect(params) {
+      location.replace(redirectUri + '#' + params)
+    }
+    function deny() { redirect('error=access_denied&state=' + encodeURIComponent(state)) }
+    function fail(msg) { const el = document.getElementById('g-msg'); el.textContent = msg; el.className = 'msg'; }
+
+    // 基本入参校验（redirect_uri 白名单由服务端 mint 强制，这里只做体验级提示）
+    if (!redirectUri || !state) {
+      document.querySelector('.btns').style.display = 'none'
+      fail('缺少授权参数，请从扩展设置页重新发起授权')
+    } else {
+      document.getElementById('g-device').textContent = deviceName
+      document.getElementById('g-platform').textContent = platform || '-'
+      // 展示当前登录账号（网关转发 X-Trim-* 头）
+      fetch('/api/auth/whoami').then(r => r.ok ? r.json() : null).then(d => {
+        document.getElementById('g-user').textContent = (d && d.username) ? d.username : (d && d.uid) || '未知'
+      }).catch(() => { document.getElementById('g-user').textContent = '未知' })
+    }
+
+    document.getElementById('g-deny').addEventListener('click', deny)
+
+    document.getElementById('g-allow').addEventListener('click', async () => {
+      const btn = document.getElementById('g-allow')
+      btn.disabled = true
+      try {
+        const res = await fetch('/api/ext/grant/mint', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ redirectUri, state, deviceId, deviceName, platform }),
+        })
+        const data = await res.json().catch(() => null)
+        if (!res.ok || !data || !data.token) {
+          fail('授权失败：' + ((data && data.error) || ('HTTP ' + res.status)))
+          btn.disabled = false
+          return
+        }
+        if (data.state !== state) { fail('state 校验失败，请从扩展重新发起'); btn.disabled = false; return }
+        // 令牌只出现在 fragment（#后），不进服务端与网关日志
+        redirect('access_token=' + encodeURIComponent(data.token) +
+          '&device_id=' + encodeURIComponent(data.device_id) +
+          '&device_port=' + encodeURIComponent(data.device_port || '39231') +
+          '&username=' + encodeURIComponent(data.username || '') +
+          '&state=' + encodeURIComponent(state))
+      } catch (e) {
+        fail('授权失败：' + (e.message || e))
+        btn.disabled = false
+      }
+    })
+  </script>
+</body>
+</html>

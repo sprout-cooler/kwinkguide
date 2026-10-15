@@ -18,6 +18,8 @@ services:
       - DATA_DIR=/data
       - STATIC_DIR=/app/www
       - DOCKER_SOCK=/var/run/docker.sock
+      # 设备直连端口（浏览器插件 Bearer 通道）：由 cmd/main 从 TRIM_SERVICE_PORT 透传
+      - DEVICE_PORT=${DEVICE_PORT:-39231}
     volumes:
       - ${TRIM_APPDEST}:/host
       - ${TRIM_PKGVAR}:/data
