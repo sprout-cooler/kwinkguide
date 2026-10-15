@@ -1,5 +1,5 @@
 appname=kwinkguide
-version=0.1.0
+version=0.3.0
 display_name=KwinkGuide 导航
 desc=个人导航页 + Docker 容器自动识别 + 多端数据同步（NAS 权威副本）
 maintainer=sprout-cooler
@@ -32,4 +32,4 @@ ctl_stop=true
 ; 前端暂不调用 @trimjs/web-app JS SDK，不声明 micro_app
 ; micro_app=true
 
-changelog=M0 骨架：服务可安装、可启动、可停止；健康检查与容器探测接口就绪
+changelog=M2：Web 导航页（条目增删改、Docker 一键收录、设备配对与设置面板），同步接口驱动

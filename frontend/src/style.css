@@ -1,0 +1,42 @@
+/* KwinkGuide 全局样式 —— 浅色主题，WeTab 风格 */
+:root {
+  --bg-grad: linear-gradient(160deg, #eaf1fb 0%, #e3ebf6 55%, #dfe9f5 100%);
+  --card: rgba(255, 255, 255, 0.86);
+  --card-solid: #ffffff;
+  --border: rgba(15, 40, 80, 0.08);
+  --text: #1f2d3d;
+  --text-dim: #6b7a90;
+  --accent: #3d7bff;
+  --accent-weak: rgba(61, 123, 255, 0.12);
+  --danger: #e5484d;
+  --ok: #2fa96e;
+  --radius: 14px;
+  --shadow: 0 6px 24px rgba(31, 60, 105, 0.10);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body, #app { height: 100%; }
+
+body {
+  font-family: 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  color: var(--text);
+  background: var(--bg-grad) fixed;
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  font: inherit;
+  cursor: pointer;
+  border: none;
+  background: none;
+  color: inherit;
+}
+
+input, select {
+  font: inherit;
+  color: var(--text);
+}
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: rgba(31, 60, 105, 0.18); border-radius: 4px; }
