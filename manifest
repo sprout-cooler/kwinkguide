@@ -32,4 +32,4 @@ ctl_stop=true
 ; 前端暂不调用 @trimjs/web-app JS SDK，不声明 micro_app
 ; micro_app=true
 
-changelog=基于 v0.3.3 重做 docker-project 资源声明实验（不含 0.3.4 任何改动）：资源声明获取 docker 权限 + compose 占位服务 profile 禁用零开销
+changelog=docker-project 资源声明实验（基座 v0.3.3）：资源声明获取 docker 权限 + compose 占位服务 profile 禁用零开销
