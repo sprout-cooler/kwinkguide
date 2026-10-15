@@ -74,26 +74,6 @@ func main() {
 	r := gin.New()
 	r.Use(gin.Recovery())
 
-	// 前缀归一化：兼容网关「转发带前缀」与「剥离开关」两种行为
-	r.Use(func(c *gin.Context) {
-		p := c.Request.URL.Path
-		if cfg.GatewayPrefix != "" && strings.HasPrefix(p, cfg.GatewayPrefix) {
-			// 关键修复（0.3.1 真机空白页）：路径恰好等于前缀且无尾斜杠时，
-			// 302 重定向补斜杠。否则浏览器以 /app/ 为基准解析相对资源
-			// （vite base:'./'），./assets/* 变成 /app/assets/* → 404 → 页面空白。
-			if p == cfg.GatewayPrefix {
-				c.Redirect(http.StatusFound, cfg.GatewayPrefix+"/")
-				c.Abort()
-				return
-			}
-			c.Request.URL.Path = strings.TrimPrefix(p, cfg.GatewayPrefix)
-			if c.Request.URL.Path == "" {
-				c.Request.URL.Path = "/"
-			}
-		}
-		c.Next()
-	})
-
 	api := r.Group("/api")
 	{
 		api.GET("/health", func(c *gin.Context) {
@@ -130,7 +110,30 @@ func main() {
 		c.File(filepath.Join(cfg.StaticDir, filepath.Clean(path)))
 	})
 
-	server := &http.Server{Handler: r}
+	// ⚠️ 关键（0.3.2 真机 bug 根因）：gin 用「原始 URL.Path」匹配路由，发生在中间件
+	// 之前——中间件里改 URL.Path 不会重新路由。因此网关转发 /app/kwinkguide/api/*
+	// 时全部落 NoRoute 返回 index.html，前端把 HTML 当 JSON 解析报
+	// "Unexpected token '<'"。前缀剥离必须用 http.Handler 包装层在 gin 之前完成。
+	var handler http.Handler = r
+	if cfg.GatewayPrefix != "" {
+		prefix := cfg.GatewayPrefix
+		handler = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if strings.HasPrefix(req.URL.Path, prefix) {
+				// 入口路径恰好等于前缀且无尾斜杠：302 补斜杠，
+				// 保证浏览器以正确基准解析相对资源（vite base:'./'）
+				if req.URL.Path == prefix {
+					http.Redirect(w, req, prefix+"/", http.StatusFound)
+					return
+				}
+				req.URL.Path = strings.TrimPrefix(req.URL.Path, prefix)
+				if req.URL.Path == "" {
+					req.URL.Path = "/"
+				}
+			}
+			r.ServeHTTP(w, req)
+		})
+	}
+	server := &http.Server{Handler: handler}
 
 	if cfg.SocketPath != "" {
 		// 统一网关模式：Unix Socket

@@ -1,5 +1,5 @@
 appname=kwinkguide
-version=0.3.2
+version=0.3.3
 display_name=KwinkGuide 导航
 desc=个人导航页 + Docker 容器自动识别 + 多端数据同步（NAS 权威副本）
 maintainer=sprout-cooler
@@ -32,4 +32,4 @@ ctl_stop=true
 ; 前端暂不调用 @trimjs/web-app JS SDK，不声明 micro_app
 ; micro_app=true
 
-changelog=修复 0.3.1 入口空白页：无尾斜杠路径 302 补斜杠 + 桌面入口补斜杠；静态服务加路径穿越防护
+changelog=修复 API 返回 HTML（设置不可达/未配对/容器降级）：前缀剥离移到 gin 路由匹配之前；保留无尾斜杠 302 与路径穿越防护
