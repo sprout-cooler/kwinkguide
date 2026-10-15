@@ -1,5 +1,4 @@
 #!/bin/bash
-# cmd/install_init —— 安装前钩子
-# 0.3.5 docker-project 实验版：保持 no-op，避免 usermod 污染实验归因
-# （若实验成立，docker 权限来自 config/resource 的 docker-project 声明）
+# cmd/install_init —— 安装前钩子（文件系统就位前）
+# Go 静态二进制、无外部依赖，此处无需准备
 exit 0

@@ -1,4 +1,3 @@
 #!/bin/bash
 # cmd/upgrade_init —— 升级前钩子
-# 0.3.5 docker-project 实验版：保持 no-op，避免 usermod 污染实验归因
 exit 0
