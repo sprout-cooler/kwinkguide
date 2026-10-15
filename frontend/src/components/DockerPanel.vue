@@ -61,8 +61,9 @@ onMounted(load)
         <p>⚠️ 无法读取 Docker（已降级为手动添加模式）</p>
         <p class="reason">{{ reason }}</p>
         <p class="dim">
-          常见原因：应用未被加入 docker 组（config/privilege 的 join-groups 需真机验证）。
-          你仍可用「添加导航」手动录入容器地址。
+          已启用 root 启动 + setpriv 降权保留 docker 组方案（B 档）。若仍失败：
+          在 NAS 上执行 <code>tail /var/apps/kwinkguide/data/app.log</code> 查看 run mode 行，
+          并把本页原因与日志发给开发者。你仍可用「添加导航」手动录入容器地址。
         </p>
       </div>
 

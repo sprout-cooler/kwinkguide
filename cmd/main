@@ -2,6 +2,16 @@
 # cmd/main —— KwinkGuide Native 常驻服务启停脚本
 # 退出码：start/stop 0=成功 1=失败；status 0=运行中 3=未运行
 # 幂等：安装/升级/配置都可能重跑，所有动作可重复执行
+#
+# 权限模式（开发说明.md §3.3 B 档，2026-10-15 真机实测：fnOS v1.2.0800 的
+# A 档 join-groups=docker 不生效，package 用户对 docker.sock permission denied）：
+#   config/privilege 声明 run-as=root → 本脚本以 root 运行，启动时优先
+#   「降权到包用户并保留 docker 组」(setpriv)；回退链：
+#     ① setpriv + docker 组（docker.sock 可读 → 自动识别可用）
+#     ② setpriv 无 docker 组（服务可用，Docker 退化为手动模式）
+#     ③ root 直跑（可用性优先，审计日志标记 WARN）
+#   若本脚本意外以非 root 运行（run-as 被忽略），退化为当前用户普通启动。
+#   Go 服务端探测 docker.sock 失败会自动降级手动模式，任何模式下服务都不崩。
 
 LOG_FILE="${TRIM_PKGVAR}/app.log"
 PID_FILE="${TRIM_PKGVAR}/app.pid"
@@ -38,18 +48,54 @@ start_app() {
   }
   rm -f "${SOCKET_PATH}"
 
-  # 环境变量全部经 cmd/main 注入，服务端不猜路径
-  DATA_DIR="${TRIM_PKGVAR}" \
-  SOCKET_PATH="${SOCKET_PATH}" \
-  GATEWAY_PREFIX="${GATEWAY_PREFIX}" \
-  STATIC_DIR="${APP_DIR}/../www" \
-  DOCKER_SOCK="${DOCKER_SOCK}" \
-  TRIM_APPDEST="${TRIM_APPDEST}" \
-  TRIM_PKGETC="${TRIM_PKGETC}" \
-    "${APP_DIR}/kwinkguide-server" >> "$LOG_FILE" 2>&1 &
+  BIN="${APP_DIR}/kwinkguide-server"
+  SVC_ENV=(DATA_DIR="${TRIM_PKGVAR}" SOCKET_PATH="${SOCKET_PATH}" GATEWAY_PREFIX="${GATEWAY_PREFIX}" STATIC_DIR="${APP_DIR}/../www" DOCKER_SOCK="${DOCKER_SOCK}")
+
+  # ---- 决定运行模式（B 档：root 脚本 + setpriv 降权保 docker 组） ----
+  RUN_MODE="root-direct"
+  PKG_USER=""
+  if [ "$(id -u)" = "0" ] && command -v setpriv >/dev/null 2>&1; then
+    PKG_USER="$(stat -c %U "${TRIM_APPDEST}" 2>/dev/null || true)"
+    if [ -z "$PKG_USER" ] || ! id "$PKG_USER" >/dev/null 2>&1; then
+      PKG_USER="kwinkguide"
+    fi
+    if id "$PKG_USER" >/dev/null 2>&1; then
+      PKG_UID="$(id -u "$PKG_USER")"
+      PKG_GID="$(id -g "$PKG_USER")"
+      PKG_GRP="$(id -gn "$PKG_USER" 2>/dev/null || echo "$PKG_GID")"
+      if getent group docker >/dev/null 2>&1 \
+        && setpriv --reuid="$PKG_UID" --regid="$PKG_GID" --groups="$PKG_GRP,docker" test -r "$DOCKER_SOCK" 2>>"$LOG_FILE"; then
+        RUN_MODE="setpriv-docker"
+      elif setpriv --reuid="$PKG_UID" --regid="$PKG_GID" --groups="$PKG_GRP" test -r "$DOCKER_SOCK" 2>>"$LOG_FILE"; then
+        RUN_MODE="setpriv"
+      fi
+    fi
+  elif [ "$(id -u)" != "0" ]; then
+    RUN_MODE="non-root-fallback"
+  fi
+  log_msg "run mode: ${RUN_MODE} (pkg_user=${PKG_USER:-n/a}, sock=${DOCKER_SOCK})"
+
+  case "$RUN_MODE" in
+    setpriv-docker)
+      setpriv --reuid="$PKG_UID" --regid="$PKG_GID" --groups="$PKG_GRP,docker" \
+        "${SVC_ENV[@]}" "$BIN" >> "$LOG_FILE" 2>&1 &
+      ;;
+    setpriv)
+      setpriv --reuid="$PKG_UID" --regid="$PKG_GID" --groups="$PKG_GRP" \
+        "${SVC_ENV[@]}" "$BIN" >> "$LOG_FILE" 2>&1 &
+      ;;
+    root-direct)
+      log_msg "WARN running as root (docker.sock 等价 root 能力，注意安全面)"
+      "${SVC_ENV[@]}" "$BIN" >> "$LOG_FILE" 2>&1 &
+      ;;
+    non-root-fallback)
+      log_msg "WARN script not root (run-as 未生效?); starting as $(id -un)"
+      "${SVC_ENV[@]}" "$BIN" >> "$LOG_FILE" 2>&1 &
+      ;;
+  esac
 
   echo "$!" > "$PID_FILE"
-  log_msg "Started pid=$(cat "$PID_FILE")"
+  log_msg "Started pid=$(cat "$PID_FILE") mode=$RUN_MODE"
 }
 
 stop_app() {

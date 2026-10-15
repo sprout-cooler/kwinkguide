@@ -1,4 +1,11 @@
 #!/bin/bash
-# cmd/install_init —— 安装前钩子（文件系统就位前）
-# Go 静态二进制、无外部依赖，此处无需准备
+# cmd/install_init —— 安装前钩子（root 下执行）
+# 尽力把包用户加入 docker 组（B 档加固，幂等；失败不影响安装流程）
+if [ "$(id -u)" = "0" ] && getent group docker >/dev/null 2>&1 && command -v usermod >/dev/null 2>&1; then
+  PKG_USER="$(stat -c %U "${TRIM_APPDEST}" 2>/dev/null || true)"
+  [ -z "$PKG_USER" ] && PKG_USER="kwinkguide"
+  if id "$PKG_USER" >/dev/null 2>&1; then
+    usermod -aG docker "$PKG_USER" 2>/dev/null || true
+  fi
+fi
 exit 0

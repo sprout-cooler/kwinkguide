@@ -1,7 +1,6 @@
 {
   "defaults": {
-    "run-as": "package",
-    "join-groups": ["docker"]
+    "run-as": "root"
   },
   "username": "kwinkguide",
   "groupname": "kwinkguide"
