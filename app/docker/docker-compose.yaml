@@ -1,0 +1,24 @@
+# KwinkGuide Docker 编排（Docker 形态，对齐 All-in-OneOffice 模式）
+# 关键挂载：
+#   ${TRIM_APPDEST}:/host            → 容器内创建 /host/app.sock 供统一网关连接（宿主路径 target/app.sock）
+#   ${TRIM_PKGVAR}:/data             → SQLite 数据持久化（升级保留）
+#   /var/run/docker.sock:ro          → Docker 自动识别（容器内 root 可读，Portainer 同款做法）
+# network_mode: host                 → lanIPv4() 取到 NAS 局域网 IP，一键收录生成的地址可直接访问
+services:
+  kwinkguide:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: kwinkguide
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      - GATEWAY_PREFIX=/app/kwinkguide
+      - SOCKET_PATH=/host/app.sock
+      - DATA_DIR=/data
+      - STATIC_DIR=/app/www
+      - DOCKER_SOCK=/var/run/docker.sock
+    volumes:
+      - ${TRIM_APPDEST}:/host
+      - ${TRIM_PKGVAR}:/data
+      - /var/run/docker.sock:/var/run/docker.sock:ro

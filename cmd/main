@@ -1,84 +1,62 @@
 #!/bin/bash
-# cmd/main —— KwinkGuide Native 常驻服务启停脚本
+# cmd/main —— KwinkGuide Docker 编排启停脚本（Docker 形态，对齐 All-in-OneOffice 模式）
 # 退出码：start/stop 0=成功 1=失败；status 0=运行中 3=未运行
-# 幂等：安装/升级/配置都可能重跑，所有动作可重复执行
+#
+# 形态说明（开发说明.md §2.2/§3.3）：应用本体为容器（app/docker/docker-compose.yaml），
+# config/resource 声明 docker-project。compose 关键挂载：
+#   ${TRIM_APPDEST}:/host       → 容器内建 /host/app.sock，宿主路径 = target/app.sock（网关连接）
+#   ${TRIM_PKGVAR}:/data        → SQLite 持久化（升级保留）
+#   /var/run/docker.sock:ro     → Docker 自动识别（容器内 root 可读）
+# 注意：install 后 compose 实际路径可能是 target/docker/ 或 app/docker/，按存在者自动回退。
 
 LOG_FILE="${TRIM_PKGVAR}/app.log"
-PID_FILE="${TRIM_PKGVAR}/app.pid"
 
-APP_DIR="${TRIM_APPDEST}/server"
-SOCKET_PATH="${TRIM_APPDEST}/app.sock"
-GATEWAY_PREFIX="/app/kwinkguide"
-DOCKER_SOCK="/var/run/docker.sock"
+COMPOSE_CANDIDATES=(
+  "${TRIM_APPDEST}/docker/docker-compose.yaml"
+  "${TRIM_APPDEST}/app/docker/docker-compose.yaml"
+)
+PROJECT_NAME="kwinkguide"
 
 mkdir -p "${TRIM_PKGVAR}"
-
 log_msg() { echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "$LOG_FILE"; }
-check_process() { kill -0 "$1" 2>/dev/null; }
 
-status_app() {
-  if [ -f "$PID_FILE" ]; then
-    local pid
-    pid="$(head -n 1 "$PID_FILE" | tr -d '[:space:]')"
-    if [ -n "$pid" ] && check_process "$pid"; then return 0; fi
-    rm -f "$PID_FILE"
-  fi
+resolve_compose() {
+  for f in "${COMPOSE_CANDIDATES[@]}"; do
+    if [ -f "$f" ]; then
+      echo "$f"
+      return 0
+    fi
+  done
   return 1
 }
 
-start_app() {
-  if status_app; then return 0; fi
-  log_msg "Starting kwinkguide..."
-  # 防御：确保二进制可执行（部分解包流程不保留 +x 位）
-  chmod +x "${APP_DIR}/kwinkguide-server" 2>/dev/null || true
-  [ -x "${APP_DIR}/kwinkguide-server" ] || {
-    echo "Missing binary: ${APP_DIR}/kwinkguide-server" > "${TRIM_TEMP_LOGFILE}"
-    log_msg "ERROR missing binary ${APP_DIR}/kwinkguide-server"
-    exit 1
-  }
-  rm -f "${SOCKET_PATH}"
-
-  # 诊断审计（0.3.6 docker-project 实验）：启动前记录 docker.sock 对当前用户是否可读
-  if [ -r "${DOCKER_SOCK}" ]; then
-    log_msg "docker sock readable: yes (user=$(id -un))"
-  else
-    log_msg "docker sock readable: NO (user=$(id -un), Docker 将降级手动模式)"
-  fi
-
-  # 环境变量全部经 cmd/main 注入，服务端不猜路径
-  DATA_DIR="${TRIM_PKGVAR}" \
-  SOCKET_PATH="${SOCKET_PATH}" \
-  GATEWAY_PREFIX="${GATEWAY_PREFIX}" \
-  STATIC_DIR="${APP_DIR}/../www" \
-  DOCKER_SOCK="${DOCKER_SOCK}" \
-  TRIM_APPDEST="${TRIM_APPDEST}" \
-  TRIM_PKGETC="${TRIM_PKGETC}" \
-    "${APP_DIR}/kwinkguide-server" >> "$LOG_FILE" 2>&1 &
-
-  echo "$!" > "$PID_FILE"
-  log_msg "Started pid=$(cat "$PID_FILE")"
+COMPOSE_FILE="$(resolve_compose)" || {
+  echo "docker-compose.yaml not found under: ${COMPOSE_CANDIDATES[*]}" > "${TRIM_TEMP_LOGFILE}"
+  exit 1
 }
 
-stop_app() {
-  log_msg "Stopping kwinkguide..."
-  [ ! -f "$PID_FILE" ] && return 0
-  local pid
-  pid="$(head -n 1 "$PID_FILE" | tr -d '[:space:]')"
-  if [ -z "$pid" ] || ! check_process "$pid"; then rm -f "$PID_FILE"; return 0; fi
-
-  kill -TERM "$pid" 2>> "$LOG_FILE" || true
-  local count=0
-  while check_process "$pid" && [ "$count" -lt 10 ]; do sleep 1; count=$((count + 1)); done
-  if check_process "$pid"; then kill -KILL "$pid" 2>> "$LOG_FILE" || true; fi
-
-  rm -f "$PID_FILE"
-  rm -f "${SOCKET_PATH}"
-  log_msg "Stopped"
+compose() {
+  docker compose -f "$COMPOSE_FILE" -p "$PROJECT_NAME" "$@"
 }
 
 case "$1" in
-  start) start_app ;;
-  stop) stop_app ;;
-  status) if status_app; then exit 0; fi; exit 3 ;;
-  *) echo "Unknown command: $1" > "${TRIM_TEMP_LOGFILE}"; exit 1 ;;
+  start)
+    log_msg "compose up -d (${COMPOSE_FILE})"
+    compose up -d >> "$LOG_FILE" 2>&1
+    ;;
+  stop)
+    log_msg "compose down"
+    compose down >> "$LOG_FILE" 2>&1
+    rm -f "${TRIM_APPDEST}/app.sock"
+    ;;
+  status)
+    if compose ps --services --filter status=running 2>>"$LOG_FILE" | grep -q "kwinkguide"; then
+      exit 0
+    fi
+    exit 3
+    ;;
+  *)
+    echo "Unknown command: $1" > "${TRIM_TEMP_LOGFILE}"
+    exit 1
+    ;;
 esac

@@ -61,9 +61,8 @@ onMounted(load)
         <p>⚠️ 无法读取 Docker（已降级为手动添加模式）</p>
         <p class="reason">{{ reason }}</p>
         <p class="dim">
-          Docker 自动识别暂不可用：fnOS 当前未向 Native 常驻应用开放 docker.sock 访问通道
-          （join-groups 不生效、docker-project 声明与常驻服务形态冲突，均真机验证失败）。
-          已降级为手动模式——用「添加导航」手动录入容器地址即可，功能不受影响。
+          无法读取 Docker：{{ reason }}。请确认应用 compose 已挂载 /var/run/docker.sock；
+          升级安装后首次启动需等待镜像构建完成。期间可用「添加导航」手动录入容器地址。
         </p>
       </div>
 

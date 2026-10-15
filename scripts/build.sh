@@ -70,9 +70,10 @@ echo "==> [1/6] build frontend (vue3 -> app/www)"
   "$NPM_BIN" run build
 )
 
-# ---- [2/6] Go 服务端（amd64） ----
-echo "==> [2/6] build amd64 server  (GOOS=linux GOARCH=amd64)"
-( cd "$SERVER_DIR" && GOOS=linux GOARCH=amd64 "$GO_BIN" build -o kwinkguide-server . )
+# ---- [2/6] Go 服务端编译检查（Docker 形态：NAS 安装时由容器内构建，本地编译仅为验证） ----
+echo "==> [2/6] compile check (GOOS=linux GOARCH=amd64 -> app/bin, 不入包)"
+rm -f "$SERVER_DIR/kwinkguide-server"
+( cd "$SERVER_DIR" && GOOS=linux GOARCH=amd64 "$GO_BIN" build -o "$ROOT/app/bin/kwinkguide-server" . )
 
 # ---- [3/6] fnpack 打包（读取 manifest 的 version，打进包内） ----
 echo "==> [3/6] fnpack build"
@@ -97,10 +98,24 @@ mv "$TRANSIENT" "$REL_DIR/$OUT_NAME"
 # ---- [6/6] 校验与追溯记录 ----
 echo "==> [6/6] checksum + trace"
 SIZE="$(stat -c %s "$REL_DIR/$OUT_NAME" 2>/dev/null || stat -f %z "$REL_DIR/$OUT_NAME")"
-if [ "$SIZE" -lt 1000000 ]; then
+if [ "$SIZE" -lt 20000 ]; then
   echo "ERROR: 产物异常过小($SIZE bytes)，请检查构建日志" >&2
   exit 1
 fi
+# Docker 形态体积守卫（约 60-70KB）：断言关键成员存在、本地二进制不入包
+"$PY" - "$REL_DIR/$OUT_NAME" <<'PYEOF'
+import tarfile, io, sys
+f = sys.argv[1]
+with tarfile.open(f, 'r:gz') as t:
+    app = t.extractfile("app.tgz").read()
+with tarfile.open(fileobj=io.BytesIO(app), mode='r:gz') as ti:
+    names = ti.getnames()
+    need = ["docker/docker-compose.yaml", "docker/Dockerfile", "server/main.go", "server/go.mod", "www/index.html"]
+    missing = [n for n in need if not any(x.endswith(n) for x in names)]
+    assert not missing, f"包内缺关键文件: {missing}"
+    assert not any(x.endswith("/kwinkguide-server") for x in names), "本地二进制不应入包（NAS 端构建）"
+print(f"    content check OK ({len(names)} members)")
+PYEOF
 SUM="$(sha256sum "$REL_DIR/$OUT_NAME" | cut -d' ' -f1)"
 HEAD="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 echo "${SUM}  ${OUT_NAME}  version=${NEW} date=$(date '+%Y-%m-%d %H:%M:%S') git=${HEAD}" >> "$REL_DIR/CHECKSUMS.txt"

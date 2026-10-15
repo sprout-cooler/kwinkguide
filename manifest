@@ -1,5 +1,5 @@
 appname=kwinkguide
-version=0.3.7
+version=0.3.8
 display_name=KwinkGuide 导航
 desc=个人导航页 + Docker 容器自动识别 + 多端数据同步（NAS 权威副本）
 maintainer=sprout-cooler
@@ -24,6 +24,8 @@ os_min_version=1.1.3100
 
 ; 常驻服务：显示启动/停止/状态
 ctl_stop=true
+; Docker 形态：由 compose 编排管理，无独立 TCP 端口
+checkport=false
 
 ; 统一网关走 app.sock，不暴露独立端口
 ; service_port=8080
@@ -32,4 +34,4 @@ ctl_stop=true
 ; 前端暂不调用 @trimjs/web-app JS SDK，不声明 micro_app
 ; micro_app=true
 
-changelog=撤回 docker-project 声明（与 Native 形态冲突导致启动崩溃），恢复 v0.3.3 已验证形态；Docker 识别降级手动模式
+changelog=转为 Docker 形态：Go 服务容器化（compose 编排），挂载 docker.sock 恢复 Docker 自动识别；数据持久化与网关接入不变
