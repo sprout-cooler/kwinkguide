@@ -16,3 +16,7 @@ f01c5822f928239d5471b0a33ae4a267604b6676f866223e15a1be8129cf4bb5  kwinkguide-ext
 f01c5822f928239d5471b0a33ae4a267604b6676f866223e15a1be8129cf4bb5  kwinkguide-ext-0.4.2-edge.zip  version=0.4.2 date=2026-10-16 01:49:09 git=75f9eba (插件三端交付·账号授权)
 9c1769361abeee9bce73fb50e3448a76af7bbf4d76866a1868c3713a784e75fe  kwinkguide-ext-0.4.2-firefox.zip  version=0.4.2 date=2026-10-16 01:49:11 git=75f9eba (插件三端交付·账号授权)
 cc7a252f8ddbb42e6258ad31dd5266f2d0a6f02a2b986e1e6d6a5b10f6b6a810  kwinkguide_0.4.1_x86_20261016.fpk  version=0.4.1 date=2026-10-16 02:02:03 git=6e53c56
+8bfa439dbcfbf09f1501733d50795c9f2091859d5a8c9e0f3d4765e5bddc6d65  kwinkguide_0.5.0_x86_20261016.fpk  version=0.5.0 date=2026-10-16 02:53:33 git=5932233
+8a9f08d533c41bab75f32ff5f04187b5b0f68dc6b363f201fdf97269381cc25f  kwinkguide-ext-0.4.3-chrome.zip  version=0.4.3 date=2026-10-16 02:53:59 git=5932233 (设备端口改 39232 避让 fnosvault)
+8a9f08d533c41bab75f32ff5f04187b5b0f68dc6b363f201fdf97269381cc25f  kwinkguide-ext-0.4.3-edge.zip  version=0.4.3 date=2026-10-16 02:54:00 git=5932233 (设备端口改 39232 避让 fnosvault)
+63ecb7b9ae1f059e994fdf6d991965add656d26754999ee29cbb682ec557fe48  kwinkguide-ext-0.4.3-firefox.zip  version=0.4.3 date=2026-10-16 02:54:02 git=5932233 (设备端口改 39232 避让 fnosvault)

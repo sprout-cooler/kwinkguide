@@ -1,7 +1,7 @@
 // 同步核心（SW 与扩展页面共用）：账号授权登录 / 配对码 / 拉取 / 推送 / 离线脏行重试。
 //
 // 双入口（借鉴 fnosvault 真机验证方案）：
-//  - 设备直连端口（推荐）：http://<NAS-IP>:39231/api/...，Bearer-only，
+//  - 设备直连端口（推荐）：http://<NAS-IP>:39232/api/...，Bearer-only，
 //    与 NAS 网页登录态无关（统一网关对 /app/* 每个请求都校验登录态，插件必须绕行）。
 //  - 统一网关：仅授权流程（grant.html 依赖 fnOS 登录态）与 Web 页面使用。
 
@@ -9,7 +9,7 @@ import { uuidV7 } from './uuid.js'
 import * as db from './db.js'
 
 export const GATEWAY_PREFIX = '/app/kwinkguide'
-export const DEFAULT_DEVICE_PORT = 39231
+export const DEFAULT_DEVICE_PORT = 39232
 export function nowISO() { return new Date().toISOString() }
 
 export async function getConfig() {
@@ -32,7 +32,7 @@ export function normalizeGateway(raw) {
   return { origin, appBase }
 }
 
-// 网关地址 → 设备直连候选（host 相同、端口 39231/注入端口）
+// 网关地址 → 设备直连候选（host 相同、注入端口/39232 兜底）
 export function deviceCandidates(gwOrigin, devicePort) {
   const host = new URL(gwOrigin).hostname
   const list = []

@@ -50,7 +50,7 @@ async function doAccountAuth() {
       await syncNow()
       await load()
     } else {
-      say('✅ NAS 账号已授权成功，但暂时连不上设备直连地址（39231）。请在下方「直连地址」手动填写后点「重新检查」', true)
+      say('✅ NAS 账号已授权成功，但暂时连不上设备直连地址（39232）。请在下方「直连地址」手动填写后点「重新检查」', true)
     }
   } catch (e) {
     say('❌ ' + (e.message || String(e)))
@@ -99,7 +99,7 @@ async function doRecheck() {
       await syncNow()
       await load()
     } else {
-      say('❌ 仍未连通。请确认 NAS 防火墙放行 39231 端口，或填写正确地址')
+      say('❌ 仍未连通。请确认 NAS 防火墙放行 39232 端口，或填写正确地址')
     }
   } catch (e) {
     say('❌ ' + (e.message || String(e)))
@@ -171,7 +171,7 @@ onMounted(load)
       <section class="card">
         <div class="sec-title">方式二：配对码</div>
         <label class="field"><span>NAS 设备直连地址（或网关地址）</span>
-          <input v-model="origin" type="text" placeholder="例如：http://192.168.31.204:39231" />
+          <input v-model="origin" type="text" placeholder="例如：http://192.168.31.204:39232" />
         </label>
         <label class="field"><span>6 位配对码（Web 端 KwinkGuide → 设置 → 生成配对码）</span>
           <input v-model="code" type="text" inputmode="numeric" maxlength="6" placeholder="000000" />
@@ -183,8 +183,8 @@ onMounted(load)
       <!-- 授权成功但直连未连通：手动补地址 -->
       <section v-if="auth && !origin" class="card">
         <div class="sec-title">直连地址（手动补填）</div>
-        <label class="field"><span>设备直连地址（含 39231 端口，不带 /app/ 前缀）</span>
-          <input v-model="manualOrigin" type="text" placeholder="例如：http://192.168.31.204:39231" />
+        <label class="field"><span>设备直连地址（含 39232 端口，不带 /app/ 前缀）</span>
+          <input v-model="manualOrigin" type="text" placeholder="例如：http://192.168.31.204:39232" />
         </label>
         <button class="btn" :disabled="busy" @click="doRecheck">{{ busy ? '检查中…' : '重新检查' }}</button>
         <p class="dim">授权已成功且令牌已保存，补上可达地址即可同步，无需重新授权。</p>

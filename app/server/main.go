@@ -209,15 +209,18 @@ func main() {
 	}
 
 	// 设备直连端口（"0"/空 = 关闭）
+	// ⚠️ 绑定失败只告警不退出：网关通道（Web UI/账号授权）不受影响，
+	//    插件直连降级不可用——不能因端口冲突拖死整个应用。
 	if dport := strings.TrimSpace(cfg.DevicePort); dport != "" && dport != "0" {
 		ln, err := net.Listen("tcp", ":"+dport)
 		if err != nil {
-			log.Fatalf("listen device tcp %s: %v", dport, err)
+			log.Printf("WARN device direct port %s unavailable (%v); gateway still serving", dport, err)
+		} else {
+			devServer := &http.Server{Handler: buildDeviceEngine(cfg, store)}
+			servers = append(servers, devServer)
+			log.Printf("device direct listening on tcp %s (bearer only)", dport)
+			go serve(devServer, ln)
 		}
-		devServer := &http.Server{Handler: buildDeviceEngine(cfg, store)}
-		servers = append(servers, devServer)
-		log.Printf("device direct listening on tcp %s (bearer only)", dport)
-		go serve(devServer, ln)
 	} else {
 		log.Printf("device direct port disabled (DEVICE_PORT=%q)", cfg.DevicePort)
 	}

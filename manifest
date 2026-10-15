@@ -1,5 +1,5 @@
 appname=kwinkguide
-version=0.4.1
+version=0.5.0
 display_name=KwinkGuide 导航
 desc=个人导航页 + Docker 容器自动识别 + 多端数据同步（NAS 权威副本）
 maintainer=sprout-cooler
@@ -27,8 +27,9 @@ ctl_stop=true
 checkport=false
 
 ; 设备直连端口（浏览器插件 Bearer 通道，不经统一网关）：
-; fnOS 启动前检查占用，实际端口经 TRIM_SERVICE_PORT 注入，cmd/main 透传给容器
-service_port=39231
+; fnOS 启动前检查占用，实际端口经 TRIM_SERVICE_PORT 注入，cmd/main 透传给容器。
+; ⚠️ 39231 已被同机 fnosvault 占用（真机 2026-10-16 实测 bind: address already in use），改用 39232
+service_port=39232
 
 ; 前端暂不调用 @trimjs/web-app JS SDK，不声明 micro_app
 ; micro_app=true
