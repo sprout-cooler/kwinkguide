@@ -15,3 +15,4 @@ b335f2d9e6cbb2f7257a7cc1e5540dd86734c3ee1d53638769dac74718aafe2f  kwinkguide_0.3
 f01c5822f928239d5471b0a33ae4a267604b6676f866223e15a1be8129cf4bb5  kwinkguide-ext-0.4.2-chrome.zip  version=0.4.2 date=2026-10-16 01:49:07 git=75f9eba (插件三端交付·账号授权)
 f01c5822f928239d5471b0a33ae4a267604b6676f866223e15a1be8129cf4bb5  kwinkguide-ext-0.4.2-edge.zip  version=0.4.2 date=2026-10-16 01:49:09 git=75f9eba (插件三端交付·账号授权)
 9c1769361abeee9bce73fb50e3448a76af7bbf4d76866a1868c3713a784e75fe  kwinkguide-ext-0.4.2-firefox.zip  version=0.4.2 date=2026-10-16 01:49:11 git=75f9eba (插件三端交付·账号授权)
+cc7a252f8ddbb42e6258ad31dd5266f2d0a6f02a2b986e1e6d6a5b10f6b6a810  kwinkguide_0.4.1_x86_20261016.fpk  version=0.4.1 date=2026-10-16 02:02:03 git=6e53c56

@@ -1,0 +1,282 @@
+<script setup>
+// 设置中心（整页）：常规 / 外观 / 组件 / 关于
+// 数据：服务端 settings（跨端同步）；主题为每浏览器偏好（localStorage）。
+import { ref, onMounted } from 'vue'
+import {
+  getServerSetting, setServerSetting,
+  loadGroups, loadMemorials, saveMemorials,
+  currentTheme, setTheme,
+} from '../settings.js'
+
+const emit = defineEmits(['close', 'changed'])
+const props = defineProps({
+  newsEnabled: Boolean,
+  newsSource: String,
+})
+
+const tab = ref('general')
+const tabs = [
+  { id: 'general', name: '常规', icon: '⚙️' },
+  { id: 'appearance', name: '外观', icon: '🎨' },
+  { id: 'widgets', name: '组件', icon: '🧩' },
+  { id: 'about', name: '关于', icon: 'ℹ️' },
+]
+
+const engine = ref('bing')
+const startupGroup = ref('__all__')
+const groups = ref([])
+const theme = ref(currentTheme())
+
+const memorials = ref([])
+const newsEnabled = ref(props.newsEnabled)
+const newsSource = ref(props.newsSource || 'sina')
+
+const engines = { bing: '必应', baidu: '百度', google: '谷歌' }
+const newsSources = { sina: '新浪滚动新闻', '36kr': '36氪快讯' }
+
+function say(text, ok = true) {
+  msg.value = text
+  msgOk.value = ok
+  setTimeout(() => { msg.value = '' }, 4000)
+}
+const msg = ref('')
+const msgOk = ref(false)
+
+async function loadAll() {
+  engine.value = await getServerSetting('search.engine', localStorage.getItem('kwinkguide.engine') || 'bing')
+  startupGroup.value = await getServerSetting('ui.startupGroup', '__all__')
+  groups.value = await loadGroups()
+  memorials.value = await loadMemorials()
+  newsEnabled.value = (await getServerSetting('news.enabled', props.newsEnabled ? '1' : '0')) === '1'
+  newsSource.value = await getServerSetting('news.source', props.newsSource || 'sina')
+}
+
+async function saveEngine() {
+  await setServerSetting('search.engine', engine.value)
+  localStorage.setItem('kwinkguide.engine', engine.value)
+  emit('changed')
+  say('默认搜索引擎已保存')
+}
+async function saveStartupGroup() {
+  await setServerSetting('ui.startupGroup', startupGroup.value)
+  emit('changed')
+  say('启动分类已保存')
+}
+function pickTheme(m) {
+  theme.value = m
+  setTheme(m)
+  say('主题已应用（每浏览器生效）')
+}
+
+// ---- 纪念日管理 ----
+const newMem = ref({ name: '', date: '', icon: '📌' })
+function memKind(date) { return /^\d{4}-/.test(date) ? '周年计数' : '年度倒数' }
+async function addMemorial() {
+  const name = newMem.value.name.trim()
+  const date = newMem.value.date.trim()
+  if (!name || !date) { say('名称与日期必填', false); return }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) && !/^\d{2}-\d{2}$/.test(date)) {
+    say('日期格式：MM-DD（年度）或 YYYY-MM-DD（周年）', false); return
+  }
+  memorials.value.push({ id: Date.now().toString(36), name, date, icon: newMem.value.icon || '📌' })
+  await saveMemorials(memorials.value)
+  newMem.value = { name: '', date: '', icon: '📌' }
+  emit('changed')
+  say('纪念日已添加')
+}
+async function removeMemorial(id) {
+  memorials.value = memorials.value.filter((m) => m.id !== id)
+  await saveMemorials(memorials.value)
+  emit('changed')
+  say('已删除')
+}
+
+async function saveNews() {
+  await setServerSetting('news.enabled', newsEnabled.value ? '1' : '0')
+  await setServerSetting('news.source', newsSource.value)
+  emit('changed')
+  say('资讯组件设置已保存')
+}
+
+onMounted(loadAll)
+</script>
+
+<template>
+  <div class="settings-mask">
+    <div class="settings-page">
+      <aside class="sp-side">
+        <div class="sp-brand"><span class="sp-logo">K</span> 设置中心</div>
+        <button
+          v-for="t in tabs" :key="t.id"
+          class="sp-tab" :class="{ active: tab === t.id }"
+          @click="tab = t.id"
+        >
+          <span>{{ t.icon }}</span><span>{{ t.name }}</span>
+        </button>
+        <button class="sp-close" @click="emit('close')">← 返回主页</button>
+      </aside>
+
+      <main class="sp-main">
+        <!-- 常规 -->
+        <section v-show="tab === 'general'">
+          <h2>常规</h2>
+          <div class="row">
+            <div class="row-info">
+              <div class="row-name">默认搜索引擎</div>
+              <div class="row-desc">新标签搜索框与地址栏使用的引擎</div>
+            </div>
+            <select v-model="engine" class="sp-select" @change="saveEngine">
+              <option v-for="(n, k) in engines" :key="k" :value="k">{{ n }}</option>
+            </select>
+          </div>
+          <div class="row">
+            <div class="row-info">
+              <div class="row-name">启动分类</div>
+              <div class="row-desc">打开主页时默认展示的分类</div>
+            </div>
+            <select v-model="startupGroup" class="sp-select" @change="saveStartupGroup">
+              <option value="__all__">全部</option>
+              <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.icon }} {{ g.name }}</option>
+            </select>
+          </div>
+        </section>
+
+        <!-- 外观 -->
+        <section v-show="tab === 'appearance'">
+          <h2>外观</h2>
+          <div class="row">
+            <div class="row-info">
+              <div class="row-name">主题模式</div>
+              <div class="row-desc">跟随系统 / 强制浅色 / 强制深色（每浏览器生效）</div>
+            </div>
+            <div class="seg">
+              <button v-for="m in [{id:'auto',n:'跟随系统'},{id:'light',n:'浅色'},{id:'dark',n:'深色'}]"
+                :key="m.id" class="seg-btn" :class="{ active: theme === m.id }" @click="pickTheme(m.id)">
+                {{ m.n }}
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 组件 -->
+        <section v-show="tab === 'widgets'">
+          <h2>组件</h2>
+
+          <div class="row col">
+            <div class="row-info">
+              <div class="row-name">纪念日</div>
+              <div class="row-desc">周年计数用 YYYY-MM-DD；节日倒数用 MM-DD。展示最近的一条。</div>
+            </div>
+            <div class="mem-list">
+              <div v-for="m in memorials" :key="m.id" class="mem-row">
+                <span>{{ m.icon }} {{ m.name }}</span>
+                <span class="mem-date">{{ m.date }}（{{ memKind(m.date) }}）</span>
+                <button class="mini-btn" @click="removeMemorial(m.id)">删除</button>
+              </div>
+              <div v-if="!memorials.length" class="dim">还没有纪念日，添加一个吧</div>
+            </div>
+            <div class="mem-add">
+              <input v-model="newMem.icon" class="sp-input icon" type="text" placeholder="📌" maxlength="4" />
+              <input v-model="newMem.name" class="sp-input" type="text" placeholder="名称（如：与酱结婚）" />
+              <input v-model="newMem.date" class="sp-input" type="text" placeholder="MM-DD 或 YYYY-MM-DD" />
+              <button class="btn primary" @click="addMemorial">添加</button>
+            </div>
+          </div>
+
+          <div class="row">
+            <div class="row-info">
+              <div class="row-name">今日资讯</div>
+              <div class="row-desc">服务端定时抓取公开 RSS（30 分钟缓存），展示 6 条要闻</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" v-model="newsEnabled" @change="saveNews" />
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="row" v-if="newsEnabled">
+            <div class="row-info">
+              <div class="row-name">资讯来源</div>
+              <div class="row-desc">公开 RSS 源，后续可扩展</div>
+            </div>
+            <select v-model="newsSource" class="sp-select" @change="saveNews">
+              <option v-for="(n, k) in newsSources" :key="k" :value="k">{{ n }}</option>
+            </select>
+          </div>
+        </section>
+
+        <!-- 关于 -->
+        <section v-show="tab === 'about'">
+          <h2>关于</h2>
+          <div class="row"><div class="row-info"><div class="row-name">KwinkGuide</div>
+            <div class="row-desc">个人导航 · NAS 权威副本 · 多端增量同步。自托管于你的飞牛 NAS，数据不出家门。</div></div></div>
+          <div class="row"><div class="row-info"><div class="row-name">项目地址</div>
+            <div class="row-desc"><a href="https://gitee.com/cool_fashion_palace_2514978304/kwink-guide" target="_blank" rel="noopener">gitee.com/cool_fashion_palace_2514978304/kwink-guide</a></div></div></div>
+          <div class="row"><div class="row-info"><div class="row-name">设计说明</div>
+            <div class="row-desc">界面与功能为独立实现，参考了主流导航产品的产品形态，未使用其任何素材、代码或商标。</div></div></div>
+        </section>
+      </main>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.settings-mask { position: fixed; inset: 0; z-index: 70; background: var(--bg-grad) fixed; overflow: auto; }
+.settings-page { display: flex; min-height: 100%; }
+.sp-side {
+  width: 200px; flex-shrink: 0;
+  background: var(--card); border-right: 1px solid var(--border);
+  padding: 18px 10px;
+  display: flex; flex-direction: column; gap: 4px;
+  position: sticky; top: 0; height: 100vh;
+}
+.sp-brand { display: flex; align-items: center; gap: 8px; font-weight: 700; padding: 4px 10px 14px; }
+.sp-logo { width: 28px; height: 28px; border-radius: 8px; background: linear-gradient(135deg, #3d7bff, #7a5cff);
+  color: #fff; display: flex; align-items: center; justify-content: center; font-size: 14px; }
+.sp-tab { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 10px;
+  font-size: 13.5px; color: var(--text); text-align: left; }
+.sp-tab:hover { background: var(--accent-weak); }
+.sp-tab.active { background: var(--accent-weak); color: var(--accent); font-weight: 600; }
+.sp-close { margin-top: auto; padding: 9px 12px; border-radius: 10px; font-size: 12.5px;
+  color: var(--text-dim); border: 1px solid var(--border); }
+.sp-close:hover { color: var(--accent); border-color: var(--accent); }
+
+.sp-main { flex: 1; padding: 30px 40px; max-width: 860px; }
+.sp-main h2 { font-size: 18px; margin-bottom: 16px; }
+.row {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 14px 0; border-bottom: 1px solid var(--row-border);
+}
+.row.col { flex-direction: column; align-items: stretch; }
+.row-info { flex: 1; }
+.row-name { font-size: 14px; font-weight: 600; }
+.row-desc { font-size: 12px; color: var(--text-dim); margin-top: 3px; line-height: 1.6; }
+.sp-select { padding: 8px 12px; border-radius: 10px; border: 1px solid var(--input-border);
+  background: var(--input-bg); color: var(--text); outline: none; }
+.sp-input { padding: 8px 10px; border-radius: 10px; border: 1px solid var(--input-border);
+  background: var(--input-bg); color: var(--text); outline: none; font-size: 13px; }
+.sp-input.icon { width: 52px; text-align: center; }
+.seg { display: flex; background: var(--input-bg); border-radius: 10px; padding: 3px; gap: 2px; }
+.seg-btn { padding: 7px 14px; border-radius: 8px; font-size: 13px; color: var(--text-dim); }
+.seg-btn.active { background: var(--accent); color: #fff; }
+.mem-list { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.mem-row { display: flex; align-items: center; gap: 12px; font-size: 13.5px;
+  background: var(--input-bg); border-radius: 10px; padding: 8px 12px; }
+.mem-date { flex: 1; color: var(--text-dim); font-size: 12px; text-align: right; }
+.mini-btn { font-size: 12px; color: var(--danger); }
+.mem-add { display: flex; gap: 8px; align-items: center; }
+.mem-add .sp-input { flex: 1; }
+.btn { padding: 8px 16px; border-radius: 10px; border: 1px solid var(--border-strong);
+  background: var(--card-solid); color: var(--text); cursor: pointer; font-size: 13px; }
+.btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+.btn.primary:hover { filter: brightness(1.08); }
+.switch { position: relative; width: 44px; height: 24px; flex-shrink: 0; }
+.switch input { opacity: 0; width: 0; height: 0; }
+.slider { position: absolute; inset: 0; border-radius: 999px; background: var(--border-strong);
+  transition: .2s; cursor: pointer; }
+.slider::before { content: ''; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px;
+  border-radius: 50%; background: #fff; transition: .2s; }
+.switch input:checked + .slider { background: var(--accent); }
+.switch input:checked + .slider::before { transform: translateX(20px); }
+.dim { color: var(--text-dim); font-size: 12.5px; }
+a { color: var(--accent); }
+</style>

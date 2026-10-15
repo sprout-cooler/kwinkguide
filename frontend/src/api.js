@@ -109,6 +109,7 @@ export const api = {
   push: (changes) => req('/api/changes', { method: 'POST', body: JSON.stringify({ changes }) }),
   containers: () => req('/api/containers'),
   adopt: (id) => req(`/api/containers/${encodeURIComponent(id)}/adopt`, { method: 'POST' }),
+  news: (source) => req('/api/news' + (source ? '?source=' + encodeURIComponent(source) : '')),
   getSetting: (key) => req('/api/settings?key=' + encodeURIComponent(key)),
   setSetting: (key, value) => req('/api/settings', { method: 'PUT', body: JSON.stringify({ key, value }) }),
   // 配对码生成（公开接口，供插件/新设备配对）

@@ -8,6 +8,8 @@ import { uuidV7 } from '../uuid.js'
 const props = defineProps({
   item: { type: Object, default: null }, // null = 新增
   items: { type: Array, default: () => [] },
+  groups: { type: Array, default: () => [] }, // [{id,name,icon}]
+  defaultGroup: { type: String, default: '' }, // 新增时的默认分类
 })
 const emit = defineEmits(['close', 'saved'])
 
@@ -17,6 +19,7 @@ const url = ref(props.item?.url || '')
 const lanUrl = ref(props.item?.lan_url || '')
 const wanUrl = ref(props.item?.wan_url || '')
 const icon = ref(props.item?.icon || '')
+const groupId = ref(props.item?.group_id || props.defaultGroup || '')
 const saving = ref(false)
 const err = ref('')
 
@@ -47,7 +50,7 @@ async function save() {
         LanURL: lan,
         WanURL: wan,
         Icon: icon.value.trim(),
-        GroupID: it.group_id || '',
+        GroupID: groupId.value,
         Pos: it.pos || 0,
         ContainerID: it.container_id || '',
         Payload: '{}',
@@ -63,7 +66,7 @@ async function save() {
         LanURL: lan,
         WanURL: wan,
         Icon: icon.value.trim(),
-        GroupID: '',
+        GroupID: groupId.value,
         Pos: pos,
         ContainerID: '',
         Payload: '{}',
@@ -89,6 +92,13 @@ async function save() {
       <label class="field">
         <span>主地址 *</span>
         <input v-model="url" type="text" placeholder="例如：192.168.1.10:8096（自动补 http://）" @keydown.enter="save" />
+      </label>
+      <label class="field">
+        <span>所属分类</span>
+        <select v-model="groupId" class="sel">
+          <option value="">默认</option>
+          <option v-for="g in props.groups" :key="g.id" :value="g.id">{{ g.icon }} {{ g.name }}</option>
+        </select>
       </label>
       <div class="two-col">
         <label class="field">
@@ -139,6 +149,9 @@ async function save() {
   outline: none; font-size: 14px; background: var(--input-bg);
 }
 .field input:focus { border-color: var(--accent); }
+.sel { width: 100%; padding: 9px 12px; border: 1px solid var(--input-border); border-radius: 10px;
+  outline: none; font-size: 14px; background: var(--input-bg); }
+.sel:focus { border-color: var(--accent); }
 .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .err { color: var(--danger); font-size: 13px; margin: 4px 0 8px; }
 .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }

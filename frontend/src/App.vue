@@ -1,18 +1,32 @@
 <script setup>
+// 主页：侧栏分类（滚轮切换）+ 组件行（纪念日/今日资讯）+ 导航网格 + 设置中心
 import { ref, computed, reactive, onMounted, onBeforeUnmount } from 'vue'
-import { api, ensureAuth, selfPair, clearAuth, getAuth, pushDelete } from './api.js'
+import { api, ensureAuth, selfPair, clearAuth, getAuth, pushDelete, pushUpsert } from './api.js'
+import { uuidV7 } from './uuid.js'
+import {
+  loadGroups, saveGroups, loadMemorials,
+  getServerSetting, setServerSetting, currentTheme, applyTheme,
+} from './settings.js'
+import Sidebar from './components/Sidebar.vue'
+import WidgetRow from './components/WidgetRow.vue'
+import SettingsPage from './components/SettingsPage.vue'
 import ItemModal from './components/ItemModal.vue'
 import DockerPanel from './components/DockerPanel.vue'
-import SettingsPanel from './components/SettingsPanel.vue'
 
 // ---- 状态 ----
 const items = ref([])
+const groups = ref([])
+const activeGroup = ref('__all__')
+const memorials = ref([])
+const newsEnabled = ref(false)
+const newsSource = ref('sina')
 const loading = ref(true)
 const toast = ref('')
-const editing = ref(null) // null=关闭；{}=新增；item=编辑
+const editing = ref(null)
 const showDocker = ref(false)
 const showSettings = ref(false)
 const brokenIcons = reactive(new Set())
+const mainArea = ref(null)
 
 const engines = {
   bing: { name: '必应', url: 'https://www.bing.com/search?q=%s' },
@@ -42,12 +56,89 @@ function showToast(msg) {
   toastTimer = setTimeout(() => (toast.value = ''), 3200)
 }
 
-// ---- 数据 ----
+// ---- 数据加载 ----
 async function loadItems() {
   const data = await api.items()
   items.value = data.items || []
 }
+async function loadSettings() {
+  groups.value = await loadGroups()
+  memorials.value = await loadMemorials()
+  newsEnabled.value = (await getServerSetting('news.enabled', '0')) === '1'
+  newsSource.value = await getServerSetting('news.source', 'sina')
+  const savedEngine = await getServerSetting('search.engine', '')
+  if (savedEngine && engines[savedEngine]) {
+    engine.value = savedEngine
+    localStorage.setItem('kwinkguide.engine', savedEngine)
+  }
+  const startup = await getServerSetting('ui.startupGroup', '__all__')
+  const list = ['__all__', ...groups.value.map((g) => g.id)]
+  if (list.includes(startup)) activeGroup.value = startup
+}
 
+// ---- 分类 ----
+const visibleItems = computed(() => {
+  if (activeGroup.value === '__all__') return items.value
+  return items.value.filter((i) => i.group_id === activeGroup.value)
+})
+const activeGroupName = computed(() => {
+  if (activeGroup.value === '__all__') return '全部'
+  return groups.value.find((g) => g.id === activeGroup.value)?.name || ''
+})
+
+async function handleGroupChange(e) {
+  try {
+    if (e.op === 'add') {
+      const g = { id: uuidV7(), name: e.name, icon: e.icon }
+      groups.value.push(g)
+      await saveGroups(groups.value)
+      activeGroup.value = g.id
+    } else if (e.op === 'rename') {
+      const g = groups.value.find((x) => x.id === e.id)
+      if (g) { g.name = e.name; g.icon = e.icon; await saveGroups(groups.value) }
+    } else if (e.op === 'remove') {
+      // 该分类下条目迁回「默认」（走同步通道，其他端跟随）
+      const moved = items.value.filter((i) => i.group_id === e.id)
+      for (const it of moved) {
+        await pushUpsert({
+          ID: it.id, Type: it.type || 'link', Title: it.title || '', URL: it.url || '',
+          LanURL: it.lan_url || '', WanURL: it.wan_url || '', Icon: it.icon || '',
+          GroupID: '', Pos: it.pos || 0, ContainerID: it.container_id || '', Payload: '{}',
+        }, (it.rev || 0) + 1)
+      }
+      groups.value = groups.value.filter((x) => x.id !== e.id)
+      await saveGroups(groups.value)
+      if (activeGroup.value === e.id) activeGroup.value = '__all__'
+      await loadItems()
+    }
+  } catch (err) {
+    showToast('分类操作失败：' + err.message)
+  }
+}
+
+// ---- 滚轮切换分类（内容不可滚或已到边缘才切换，节流 500ms） ----
+let wheelLock = 0
+function onWheel(e) {
+  const el = mainArea.value
+  if (!el) return
+  const canScroll = el.scrollHeight > el.clientHeight + 4
+  if (canScroll && !((e.deltaY > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 4) || (e.deltaY < 0 && el.scrollTop <= 4))) {
+    return
+  }
+  const t = Date.now()
+  if (t - wheelLock < 500 || Math.abs(e.deltaY) < 25) return
+  wheelLock = t
+  const list = ['__all__', ...groups.value.map((g) => g.id)]
+  const idx = list.indexOf(activeGroup.value)
+  const next = e.deltaY > 0 ? Math.min(idx + 1, list.length - 1) : Math.max(idx - 1, 0)
+  if (next !== idx) {
+    activeGroup.value = list[next]
+    const g = next === 0 ? '全部' : groups.value[next - 1]?.name || ''
+    showToast(`已切换到「${g}」`)
+  }
+}
+
+// ---- 数据操作 ----
 async function removeItem(it) {
   if (!window.confirm(`删除「${it.title}」？`)) return
   try {
@@ -68,6 +159,10 @@ async function onDockerChanged() {
   showDocker.value = false
   await loadItems().catch(() => {})
   showToast('容器已收录')
+}
+
+function onSettingsChanged() {
+  loadSettings().catch(() => {})
 }
 
 // ---- 展示辅助 ----
@@ -91,6 +186,7 @@ function openItem(it) {
 function setEngine(e) {
   engine.value = e
   localStorage.setItem('kwinkguide.engine', e)
+  setServerSetting('search.engine', e).catch(() => {})
 }
 function search() {
   const q = keyword.value.trim()
@@ -110,12 +206,15 @@ async function rePair() {
   showToast('已重新配对')
 }
 
+// 启动时应用本地主题偏好
+applyTheme(currentTheme())
+
 onMounted(async () => {
   clockTimer = setInterval(() => (now.value = new Date()), 1000)
   try {
     await ensureAuth()
     auth.value = getAuth()
-    await loadItems()
+    await Promise.all([loadItems(), loadSettings()])
   } catch (e) {
     showToast('初始化失败：' + e.message)
   } finally {
@@ -127,96 +226,115 @@ onBeforeUnmount(() => clearInterval(clockTimer))
 
 <template>
   <div class="page">
-    <!-- 顶栏 -->
-    <header class="topbar">
-      <div class="brand">
-        <div class="logo">K</div>
-        <span class="brand-name">KwinkGuide</span>
-      </div>
+    <Sidebar
+      :groups="groups"
+      :active="activeGroup"
+      @select="activeGroup = $event"
+      @change="handleGroupChange"
+    />
 
-      <div class="search">
-        <select class="search-engine" :value="engine" @change="setEngine($event.target.value)">
-          <option v-for="(e, k) in engines" :key="k" :value="k">{{ e.name }}</option>
-        </select>
-        <input
-          v-model="keyword"
-          class="search-input"
-          type="text"
-          placeholder="搜索一下…"
-          @keydown.enter="search"
-        />
-        <button class="search-btn" @click="search">搜索</button>
-      </div>
-
-      <div class="top-right">
-        <div class="clock">
-          <div class="clock-time">{{ timeText }}</div>
-          <div class="clock-date">{{ dateText }}</div>
+    <div class="main-area" ref="mainArea" @wheel.passive="onWheel">
+      <header class="topbar">
+        <div class="brand">
+          <div class="logo">K</div>
+          <span class="brand-name">{{ activeGroupName }}</span>
         </div>
-        <button class="ghost-btn" @click="showDocker = true">容器</button>
-        <button class="ghost-btn" @click="showSettings = true">设置</button>
-      </div>
-    </header>
 
-    <!-- 导航网格 -->
-    <main class="content">
-      <div v-if="loading" class="hint">加载中…</div>
-      <div v-else-if="items.length === 0" class="empty">
-        <div class="empty-icon">+</div>
-        <p>还没有导航条目</p>
-        <p class="dim">点下方「添加导航」，或在「容器」里一键收录 Docker 服务</p>
-      </div>
-      <div v-else class="grid">
-        <div
-          v-for="it in items"
-          :key="it.id"
-          class="tile"
-          :title="it.url"
-          @click="openItem(it)"
-        >
-          <div class="tile-icon">
-            <img
-              v-if="it.icon && !brokenIcons.has(it.id)"
-              :src="it.icon"
-              alt=""
-              @error="brokenIcons.add(it.id)"
-            />
-            <span
-              v-else
-              class="tile-letter"
-              :style="{ background: `hsl(${hue(it.title || it.id)} 68% 55%)` }"
-            >{{ initial(it.title) }}</span>
+        <div class="search">
+          <select class="search-engine" :value="engine" @change="setEngine($event.target.value)">
+            <option v-for="(e, k) in engines" :key="k" :value="k">{{ e.name }}</option>
+          </select>
+          <input
+            v-model="keyword"
+            class="search-input"
+            type="text"
+            placeholder="搜索一下…"
+            @keydown.enter="search"
+          />
+          <button class="search-btn" @click="search">搜索</button>
+        </div>
+
+        <div class="top-right">
+          <div class="clock">
+            <div class="clock-time">{{ timeText }}</div>
+            <div class="clock-date">{{ dateText }}</div>
           </div>
-          <div class="tile-title">{{ it.title || '未命名' }}</div>
-          <span v-if="it.type === 'container'" class="badge">容器</span>
-          <div class="tile-ops">
-            <button class="op" title="编辑" @click.stop="editing = it">编</button>
-            <button class="op op-danger" title="删除" @click.stop="removeItem(it)">删</button>
-          </div>
+          <button class="ghost-btn" @click="showDocker = true">容器</button>
+          <button class="ghost-btn" @click="showSettings = true">设置</button>
         </div>
+      </header>
 
-        <div class="tile tile-add" @click="editing = {}">
-          <div class="tile-icon"><span class="plus">＋</span></div>
-          <div class="tile-title dim">添加导航</div>
-        </div>
-      </div>
-    </main>
+      <main class="content">
+        <div v-if="loading" class="hint">加载中…</div>
+        <template v-else>
+          <WidgetRow
+            v-if="memorials.length || newsEnabled"
+            :memorials="memorials"
+            :news-enabled="newsEnabled"
+            :news-source="newsSource"
+            @open-settings="showSettings = true"
+          />
+
+          <div v-if="visibleItems.length === 0" class="empty">
+            <div class="empty-icon">+</div>
+            <p>这个分类还没有条目</p>
+            <p class="dim">点下方「添加导航」，滚轮上下滚动可切换分类</p>
+          </div>
+          <div v-else class="grid">
+            <div
+              v-for="it in visibleItems"
+              :key="it.id"
+              class="tile"
+              :title="it.url"
+              @click="openItem(it)"
+            >
+              <div class="tile-icon">
+                <img
+                  v-if="it.icon && !brokenIcons.has(it.id)"
+                  :src="it.icon"
+                  alt=""
+                  @error="brokenIcons.add(it.id)"
+                />
+                <span
+                  v-else
+                  class="tile-letter"
+                  :style="{ background: `hsl(${hue(it.title || it.id)} 68% 55%)` }"
+                >{{ initial(it.title) }}</span>
+              </div>
+              <div class="tile-title">{{ it.title || '未命名' }}</div>
+              <span v-if="it.type === 'container'" class="badge">容器</span>
+              <div class="tile-ops">
+                <button class="op" title="编辑" @click.stop="editing = it">编</button>
+                <button class="op op-danger" title="删除" @click.stop="removeItem(it)">删</button>
+              </div>
+            </div>
+
+            <div class="tile tile-add" @click="editing = {}">
+              <div class="tile-icon"><span class="plus">＋</span></div>
+              <div class="tile-title dim">添加导航</div>
+            </div>
+          </div>
+        </template>
+      </main>
+    </div>
 
     <!-- 弹层 -->
     <ItemModal
       v-if="editing !== null"
       :item="editing.id ? editing : null"
       :items="items"
+      :groups="groups"
+      :default-group="activeGroup === '__all__' ? '' : activeGroup"
       @close="editing = null"
       @saved="onSaved"
     />
     <DockerPanel v-if="showDocker" @close="showDocker = false" @changed="onDockerChanged" />
-    <SettingsPanel
+    <SettingsPage
       v-if="showSettings"
-      :auth="auth"
-      :item-count="items.length"
+      :news-enabled="newsEnabled"
+      :news-source="newsSource"
       @close="showSettings = false"
-      @re-pair="rePair"
+      @changed="onSettingsChanged"
     />
 
     <!-- 轻提示 -->
@@ -228,7 +346,12 @@ onBeforeUnmount(() => clearInterval(clockTimer))
 
 <style scoped>
 .page {
-  min-height: 100%;
+  min-height: 100vh;
+  display: flex;
+}
+.main-area {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
 }
@@ -238,9 +361,9 @@ onBeforeUnmount(() => clearInterval(clockTimer))
   display: flex;
   align-items: center;
   gap: 18px;
-  padding: 18px 28px;
+  padding: 18px 28px 6px;
 }
-.brand { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+.brand { display: flex; align-items: center; gap: 10px; flex-shrink: 0; min-width: 120px; }
 .logo {
   width: 34px; height: 34px;
   border-radius: 10px;
@@ -248,7 +371,7 @@ onBeforeUnmount(() => clearInterval(clockTimer))
   color: #fff; font-weight: 700; font-size: 18px;
   display: flex; align-items: center; justify-content: center;
 }
-.brand-name { font-weight: 700; font-size: 17px; letter-spacing: 0.3px; }
+.brand-name { font-weight: 700; font-size: 16px; letter-spacing: 0.3px; }
 
 .search {
   flex: 1;
@@ -286,8 +409,8 @@ onBeforeUnmount(() => clearInterval(clockTimer))
 .ghost-btn:hover { border-color: var(--accent); color: var(--accent); }
 
 /* 内容区 */
-.content { flex: 1; padding: 26px 40px 60px; }
-.hint, .empty { text-align: center; color: var(--text-dim); padding-top: 90px; }
+.content { flex: 1; padding: 14px 34px 60px; }
+.hint, .empty { text-align: center; color: var(--text-dim); padding-top: 80px; }
 .empty-icon {
   width: 64px; height: 64px; margin: 0 auto 14px;
   border-radius: 18px; background: var(--card);
