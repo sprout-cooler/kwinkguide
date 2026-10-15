@@ -79,6 +79,7 @@ function hue(str) {
 function initial(title) {
   return (title || '?').trim().slice(0, 1).toUpperCase()
 }
+// 打开优先级：主地址 → 内网地址 → 外网地址（内外网切换的基础）
 function openItem(it) {
   const u = it.url || it.lan_url || it.wan_url
   if (!u) {
@@ -320,7 +321,7 @@ onBeforeUnmount(() => clearInterval(clockTimer))
   border-radius: 14px;
   overflow: hidden;
   display: flex; align-items: center; justify-content: center;
-  background: rgba(31, 60, 105, 0.05);
+  background: var(--tile-icon-bg);
 }
 .tile-icon img { width: 100%; height: 100%; object-fit: cover; }
 .tile-letter { color: #fff; font-size: 24px; font-weight: 700; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
@@ -340,37 +341,19 @@ onBeforeUnmount(() => clearInterval(clockTimer))
 .tile:hover .tile-ops { display: flex; }
 .op {
   font-size: 11px; padding: 3px 7px; border-radius: 7px;
-  background: rgba(255, 255, 255, 0.92); border: 1px solid var(--border);
+  background: var(--card-solid); border: 1px solid var(--border);
 }
 .op:hover { color: var(--accent); border-color: var(--accent); }
 .op-danger:hover { color: var(--danger); border-color: var(--danger); }
 
-.tile-add { border-style: dashed; background: rgba(255, 255, 255, 0.5); }
-.tile-add:hover { border-color: var(--accent); }
+.tile-add { border-style: dashed; opacity: 0.8; }
+.tile-add:hover { border-color: var(--accent); opacity: 1; }
 .plus { font-size: 26px; color: var(--accent); }
-
-/* 弹层通用 */
-.modal-mask {
-  position: fixed; inset: 0; z-index: 50;
-  background: rgba(20, 35, 60, 0.35);
-  display: flex; align-items: center; justify-content: center;
-  padding: 20px;
-}
-.modal {
-  width: 100%; max-width: 480px;
-  background: var(--card-solid);
-  border-radius: 16px;
-  box-shadow: 0 18px 60px rgba(15, 35, 70, 0.25);
-  padding: 22px 24px;
-  max-height: 84vh;
-  overflow: auto;
-}
-.modal h3 { font-size: 16px; margin-bottom: 16px; }
 
 /* 轻提示 */
 .toast {
   position: fixed; top: 22px; left: 50%; transform: translateX(-50%);
-  background: rgba(30, 45, 70, 0.92); color: #fff;
+  background: var(--toast-bg); color: #fff;
   padding: 10px 20px; border-radius: 10px; font-size: 13px;
   z-index: 99; box-shadow: var(--shadow);
 }

@@ -85,36 +85,36 @@ function copyCode() {
 <style scoped>
 .modal-mask {
   position: fixed; inset: 0; z-index: 60;
-  background: rgba(20, 35, 60, 0.35);
+  background: var(--mask);
   display: flex; align-items: center; justify-content: center;
   padding: 20px;
 }
 .modal {
   width: 100%; max-width: 480px;
-  background: #fff; border-radius: 16px;
-  box-shadow: 0 18px 60px rgba(15, 35, 70, 0.25);
+  background: var(--card-solid); border-radius: 16px;
+  box-shadow: var(--panel-shadow);
   padding: 22px 24px;
   max-height: 80vh; overflow: auto;
 }
 .modal h3 { font-size: 16px; margin-bottom: 14px; }
-.sec { border-top: 1px solid rgba(15, 40, 80, 0.07); padding: 14px 0; }
-.sec-title { font-size: 12px; color: #6b7a90; margin-bottom: 10px; letter-spacing: 0.5px; }
+.sec { border-top: 1px solid var(--row-border); padding: 14px 0; }
+.sec-title { font-size: 12px; color: var(--text-dim); margin-bottom: 10px; letter-spacing: 0.5px; }
 .kv { display: flex; justify-content: space-between; font-size: 14px; padding: 3px 0; }
-.kv b.ok { color: #2fa96e; }
-.kv b.bad { color: #e5484d; }
+.kv b.ok { color: var(--ok); }
+.kv b.bad { color: var(--danger); }
 .mono { font-family: Consolas, monospace; font-size: 13px; }
-.dim { color: #6b7a90; font-size: 12px; line-height: 1.7; margin: 8px 0; }
+.dim { color: var(--text-dim); font-size: 12px; line-height: 1.7; margin: 8px 0; }
 .code-box {
   display: flex; align-items: center; gap: 10px;
-  background: #f6f8fb; border-radius: 10px; padding: 10px 14px; margin-bottom: 10px;
+  background: var(--code-bg); border-radius: 10px; padding: 10px 14px; margin-bottom: 10px;
 }
-.code { font-size: 24px; font-weight: 700; letter-spacing: 6px; color: #3d7bff; font-variant-numeric: tabular-nums; }
-.mini { font-size: 12px; color: #3d7bff; }
+.code { font-size: 24px; font-weight: 700; letter-spacing: 6px; color: var(--accent); font-variant-numeric: tabular-nums; }
+.mini { font-size: 12px; color: var(--accent); }
 .btn {
   padding: 8px 16px; border-radius: 10px; font-size: 13px;
-  border: 1px solid rgba(15, 40, 80, 0.14); background: #fff;
+  border: 1px solid var(--border-strong); background: var(--card-solid);
 }
-.btn.warn { color: #e5484d; border-color: rgba(229, 72, 77, 0.4); }
-.btn.warn:hover { background: rgba(229, 72, 77, 0.06); }
+.btn.warn { color: var(--danger); border-color: var(--danger); }
+.btn.warn:hover { background: var(--accent-weak); }
 .actions { display: flex; justify-content: flex-end; margin-top: 14px; }
 </style>

@@ -58,6 +58,16 @@ export function isConfigured() {
   return getConfig().then((c) => !!(c.nasOrigin && c.auth))
 }
 
+// 动态申请 NAS 站点权限：Chrome 走 optional_host_permissions；
+// Firefox MV3 的 host_permissions 本身即"可选"，同样用 permissions.request 授予。
+export async function ensureOriginPermission(origin) {
+  const u = new URL(origin).origin + '/*'
+  const api = globalThis.browser ?? chrome
+  const has = await api.permissions.contains({ origins: [u] })
+  if (has) return true
+  return api.permissions.request({ origins: [u] })
+}
+
 // ---- 拉取：按 seq 游标增量应用到本地库 ----
 export async function pullNow() {
   const { auth } = await getConfig()

@@ -61,8 +61,8 @@ onMounted(load)
         <p>⚠️ 无法读取 Docker（已降级为手动添加模式）</p>
         <p class="reason">{{ reason }}</p>
         <p class="dim">
-          无法读取 Docker：{{ reason }}。请确认应用 compose 已挂载 /var/run/docker.sock；
-          升级安装后首次启动需等待镜像构建完成。期间可用「添加导航」手动录入容器地址。
+          Docker 形态下 compose 已挂载 /var/run/docker.sock（容器内只读）。
+          若仍失败：确认应用容器正常运行、docker.sock 存在；期间可用「添加导航」手动录入容器地址。
         </p>
       </div>
 
@@ -101,43 +101,43 @@ onMounted(load)
 <style scoped>
 .modal-mask {
   position: fixed; inset: 0; z-index: 60;
-  background: rgba(20, 35, 60, 0.35);
+  background: var(--mask);
   display: flex; align-items: center; justify-content: center;
   padding: 20px;
 }
 .modal {
   width: 100%; max-width: 560px;
-  background: #fff; border-radius: 16px;
-  box-shadow: 0 18px 60px rgba(15, 35, 70, 0.25);
+  background: var(--card-solid); border-radius: 16px;
+  box-shadow: var(--panel-shadow);
   padding: 22px 24px;
   max-height: 80vh; overflow: auto;
 }
 .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
 .head h3 { font-size: 16px; }
-.refresh { font-size: 13px; color: #3d7bff; }
-.hint { color: #6b7a90; text-align: center; padding: 26px 0; }
+.refresh { font-size: 13px; color: var(--accent); }
+.hint { color: var(--text-dim); text-align: center; padding: 26px 0; }
 .unavailable { padding: 8px 2px 14px; font-size: 14px; }
 .unavailable .reason {
   font-family: Consolas, monospace; font-size: 12px;
-  background: #f6f8fb; border-radius: 8px; padding: 8px 10px; margin: 8px 0;
+  background: var(--code-bg); border-radius: 8px; padding: 8px 10px; margin: 8px 0;
   word-break: break-all;
 }
-.dim { color: #6b7a90; font-size: 12px; line-height: 1.7; }
+.dim { color: var(--text-dim); font-size: 12px; line-height: 1.7; }
 .list { list-style: none; }
 .row {
   display: flex; align-items: center; gap: 12px;
-  padding: 11px 2px; border-bottom: 1px solid rgba(15, 40, 80, 0.06);
+  padding: 11px 2px; border-bottom: 1px solid var(--row-border);
 }
 .row:last-child { border-bottom: none; }
 .info { flex: 1; min-width: 0; }
 .name { font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .state { font-size: 11px; font-weight: 400; padding: 2px 7px; border-radius: 6px; }
-.state.ok { background: rgba(47, 169, 110, 0.12); color: #2fa96e; }
-.state.off { background: rgba(100, 116, 139, 0.12); color: #64748b; }
-.adopted { font-size: 11px; padding: 2px 7px; border-radius: 6px; background: rgba(61, 123, 255, 0.12); color: #3d7bff; }
-.meta { font-size: 12px; color: #6b7a90; margin-top: 3px; word-break: break-all; }
-.btn { padding: 7px 14px; border-radius: 9px; border: 1px solid rgba(15, 40, 80, 0.14); background: #fff; font-size: 13px; }
-.btn.primary { background: #3d7bff; color: #fff; border-color: #3d7bff; }
+.state.ok { background: rgba(47, 169, 110, 0.12); color: var(--ok); }
+.state.off { background: var(--chip-off-bg); color: var(--chip-off-text); }
+.adopted { font-size: 11px; padding: 2px 7px; border-radius: 6px; background: var(--accent-weak); color: var(--accent); }
+.meta { font-size: 12px; color: var(--text-dim); margin-top: 3px; word-break: break-all; }
+.btn { padding: 7px 14px; border-radius: 9px; border: 1px solid var(--border-strong); background: var(--card-solid); font-size: 13px; }
+.btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
 .btn.primary:disabled { opacity: 0.6; }
 .actions { display: flex; justify-content: flex-end; margin-top: 14px; }
 </style>

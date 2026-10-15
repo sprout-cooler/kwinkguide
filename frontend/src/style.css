@@ -1,17 +1,61 @@
-/* KwinkGuide 全局样式 —— 浅色主题，WeTab 风格 */
+/* KwinkGuide 全局样式 —— 深浅色双主题（跟随系统 prefers-color-scheme），WeTab 风格 */
 :root {
   --bg-grad: linear-gradient(160deg, #eaf1fb 0%, #e3ebf6 55%, #dfe9f5 100%);
   --card: rgba(255, 255, 255, 0.86);
   --card-solid: #ffffff;
   --border: rgba(15, 40, 80, 0.08);
+  --border-strong: rgba(15, 40, 80, 0.14);
   --text: #1f2d3d;
   --text-dim: #6b7a90;
   --accent: #3d7bff;
   --accent-weak: rgba(61, 123, 255, 0.12);
   --danger: #e5484d;
   --ok: #2fa96e;
-  --radius: 14px;
   --shadow: 0 6px 24px rgba(31, 60, 105, 0.10);
+  --radius: 14px;
+  --input-bg: #fbfcfe;
+  --input-border: rgba(15, 40, 80, 0.14);
+  --notice-bg: #fff8e6;
+  --notice-border: #f0d48a;
+  --notice-text: #6b5416;
+  --tile-icon-bg: rgba(31, 60, 105, 0.05);
+  --mask: rgba(20, 35, 60, 0.35);
+  --toast-bg: rgba(30, 45, 70, 0.92);
+  --chip-off-bg: rgba(100, 116, 139, 0.12);
+  --chip-off-text: #64748b;
+  --row-border: rgba(15, 40, 80, 0.06);
+  --code-bg: #f6f8fb;
+  --panel-shadow: 0 18px 60px rgba(15, 35, 70, 0.25);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg-grad: linear-gradient(160deg, #131c2b 0%, #101724 55%, #0d1420 100%);
+    --card: rgba(30, 41, 66, 0.86);
+    --card-solid: #1b2438;
+    --border: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.18);
+    --text: #e8eef7;
+    --text-dim: #93a3ba;
+    --accent: #6b96ff;
+    --accent-weak: rgba(107, 150, 255, 0.18);
+    --danger: #f87171;
+    --ok: #4ade80;
+    --shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+    --input-bg: #141d30;
+    --input-border: rgba(255, 255, 255, 0.18);
+    --notice-bg: #3a3115;
+    --notice-border: #7a6420;
+    --notice-text: #e6c76a;
+    --tile-icon-bg: rgba(255, 255, 255, 0.06);
+    --mask: rgba(0, 0, 0, 0.55);
+    --toast-bg: rgba(58, 74, 102, 0.96);
+    --chip-off-bg: rgba(148, 163, 184, 0.18);
+    --chip-off-text: #9fb0c7;
+    --row-border: rgba(255, 255, 255, 0.07);
+    --code-bg: #141d30;
+    --panel-shadow: 0 18px 60px rgba(0, 0, 0, 0.5);
+  }
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -39,4 +83,4 @@ input, select {
 }
 
 ::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-thumb { background: rgba(31, 60, 105, 0.18); border-radius: 4px; }
+::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 4px; }

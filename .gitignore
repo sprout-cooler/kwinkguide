@@ -28,3 +28,6 @@ config.env
 .DS_Store
 Thumbs.db
 *.log
+
+# 插件三端交付压缩包（实体在 releases/，校验记录见 CHECKSUMS.txt）
+releases/*.zip

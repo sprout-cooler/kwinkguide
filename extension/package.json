@@ -1,17 +1,17 @@
 {
   "name": "kwinkguide-extension",
   "private": true,
-  "version": "0.4.0",
+  "version": "0.4.1",
   "type": "module",
   "scripts": {
-    "build": "vite build && node copy.mjs",
-    "watch": "vite build --watch"
+    "build": "node build.mjs"
   },
   "dependencies": {
     "vue": "^3.5.13"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^5.2.1",
+    "esbuild": "^0.24.0",
     "vite": "^5.4.11"
   }
 }

@@ -1,7 +1,7 @@
 <script setup>
 // 扩展设置页：NAS 地址 + 配对码配对、同步状态、手动同步、解除配对
 import { ref, onMounted } from 'vue'
-import { pair, unpair, syncNow, getConfig, isConfigured } from '../shared/sync.js'
+import { pair, unpair, syncNow, getConfig, isConfigured, ensureOriginPermission } from '../shared/sync.js'
 
 const origin = ref('')
 const code = ref('')
@@ -33,9 +33,13 @@ async function doPair() {
   const o = (origin.value || '').trim()
   const c = (code.value || '').trim()
   if (!o || !c) { say('请填写 NAS 地址与 6 位配对码'); return }
+  // 权限申请必须在用户手势内最先执行（Chrome/Firefox 均为运行时授权）
+  let granted = false
+  try { granted = await ensureOriginPermission(o) } catch (e) { say('权限申请失败：' + (e.message || e)); return }
+  if (!granted) { say('未授予该站点的访问权限，无法同步'); return }
   busy.value = true
   try {
-    const name = 'ext-chrome-' + Math.random().toString(36).slice(2, 5)
+    const name = 'ext-' + (navigator.userAgent.includes('Firefox') ? 'firefox' : 'chromium') + '-' + Math.random().toString(36).slice(2, 5)
     const d = await pair(o, c, name)
     auth.value = d
     say('配对成功，正在首次同步…', true)
