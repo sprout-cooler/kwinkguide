@@ -1,5 +1,5 @@
 appname=kwinkguide
-version=0.3.4
+version=0.3.5
 display_name=KwinkGuide 导航
 desc=个人导航页 + Docker 容器自动识别 + 多端数据同步（NAS 权威副本）
 maintainer=sprout-cooler
@@ -32,4 +32,4 @@ ctl_stop=true
 ; 前端暂不调用 @trimjs/web-app JS SDK，不声明 micro_app
 ; micro_app=true
 
-changelog=Docker 权限切 B 档：root 启动 + setpriv 降权保留 docker 组（A 档 join-groups 实测不生效）；三层回退与审计日志
+changelog=docker-project 资源声明实验：以官方资源声明获取 docker 权限（参照 All-in-OneOffice 实证模式），回退 run-as=package；compose 占位服务 profile 禁用零开销

@@ -3,15 +3,13 @@
 # 退出码：start/stop 0=成功 1=失败；status 0=运行中 3=未运行
 # 幂等：安装/升级/配置都可能重跑，所有动作可重复执行
 #
-# 权限模式（开发说明.md §3.3 B 档，2026-10-15 真机实测：fnOS v1.2.0800 的
-# A 档 join-groups=docker 不生效，package 用户对 docker.sock permission denied）：
-#   config/privilege 声明 run-as=root → 本脚本以 root 运行，启动时优先
-#   「降权到包用户并保留 docker 组」(setpriv)；回退链：
-#     ① setpriv + docker 组（docker.sock 可读 → 自动识别可用）
-#     ② setpriv 无 docker 组（服务可用，Docker 退化为手动模式）
-#     ③ root 直跑（可用性优先，审计日志标记 WARN）
-#   若本脚本意外以非 root 运行（run-as 被忽略），退化为当前用户普通启动。
-#   Go 服务端探测 docker.sock 失败会自动降级手动模式，任何模式下服务都不崩。
+# 权限模式演进（开发说明.md §3.3）：
+#   A 档 join-groups=docker：fnOS v1.2.0800 真机实测不生效（permission denied）。
+#   B 档 run-as=root + setpriv 降权：0.3.4 已实现（保留在下方 setpriv 分支，作自动回退）。
+#   ★ 0.3.5 现行：run-as=package + config/resource 声明 docker-project
+#     （参照 All-in-OneOffice 实证模式：官方资源声明授予包用户 docker 权限；
+#     compose 占位服务 profile 禁用，up -d 空操作零容器）。
+#   脚本自适应：root 身份 → setpriv 降权链；package 身份 → 普通启动 + sock 可读性审计。
 
 LOG_FILE="${TRIM_PKGVAR}/app.log"
 PID_FILE="${TRIM_PKGVAR}/app.pid"
@@ -89,7 +87,12 @@ start_app() {
       "${SVC_ENV[@]}" "$BIN" >> "$LOG_FILE" 2>&1 &
       ;;
     non-root-fallback)
-      log_msg "WARN script not root (run-as 未生效?); starting as $(id -un)"
+      # 0.3.5 实验版：run-as=package 为预期路径，docker 权限来自 docker-project 资源声明
+      if [ -r "$DOCKER_SOCK" ]; then
+        log_msg "docker sock readable: yes (as $(id -un))"
+      else
+        log_msg "docker sock readable: NO (服务可用，Docker 将降级手动模式)"
+      fi
       "${SVC_ENV[@]}" "$BIN" >> "$LOG_FILE" 2>&1 &
       ;;
   esac

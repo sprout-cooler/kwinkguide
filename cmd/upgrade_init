@@ -1,11 +1,4 @@
 #!/bin/bash
-# cmd/upgrade_init —— 升级前钩子（root 下执行）
-# 与 install_init 相同：尽力把包用户加入 docker 组（幂等）
-if [ "$(id -u)" = "0" ] && getent group docker >/dev/null 2>&1 && command -v usermod >/dev/null 2>&1; then
-  PKG_USER="$(stat -c %U "${TRIM_APPDEST}" 2>/dev/null || true)"
-  [ -z "$PKG_USER" ] && PKG_USER="kwinkguide"
-  if id "$PKG_USER" >/dev/null 2>&1; then
-    usermod -aG docker "$PKG_USER" 2>/dev/null || true
-  fi
-fi
+# cmd/upgrade_init —— 升级前钩子
+# 0.3.5 docker-project 实验版：保持 no-op，避免 usermod 污染实验归因
 exit 0
