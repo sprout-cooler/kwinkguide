@@ -31,3 +31,7 @@ Thumbs.db
 
 # 插件三端交付压缩包（实体在 releases/，校验记录见 CHECKSUMS.txt）
 releases/*.zip
+
+# 插件构建产物（三端目录形式，等下统一命名）
+extension/dist-chrome/
+extension/dist-firefox/
