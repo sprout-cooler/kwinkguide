@@ -78,6 +78,14 @@ func main() {
 	r.Use(func(c *gin.Context) {
 		p := c.Request.URL.Path
 		if cfg.GatewayPrefix != "" && strings.HasPrefix(p, cfg.GatewayPrefix) {
+			// 关键修复（0.3.1 真机空白页）：路径恰好等于前缀且无尾斜杠时，
+			// 302 重定向补斜杠。否则浏览器以 /app/ 为基准解析相对资源
+			// （vite base:'./'），./assets/* 变成 /app/assets/* → 404 → 页面空白。
+			if p == cfg.GatewayPrefix {
+				c.Redirect(http.StatusFound, cfg.GatewayPrefix+"/")
+				c.Abort()
+				return
+			}
 			c.Request.URL.Path = strings.TrimPrefix(p, cfg.GatewayPrefix)
 			if c.Request.URL.Path == "" {
 				c.Request.URL.Path = "/"
@@ -108,9 +116,13 @@ func main() {
 		}
 	}
 
-	// 静态资源（Vue 构建产物，M2 接入；M0 为占位页）
+	// 静态资源（Vue 构建产物）
 	r.NoRoute(func(c *gin.Context) {
 		path := c.Request.URL.Path
+		if strings.Contains(path, "..") { // 路径不可信：拒绝目录穿越
+			c.String(http.StatusBadRequest, "bad path")
+			return
+		}
 		if path == "/" || !strings.Contains(filepath.Base(path), ".") {
 			c.File(filepath.Join(cfg.StaticDir, "index.html"))
 			return

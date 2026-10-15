@@ -7,7 +7,7 @@
       "protocol": "",
       "gatewayPrefix": "/app/kwinkguide",
       "gatewaySocket": "app.sock",
-      "url": "/app/kwinkguide",
+      "url": "/app/kwinkguide/",
       "allUsers": true
     }
   }
