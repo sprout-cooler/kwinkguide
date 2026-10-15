@@ -1,25 +1,29 @@
 #!/usr/bin/env bash
-# KwinkGuide fpk 构建脚本 —— 仅 amd64 (x86)
+# KwinkGuide fpk 构建脚本 —— 仅 amd64 (x86)，自动版本递增 + 版本化归档
 # 用法: bash scripts/build.sh   （在仓库根目录或任意位置均可）
 #
-# 做了四件事：
-#   0) 构建前端 Vue3 → app/www（页面由 Go 服务端静态服务）
-#   1) GOOS=linux GOARCH=amd64 编译 Go 服务端（fpk 服务是 fnOS 上的 Linux 进程）
-#   2) fnpack build 产出 kwinkguide.fpk
-#   3) python scripts/fix_fpk.py 补执行位（Windows 上 fnpack 不保留 +x）
+# 版本纪律（用户 2026-10-15 要求，强制执行）：
+#   · 每次打包自动递增 manifest 的 version（patch 位 +1），禁止复用旧版本号
+#   · 产物归档 releases/kwinkguide_<版本>_x86_<YYYYMMDD>[_n].fpk，只新增不覆盖
+#   · releases/CHECKSUMS.txt 追加 sha256/日期/Git 提交记录，保证可追溯
+#   · 根目录不留 fpk（fnpack 的固定名输出只是中间产物，归档后即移走）
 #
-# 不做 arm：用户 2026-10-15 决定仅适配 amd64（x86）。
+# 流程：递增版本 → 前端(Vue3) → Go(amd64) → fnpack → 修执行位 → 归档+校验
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
 FRONTEND_DIR="$ROOT/frontend"
 SERVER_DIR="$ROOT/app/server"
-OUT="$ROOT/app/server/kwinkguide-server"
-FPK="$ROOT/kwinkguide.fpk"
+TRANSIENT="$ROOT/kwinkguide.fpk"      # fnpack 固定输出名，仅作中间产物
+REL_DIR="$ROOT/releases"
 FIX="$ROOT/scripts/fix_fpk.py"
 
-# 优先用 PATH 里的工具，否则回退到本机隔离工具链（Windows 开发环境）
+mkdir -p "$REL_DIR"
+
+# ---- 工具链（优先 PATH，回退本机隔离目录） ----
 NODE_BIN="$(command -v node || echo /c/Users/kwink/.workbuddy/binaries/node/versions/22.22.2-6/node.exe)"
 NPM_BIN="$(command -v npm || echo /c/Users/kwink/.workbuddy/binaries/node/versions/22.22.2-6/npm)"
 GO_BIN="$(command -v go || echo /c/Users/kwink/.workbuddy/binaries/go/bin/go)"
@@ -35,7 +39,28 @@ export TEMP="$TMPDIR"
 export TMP="$TMPDIR"
 mkdir -p "$TMPDIR"
 
-echo "==> [0/4] build frontend (vue3 -> app/www)"
+# ---- [0/6] 自动版本递增 ----
+bump() { # x.y.z -> x.y.(z+1)
+  local a b c
+  IFS=. read -r a b c <<< "$1"
+  echo "$a.$b.$((c + 1))"
+}
+CUR="$(sed -n 's/^version[[:space:]]*=[[:space:]]*//p' manifest | head -n1 | tr -d '[:space:]')"
+if ! [[ "$CUR" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "ERROR: manifest version='$CUR' 不符合 x.y.z，拒绝自动递增（请手工修正后再打包）" >&2
+  exit 1
+fi
+NEW="$(bump "$CUR")"
+# 防御：即使 manifest 与 releases 脱节，也确保新版本号从未被任何历史包使用过
+while compgen -G "$REL_DIR/kwinkguide_${NEW}_x86_*.fpk" >/dev/null; do
+  echo "    版本 $NEW 已有历史归档，继续递增"
+  NEW="$(bump "$NEW")"
+done
+sed -i -E "s/^version([[:space:]]*)=([[:space:]]*).*/version\1=\2${NEW}/" manifest
+echo "==> [0/6] version: $CUR -> $NEW（manifest 已更新）"
+
+# ---- [1/6] 前端 ----
+echo "==> [1/6] build frontend (vue3 -> app/www)"
 (
   cd "$FRONTEND_DIR"
   if [ ! -d node_modules ]; then
@@ -45,14 +70,43 @@ echo "==> [0/4] build frontend (vue3 -> app/www)"
   "$NPM_BIN" run build
 )
 
-echo "==> [1/4] build amd64 server  (GOOS=linux GOARCH=amd64)"
-( cd "$SERVER_DIR" && GOOS=linux GOARCH=amd64 "$GO_BIN" build -o "$OUT" . )
+# ---- [2/6] Go 服务端（amd64） ----
+echo "==> [2/6] build amd64 server  (GOOS=linux GOARCH=amd64)"
+( cd "$SERVER_DIR" && GOOS=linux GOARCH=amd64 "$GO_BIN" build -o kwinkguide-server . )
 
-echo "==> [2/4] fnpack build"
-( cd "$ROOT" && "$FNPACK" build )
+# ---- [3/6] fnpack 打包（读取 manifest 的 version，打进包内） ----
+echo "==> [3/6] fnpack build"
+"$FNPACK" build
 
-echo "==> [3/4] fix fpk modes"
-"$PY" "$FIX" "$FPK"
+# ---- [4/6] 修执行位 ----
+echo "==> [4/6] fix fpk modes"
+"$PY" "$FIX" "$TRANSIENT"
 
-echo "==> done: $FPK"
-ls -la "$FPK"
+# ---- [5/6] 版本化归档（只新增不覆盖） ----
+echo "==> [5/6] archive to releases/"
+DATE="$(date +%Y%m%d)"
+BASE_NAME="kwinkguide_${NEW}_x86_${DATE}"
+OUT_NAME="${BASE_NAME}.fpk"
+n=1
+while [ -e "$REL_DIR/$OUT_NAME" ]; do
+  OUT_NAME="${BASE_NAME}_$n.fpk"
+  n=$((n + 1))
+done
+mv "$TRANSIENT" "$REL_DIR/$OUT_NAME"
+
+# ---- [6/6] 校验与追溯记录 ----
+echo "==> [6/6] checksum + trace"
+SIZE="$(stat -c %s "$REL_DIR/$OUT_NAME" 2>/dev/null || stat -f %z "$REL_DIR/$OUT_NAME")"
+if [ "$SIZE" -lt 1000000 ]; then
+  echo "ERROR: 产物异常过小($SIZE bytes)，请检查构建日志" >&2
+  exit 1
+fi
+SUM="$(sha256sum "$REL_DIR/$OUT_NAME" | cut -d' ' -f1)"
+HEAD="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+echo "${SUM}  ${OUT_NAME}  version=${NEW} date=$(date '+%Y-%m-%d %H:%M:%S') git=${HEAD}" >> "$REL_DIR/CHECKSUMS.txt"
+
+echo "==> done"
+echo "    归档: releases/$OUT_NAME ($((SIZE / 1024 / 1024))MB)"
+echo "    sha256: $SUM"
+echo "    最近归档："
+ls -1 "$REL_DIR"/*.fpk | tail -5

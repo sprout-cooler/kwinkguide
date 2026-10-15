@@ -12,7 +12,8 @@ dist/
 bin/
 *.exe
 
-# 打包产物（归档到 releases/ 由人工管理，不随提交流通）
+# 打包产物（build.sh 自动递增版本号并归档到 releases/，只新增不覆盖；
+# fpk 二进制不入库，校验与追溯记录见 releases/CHECKSUMS.txt——该文件随 git 提交）
 *.fpk
 
 # 敏感配置（含令牌/密码，绝不入库）

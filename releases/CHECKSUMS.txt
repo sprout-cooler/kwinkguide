@@ -1,0 +1,3 @@
+# 回填归档：此包构建于自动归档流程上线前（manifest version=0.3.0，v0.3.0 提交内容）
+7cd06ae0a09ccb195d5ea3ec4bc09a9d3639a222f87e29a4cbe68a0911a5865b  kwinkguide_0.3.0_x86_20261015.fpk  version=0.3.0 date=2026-10-15 16:24:13 git=4af6972 (backfill)
+39b8cc80fd98b31f12ec2c7e0e8801e99277fef70760ae48502d9b7c564b2941  kwinkguide_0.3.1_x86_20261015.fpk  version=0.3.1 date=2026-10-15 16:24:54 git=4af6972
