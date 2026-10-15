@@ -61,9 +61,9 @@ onMounted(load)
         <p>⚠️ 无法读取 Docker（已降级为手动添加模式）</p>
         <p class="reason">{{ reason }}</p>
         <p class="dim">
-          当前权限来自 docker-project 资源声明（官方通道，参照已验证模式）。若仍失败：
-          在 NAS 上执行 <code>grep "sock readable" /var/apps/kwinkguide/data/app.log | tail -2</code>，
-          把本页原因与该行日志发给开发者。你仍可用「添加导航」手动录入容器地址。
+          Docker 自动识别暂不可用：fnOS 当前未向 Native 常驻应用开放 docker.sock 访问通道
+          （join-groups 不生效、docker-project 声明与常驻服务形态冲突，均真机验证失败）。
+          已降级为手动模式——用「添加导航」手动录入容器地址即可，功能不受影响。
         </p>
       </div>
 

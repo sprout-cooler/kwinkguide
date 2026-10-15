@@ -1,5 +1,5 @@
 appname=kwinkguide
-version=0.3.6
+version=0.3.7
 display_name=KwinkGuide 导航
 desc=个人导航页 + Docker 容器自动识别 + 多端数据同步（NAS 权威副本）
 maintainer=sprout-cooler
@@ -32,4 +32,4 @@ ctl_stop=true
 ; 前端暂不调用 @trimjs/web-app JS SDK，不声明 micro_app
 ; micro_app=true
 
-changelog=docker-project 资源声明实验（基座 v0.3.3）：资源声明获取 docker 权限 + compose 占位服务 profile 禁用零开销
+changelog=撤回 docker-project 声明（与 Native 形态冲突导致启动崩溃），恢复 v0.3.3 已验证形态；Docker 识别降级手动模式
