@@ -33,3 +33,6 @@ af47a981a6748bdc6c741271d64f4452a74fd482b211fc56131ee77f7d6ff462  kwinkguide_0.5
 c67180347b344f606b06344f18e1164bbc635a0f17c04ee036377cab9e2fe031  kwinkguide-ext-0.4.6-chrome.zip  version=0.4.6 date=2026-10-16 19:47:23 git=ee6a7a3 (授权链路诊断+镜像版本标签)
 c67180347b344f606b06344f18e1164bbc635a0f17c04ee036377cab9e2fe031  kwinkguide-ext-0.4.6-edge.zip  version=0.4.6 date=2026-10-16 19:47:24 git=ee6a7a3 (授权链路诊断+镜像版本标签)
 08d263c8f52dcea273969fbf338ed69cd144d8733186e863a1a71020104409f6  kwinkguide-ext-0.4.6-firefox.zip  version=0.4.6 date=2026-10-16 19:47:25 git=ee6a7a3 (授权链路诊断+镜像版本标签)
+  kwinkguide-ext-0.4.7-chrome.zip  version=0.4.7 date=2026-10-16 20:46:49 git=ae92e6e (修复 SW import 路径 + 网关兜底即已连接)
+  kwinkguide-ext-0.4.7-edge.zip  version=0.4.7 date=2026-10-16 20:46:50 git=ae92e6e (修复 SW import 路径 + 网关兜底即已连接)
+  kwinkguide-ext-0.4.7-firefox.zip  version=0.4.7 date=2026-10-16 20:46:51 git=ae92e6e (修复 SW import 路径 + 网关兜底即已连接)

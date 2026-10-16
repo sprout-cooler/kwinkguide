@@ -3,7 +3,7 @@
 import { ref, onMounted } from 'vue'
 import {
   pair, unpair, syncNow, getConfig, isConfigured,
-  accountAuth, recheckDevice,
+  accountAuth, recheckDevice, probeDevice,
 } from '../shared/sync.js'
 
 const gwInput = ref('')        // 方式一：NAS 网页地址
@@ -64,8 +64,18 @@ async function doAccountAuth() {
       await syncNow()
       await load()
       say(`✅ 授权成功（${r.username || '已登录'}），数据已同步`, true)
+    } else if (r.viaGateway) {
+      // 直连端口不可达（典型：fnOS 防火墙未放行容器端口）→ 网关兜底通道已可用
+      say('② 令牌已获取 → ③ 直连端口暂不可达，已回退网关通道', true)
+      const sync = await syncNow().catch(() => null)
+      await load()
+      if (sync && !sync.pull?.error && !sync.push?.error) {
+        say('✅ 授权成功，正经网关通道同步（保持 fnOS 登录即可）；可在下方补填直连地址优化', true)
+      } else {
+        say('⚠️ 已授权但网关通道也未连通（浏览器需已登录 fnOS）。请在下方补填直连地址后重新检查', true)
+      }
     } else {
-      say('✅ NAS 账号已授权成功，但暂时连不上设备直连地址（39232）。请在下方「直连地址」手动填写后点「重新检查」', true)
+      say('✅ NAS 账号已授权成功，但暂时连不上。请在下方「直连地址」手动填写后点「重新检查」', true)
     }
   } catch (e) {
     console.error('[kwinkguide:auth] 失败', e)
@@ -103,19 +113,22 @@ async function doPair() {
 async function doRecheck() {
   busy.value = true
   try {
-    const manual = (manualOrigin.value || '').trim()
+    const manual = (manualOrigin.value || '').trim().replace(/\/+$/, '')
+    let finalOrigin = ''
     if (manual) {
-      await chrome.storage.local.set({ nasOrigin: manual.replace(/\/+$/, '') })
+      // 手动地址先探测、采信可达的（不能直接视为连通）
+      finalOrigin = await probeDevice([manual])
     }
-    const picked = await recheckDevice()
-    await load()
-    const finalOrigin = picked || manual
+    if (!finalOrigin) finalOrigin = await recheckDevice()
     if (finalOrigin) {
+      await chrome.storage.local.set({ nasOrigin: finalOrigin })
+      await load()
       say(`✅ 已连通 ${finalOrigin}`, true)
       await syncNow()
       await load()
     } else {
-      say('❌ 仍未连通。请确认 NAS 防火墙放行 39232 端口，或填写正确地址')
+      await load()
+      say('❌ 仍未连通。请确认 NAS 防火墙已放行该端口（或浏览器已登录 fnOS 走网关通道）')
     }
   } catch (e) {
     say('❌ ' + (e.message || String(e)))
@@ -154,7 +167,7 @@ onMounted(load)
     <!-- 已连接：状态卡 -->
     <section v-if="paired" class="card">
       <div class="sec-title">连接状态</div>
-      <div class="kv"><span>直连地址</span><b class="mono">{{ origin || '未连通' }}</b></div>
+      <div class="kv"><span>直连地址</span><b class="mono">{{ origin || '统一网关（兜底通道）' }}</b></div>
       <div class="kv"><span>账号</span><b>{{ auth?.username || '—' }}</b></div>
       <div class="kv"><span>设备 ID</span><b class="mono">{{ auth?.device_id?.slice(0, 18) }}…</b></div>
       <div class="kv"><span>插件版本</span><b class="mono">v{{ pluginVersion }}</b></div>
@@ -164,6 +177,14 @@ onMounted(load)
       <div class="row-btns">
         <button class="btn primary" :disabled="busy" @click="doSync">{{ busy ? '同步中…' : '立即同步' }}</button>
         <button class="btn" @click="doUnpair">清除本机授权</button>
+      </div>
+      <!-- 直连地址优化（网关兜底已可用时作为可选项） -->
+      <div v-if="!origin" class="opt-direct">
+        <div class="dim">当前经「统一网关」通道同步（需浏览器保持 fnOS 登录）。如已放行设备直连端口（39232），可填写地址优化为直连：</div>
+        <div class="mem-add">
+          <input v-model="manualOrigin" class="sp-input" type="text" placeholder="例如：http://192.168.31.204:39232" />
+          <button class="btn" :disabled="busy" @click="doRecheck">{{ busy ? '检查中…' : '重新检查' }}</button>
+        </div>
       </div>
       <p v-if="msg" class="msg" :class="{ ok: msgOk }">{{ msg }}</p>
     </section>
@@ -243,6 +264,10 @@ h1 { font-size: 20px; color: #1f2d3d; margin-bottom: 18px; }
 .btn.primary:disabled { opacity: .6; }
 .btn:disabled { opacity: .6; }
 .dim { color: #6b7a90; font-size: 12px; line-height: 1.8; }
+.opt-direct { margin-top: 12px; padding-top: 12px; border-top: 1px dashed rgba(15,40,80,.12); }
+.opt-direct .mem-add { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+.sp-input { flex: 1; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(15,40,80,.14);
+  outline: none; font-size: 13px; background: #fbfcfe; color: #1f2d3d; }
 .msg { margin-top: 12px; font-size: 13px; color: #e5484d; word-break: break-all; }
 .msg.ok { color: #2fa96e; }
 </style>

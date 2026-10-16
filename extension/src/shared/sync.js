@@ -41,7 +41,8 @@ export function deviceCandidates(gwOrigin, devicePort) {
   return [...new Set(list)]
 }
 
-// 探测设备直连地址：/api/health 返回 JSON 且 status=ok 即可达
+// 探测设备直连地址：/api/health 返回 JSON 且 status=ok 即可达。
+// 逐个记录失败原因（控制台可见）：真机排障时能区分"权限未授/端口不通/响应不对"。
 export async function probeDevice(candidates) {
   for (const base of candidates) {
     try {
@@ -50,10 +51,14 @@ export async function probeDevice(candidates) {
       const res = await fetch(base + '/api/health', { signal: ctrl.signal })
       clearTimeout(timer)
       const ct = res.headers.get('content-type') || ''
-      if (!res.ok || !ct.includes('json')) continue
+      if (!res.ok) { console.log('[kwinkguide:probe] HTTP', res.status, base); continue }
+      if (!ct.includes('json')) { console.log('[kwinkguide:probe] 非 JSON 响应', base, ct); continue }
       const data = await res.json().catch(() => null)
       if (data && data.status === 'ok') return base
-    } catch { /* 下一个候选 */ }
+      console.log('[kwinkguide:probe] 响应不符合预期', base, data)
+    } catch (e) {
+      console.log('[kwinkguide:probe] 不可达', base, e && e.message)
+    }
   }
   return ''
 }
@@ -95,8 +100,11 @@ export async function unpair() {
   await chrome.storage.local.remove(['nasOrigin', 'gatewayBase', 'auth', 'cursor', 'lastSync'])
 }
 
+// 已配置 = 有令牌 + （设备直连地址 或 网关地址）。
+// 网关兜底（0.4.4 实现）让"授权成功但直连不可达"也算可用——浏览器保持 fnOS 登录
+// 即可经网关同步，不再被迫手填直连地址（对齐 fnosvault 免手填体验）。
 export function isConfigured() {
-  return getConfig().then((c) => !!(c.nasOrigin && c.auth))
+  return getConfig().then((c) => !!(c.auth && (c.nasOrigin || c.gatewayBase)))
 }
 
 // ---- 「NAS 账号授权登录」（方式一，推荐）：identity.launchWebAuthFlow + grant/mint ----
@@ -198,7 +206,7 @@ export async function accountAuth(gatewayInput, deviceName) {
     auth,
     cursor: 0,
   })
-  return { picked, candidates: deviceCandidates(gw.origin, devicePort), username: auth.username }
+  return { picked, candidates: deviceCandidates(gw.origin, devicePort), username: auth.username, viaGateway: !picked && !!gw.appBase }
 }
 
 // 授权后「重新检查」：重试设备直连候选，成功则补全 nasOrigin
