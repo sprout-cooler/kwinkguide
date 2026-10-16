@@ -171,6 +171,14 @@ func main() {
 		log.Fatalf("open db: %v", err)
 	}
 	defer db.Close()
+
+	// 单租户归一迁移（幂等）：把历史账号授权签发的非 local 设备统一到 ownerLocal，
+	// 与网页自配对数据同一命名空间（多用户隔离属 P2，届时恢复 X-Trim-Userid 归属）。
+	if res, err := db.Exec("UPDATE devices SET owner_uid=? WHERE owner_uid<>?", ownerLocal, ownerLocal); err == nil {
+		if n, _ := res.RowsAffected(); n > 0 {
+			log.Printf("migrated %d device(s) to single-tenant owner %q", n, ownerLocal)
+		}
+	}
 	store := newStore(db)
 
 	gin.SetMode(gin.ReleaseMode)

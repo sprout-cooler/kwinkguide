@@ -39,3 +39,7 @@ c67180347b344f606b06344f18e1164bbc635a0f17c04ee036377cab9e2fe031  kwinkguide-ext
 bb5e240e8dd1eb395b7d0f06edda36767640ec89732700267c1a0ee84091ca15  kwinkguide-ext-0.4.7-chrome.zip  version=0.4.7 date=2026-10-16 20:50:44 git=4fee746 (修复 SW import 路径 + 网关兜底即已连接)
 bb5e240e8dd1eb395b7d0f06edda36767640ec89732700267c1a0ee84091ca15  kwinkguide-ext-0.4.7-edge.zip  version=0.4.7 date=2026-10-16 20:50:44 git=4fee746 (修复 SW import 路径 + 网关兜底即已连接)
 2bf1dfb253a07ae5a42ef4a90e3e6512f0501882c58f31b642f25fab2bf464bc  kwinkguide-ext-0.4.7-firefox.zip  version=0.4.7 date=2026-10-16 20:50:45 git=4fee746 (修复 SW import 路径 + 网关兜底即已连接)
+6dad01dce43fe21d68da666265b973673b844a95baf8e4b4c234879eaf713ecd  kwinkguide_0.5.6_x86_20261016.fpk  version=0.5.6 date=2026-10-16 21:02:19 git=3e52986
+539e6667ed250a02ab2bb82f66fe76be0f207a144fd0ecd2ee6ff57fce4dc999  kwinkguide-ext-0.4.8-chrome.zip  version=0.4.8 date=2026-10-16 21:02:54 git=3e52986 (单租户 owner 归一+版本获取网关兜底)
+539e6667ed250a02ab2bb82f66fe76be0f207a144fd0ecd2ee6ff57fce4dc999  kwinkguide-ext-0.4.8-edge.zip  version=0.4.8 date=2026-10-16 21:02:55 git=3e52986 (单租户 owner 归一+版本获取网关兜底)
+b21d60f57ea028e699007cc147595e25f52e0834977eb46e6e6966766ecd080d  kwinkguide-ext-0.4.8-firefox.zip  version=0.4.8 date=2026-10-16 21:02:56 git=3e52986 (单租户 owner 归一+版本获取网关兜底)

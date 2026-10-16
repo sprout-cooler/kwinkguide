@@ -38,15 +38,16 @@ async function load() {
   lastSync.value = c.lastSync
   paired.value = await isConfigured()
   pluginVersion.value = chrome.runtime.getManifest().version
-  // NAS 服务版本（/api/health 公开接口，直连优先）
+  // NAS 服务版本（/api/health 公开接口）：直连优先，网关兜底（需带 fnOS 会话 cookie）
   nasVersion.value = ''
-  const base = (c.nasOrigin || '').trim()
-  if (base) {
+  for (const base of [c.nasOrigin, c.gatewayBase].filter(Boolean)) {
     try {
-      const res = await fetch(base.replace(/\/+$/, '') + '/api/health')
+      const res = await fetch(base.replace(/\/+$/, '') + '/api/health', { credentials: 'include' })
+      const ct = res.headers.get('content-type') || ''
+      if (!res.ok || !ct.includes('json')) continue
       const d = await res.json().catch(() => null)
-      if (d && d.version) nasVersion.value = d.version
-    } catch { /* ignore */ }
+      if (d && d.version) { nasVersion.value = d.version; break }
+    } catch { /* 试下一个入口 */ }
   }
 }
 

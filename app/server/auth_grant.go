@@ -82,20 +82,23 @@ func handleGrantMint(store *Store, devicePort string) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "回调地址不在允许列表中", "code": "BAD_REDIRECT_URI"})
 			return
 		}
-		if uid == "" {
-			uid = ownerLocal
-		}
+		// ⚠️ 单租户归一（P0/P1）：本项目为个人自托管单用户应用（多用户隔离属 P2，
+		// owner_uid 列即为此预留）。所有通道——网页自配对（ownerLocal）与账号授权——
+		// 的设备必须落在同一 owner 命名空间，否则数据互相不可见
+		// （真机事故：mint 绑 X-Trim-Userid=1000，Web 数据全属 local → 插件拉取 0 条）。
+		// X-Trim-Userid 仅作日志与将来 P2 的身份来源。
+		owner := ownerLocal
 		name := strings.TrimSpace(body.DeviceName)
 		if name == "" {
 			name = "浏览器插件"
 		}
-		token, deviceId, err := store.GrantDevice(uid, body.DeviceId, name, body.Platform)
+		token, deviceId, err := store.GrantDevice(owner, body.DeviceId, name, body.Platform)
 		if err != nil {
 			log.Printf("[grant/mint] ERROR db: %v", err)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
-		log.Printf("[grant/mint] OK device=%s uid=%s", deviceId, uid)
+		log.Printf("[grant/mint] OK device=%s owner=%s (fnos_uid=%s username=%s)", deviceId, owner, c.GetHeader("X-Trim-Userid"), c.GetHeader("X-Trim-Username"))
 		c.JSON(http.StatusOK, gin.H{
 			"token":        token,
 			"device_id":    deviceId,
