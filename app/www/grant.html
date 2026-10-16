@@ -12,16 +12,17 @@
     @media (prefers-color-scheme: dark) {
       body { background: linear-gradient(160deg, #131c2b, #0d1420); }
       .card { background: #1b2438 !important; }
-      .k { color: #93a3ba !important; }
+      .k, .dim { color: #93a3ba !important; }
+      .kv { border-color: rgba(255,255,255,.07) !important; }
     }
-    .card { width: 420px; max-width: 92vw; background: #fff; border-radius: 16px;
+    .card { width: 440px; max-width: 92vw; background: #fff; border-radius: 16px;
       box-shadow: 0 18px 60px rgba(15,35,70,.25); padding: 26px 28px; }
     .logo { width: 42px; height: 42px; border-radius: 12px; background: linear-gradient(135deg, #3d7bff, #7a5cff);
       color: #fff; font-weight: 700; font-size: 22px; display: flex; align-items: center; justify-content: center;
       margin-bottom: 14px; }
     .grant-title { font-size: 18px; font-weight: 700; margin-bottom: 6px; }
-    .grant-sub { font-size: 13px; color: #6b7a90; line-height: 1.7; margin: 0 0 16px; }
-    .kv { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0;
+    .grant-sub { font-size: 13px; color: #6b7a90; line-height: 1.7; margin: 0 0 14px; }
+    .kv { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0;
       border-bottom: 1px solid rgba(15,40,80,.06); font-size: 13.5px; }
     .k { color: #6b7a90; font-size: 12.5px; flex-shrink: 0; }
     .v { text-align: right; word-break: break-all; font-weight: 600; }
@@ -31,95 +32,180 @@
       background: #fff; font-size: 14px; cursor: pointer; color: #1f2d3d; }
     .btn.primary { background: #3d7bff; border-color: #3d7bff; color: #fff; }
     .btn.primary:disabled { opacity: .6; }
-    .msg { margin-top: 14px; font-size: 13px; color: #e5484d; word-break: break-all; display: none; }
-    .msg.ok { color: #2fa96e; display: block; }
+    .msg { margin-top: 14px; font-size: 13px; color: #e5484d; word-break: break-all;
+      white-space: pre-wrap; display: none; }
+    .spin { width: 28px; height: 28px; border: 3px solid rgba(61,123,255,.25); border-top-color: #3d7bff;
+      border-radius: 50%; animation: gspin .8s linear infinite; margin: 0 auto 12px; }
+    @keyframes gspin { to { transform: rotate(360deg); } }
+    .err-box { background: rgba(229,72,77,.08); border: 1px solid rgba(229,72,77,.35);
+      border-radius: 12px; padding: 14px 16px; font-size: 13.5px; color: #c0392b;
+      line-height: 1.8; white-space: pre-wrap; }
   </style>
 </head>
 <body>
   <div class="card">
-    <div class="logo">K</div>
-    <div class="grant-title">KwinkGuide 请求访问授权</div>
-    <p class="grant-sub">浏览器扩展正在请求以你的飞牛 NAS 账号身份接入导航数据。请确认以下信息后授权。</p>
-    <div class="kv"><span class="k">登录账号</span><span class="v" id="g-user">读取中…</span></div>
-    <div class="kv"><span class="k">设备名称</span><span class="v" id="g-device">—</span></div>
-    <div class="kv"><span class="k">设备平台</span><span class="v" id="g-platform">—</span></div>
-    <div class="kv"><span class="k">授权范围</span><span class="v">读写导航数据</span></div>
-    <ul>
-      <li>授权后本设备将获得独立令牌，可与 NAS 双向增量同步</li>
-      <li>令牌仅保存在浏览器扩展本地，不会泄露给第三方</li>
-    </ul>
-    <div class="btns">
-      <button id="g-deny" class="btn">拒绝</button>
-      <button id="g-allow" class="btn primary">授权</button>
+    <div id="loading">
+      <div class="spin"></div>
+      <p class="grant-sub" style="text-align:center;margin:0">正在确认 NAS 登录状态…</p>
     </div>
-    <div id="g-msg" class="msg"></div>
+    <div id="panel" hidden>
+      <div class="logo">K</div>
+      <div class="grant-title">KwinkGuide 请求访问授权</div>
+      <p class="grant-sub">浏览器扩展正在请求以你的飞牛 NAS 账号身份接入导航数据。请确认以下信息后授权。</p>
+      <div class="kv"><span class="k">登录账号</span><span class="v" id="g-user">—</span></div>
+      <div class="kv"><span class="k">设备名称</span><span class="v" id="g-device">—</span></div>
+      <div class="kv"><span class="k">设备平台</span><span class="v" id="g-platform">—</span></div>
+      <div class="kv"><span class="k">授权范围</span><span class="v">读写导航数据</span></div>
+      <ul>
+        <li>授权后本设备将获得独立令牌，可与 NAS 双向增量同步</li>
+        <li>令牌仅保存在浏览器扩展本地，不会泄露给第三方</li>
+      </ul>
+      <div class="btns">
+        <button id="g-deny" class="btn">拒绝</button>
+        <button id="g-allow" class="btn primary">授权</button>
+      </div>
+      <div id="g-msg" class="msg"></div>
+    </div>
+    <div id="err" class="err-box" hidden></div>
   </div>
   <script>
-    const q = new URLSearchParams(location.search)
-    const redirectUri = q.get('redirect_uri') || ''
-    const state = q.get('state') || ''
-    const deviceName = q.get('device_name') || '浏览器插件'
-    const platform = q.get('platform') || ''
-    const deviceId = q.get('device_id') || ''
+    // 「NAS 账号授权」确认页（经统一网关打开，网关已校验 NAS 登录态）。
+    // 结构对齐 fnosvault grant.js：loading → session 校验（失败整页报错，绝不静默）→ 面板 → mint。
+    (function () {
+      const qs = new URLSearchParams(location.search)
+      const params = {
+        deviceId: (qs.get('device_id') || '').trim(),
+        deviceName: (qs.get('device_name') || '').trim(),
+        platform: (qs.get('platform') || '').trim(),
+        redirectUri: (qs.get('redirect_uri') || '').trim(),
+        state: (qs.get('state') || '').trim(),
+      }
 
-    function redirect(params) {
-      location.replace(redirectUri + '#' + params)
-    }
-    function deny() { redirect('error=access_denied&state=' + encodeURIComponent(state)) }
-    function fail(msg) { const el = document.getElementById('g-msg'); el.textContent = msg; el.className = 'msg'; }
+      // ⚠️ API 前缀运行时推导：经统一网关访问时 location.pathname 以 /app/<appname> 开头，
+      // 根相对路径 /api/... 会打门户根（无此接口）——fnosvault 同款处理。
+      const API_PREFIX = (function () {
+        const seg = location.pathname.split('/').filter(Boolean)
+        if (seg[0] === 'app' && seg[1]) return '/' + seg[0] + '/' + seg[1]
+        return ''
+      })()
 
-    // 基本入参校验（redirect_uri 白名单由服务端 mint 强制，这里只做体验级提示）
-    if (!redirectUri || !state) {
-      document.querySelector('.btns').style.display = 'none'
-      fail('缺少授权参数，请从扩展设置页重新发起授权')
-    } else {
-      document.getElementById('g-device').textContent = deviceName
-      document.getElementById('g-platform').textContent = platform || '-'
-    // 展示当前登录账号（网关转发 X-Trim-* 头）。
-    // ⚠️ 必须用「页面相对路径」：经统一网关访问时页面 URL 是 /app/kwinkguide/grant.html，
-    // 根相对路径 /api/... 会打门户根（没有该接口），相对路径才能命中 /app/kwinkguide/api/...
-    fetch('api/auth/whoami').then(r => r.ok ? r.json() : null).then(d => {
-      document.getElementById('g-user').textContent = (d && d.username) ? d.username : (d && d.uid) || '未知'
-    }).catch(() => { document.getElementById('g-user').textContent = '未知' })
-    }
+      function redirectLooksAllowed(u) {
+        try {
+          const x = new URL(u)
+          if (x.protocol !== 'https:' || x.pathname !== '/' || x.search) return false
+          const h = x.hostname.toLowerCase()
+          return h === 'chromiumapp.org' || h.endsWith('.chromiumapp.org') ||
+            h === 'extensions.allizom.org' || h.endsWith('.extensions.allizom.org')
+        } catch (e) { return false }
+      }
 
-    document.getElementById('g-deny').addEventListener('click', deny)
-
-    document.getElementById('g-allow').addEventListener('click', async () => {
-      const btn = document.getElementById('g-allow')
-      btn.disabled = true
-      try {
-        // ⚠️ 页面相对路径：经统一网关访问时页面 URL 是 /app/kwinkguide/grant.html，
-        // 根相对路径 /api/... 会打门户根（没有该接口），相对路径才能命中 /app/kwinkguide/api/...
-        const res = await fetch('api/ext/grant/mint', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ redirectUri, state, deviceId, deviceName, platform }),
-        })
+      async function api(method, p, body) {
+        const opt = { method, credentials: 'same-origin', headers: {} }
+        if (body !== undefined) {
+          opt.headers['Content-Type'] = 'application/json'
+          opt.body = JSON.stringify(body)
+        }
+        const res = await fetch(API_PREFIX + '/api' + p, opt)
         const text = await res.text()
-        let data = null
-        try { data = JSON.parse(text) } catch { data = null }
-        if (!res.ok || !data || !data.token) {
-          let reason = (data && data.error) || ('HTTP ' + res.status)
-          if (!data && /^\s*</.test(text)) {
-            reason = '接口返回了网页而不是数据（登录态可能已失效），请刷新本页重新登录 NAS 后再授权'
-          }
-          fail('授权失败：' + reason)
+        let data = {}
+        try { data = JSON.parse(text) } catch (e) { /* 非 JSON 保持 {} */ }
+        if (!res.ok) {
+          const err = new Error((data && (data.error || data.message)) || '请求失败（' + res.status + '）')
+          err.code = (data && data.code) || 'ERROR'
+          err.status = res.status
+          throw err
+        }
+        return data
+      }
+
+      function failHard(title, detail) {
+        document.getElementById('loading').hidden = true
+        const panel = document.getElementById('panel')
+        panel.hidden = true
+        const box = document.getElementById('err')
+        box.hidden = false
+        box.textContent = title + (detail ? '\n' + detail : '')
+      }
+
+      function returnToExtension(fragment) {
+        const sep = params.redirectUri.includes('#') ? '&' : '#'
+        location.replace(params.redirectUri + sep + fragment)
+      }
+
+      function deny() {
+        if (redirectLooksAllowed(params.redirectUri)) {
+          returnToExtension('error=access_denied&state=' + encodeURIComponent(params.state))
+        }
+        failHard('已拒绝授权。', '你可以关闭此窗口。')
+      }
+
+      async function allow() {
+        const btn = document.getElementById('g-allow')
+        const msgEl = document.getElementById('g-msg')
+        btn.disabled = true
+        btn.textContent = '正在授权…'
+        msgEl.className = 'msg'
+        msgEl.textContent = ''
+        try {
+          const r = await api('POST', '/ext/grant/mint', {
+            deviceId: params.deviceId,
+            deviceName: params.deviceName,
+            platform: params.platform,
+            redirectUri: params.redirectUri,
+            state: params.state,
+          })
+          const frag = new URLSearchParams({
+            access_token: r.token,
+            device_id: r.device_id,
+            device_name: r.device_name || params.deviceName,
+            device_port: r.device_port == null ? '' : String(r.device_port),
+            username: r.username || '',
+            state: r.state || '',
+          })
+          returnToExtension(frag.toString())
+        } catch (e) {
           btn.disabled = false
+          btn.textContent = '授权'
+          if (e.status === 401) {
+            msgEl.textContent = 'NAS 登录态已失效，请关闭本窗口后在插件里重新点击授权。'
+          } else if (e.code === 'BAD_REDIRECT_URI' || e.code === 'CSRF_REJECTED') {
+            msgEl.textContent = '请求来源或回调地址不合法，已拒绝。请从插件重新发起授权。'
+          } else {
+            msgEl.textContent = '授权失败：' + e.message
+          }
+          msgEl.className = 'msg'
+        }
+      }
+
+      (async function boot() {
+        // 门禁一：参数完整 + 回调地址合法（不合法整页报错，绝不静默吞掉）
+        if (!params.redirectUri || !params.state || !redirectLooksAllowed(params.redirectUri)) {
+          failHard('授权链接参数不完整或回调地址不合法。',
+            'redirect_uri=' + (params.redirectUri || '(空)') + '\nstate=' + (params.state || '(空)') +
+            '\n请从浏览器插件重新发起授权。')
           return
         }
-        if (data.state !== state) { fail('state 校验失败，请从扩展重新发起'); btn.disabled = false; return }
-        // 令牌只出现在 fragment（#后），不进服务端与网关日志
-        redirect('access_token=' + encodeURIComponent(data.token) +
-          '&device_id=' + encodeURIComponent(data.device_id) +
-          '&device_port=' + encodeURIComponent(data.device_port || '39232') +
-          '&username=' + encodeURIComponent(data.username || '') +
-          '&state=' + encodeURIComponent(state))
-      } catch (e) {
-        fail('授权失败：' + (e.message || e))
-        btn.disabled = false
-      }
-    })
+        // 门禁二：确认 NAS 登录态（未登录整页报错，引导先登录 fnOS）
+        try {
+          const session = await api('GET', '/auth/whoami')
+          document.getElementById('loading').hidden = true
+          document.getElementById('panel').hidden = false
+          document.getElementById('g-user').textContent =
+            (session.username ? session.username : session.uid) + (session.is_admin ? '（管理员）' : '')
+          document.getElementById('g-device').textContent = params.deviceName || '浏览器插件（未命名）'
+          document.getElementById('g-platform').textContent =
+            ({ chrome: 'Chrome', edge: 'Edge', firefox: 'Firefox' })[params.platform] || params.platform || '浏览器扩展'
+          document.getElementById('g-deny').addEventListener('click', deny)
+          document.getElementById('g-allow').addEventListener('click', allow)
+        } catch (e) {
+          if (e.status === 401) {
+            failHard('未检测到 NAS 登录状态。', '请先在本窗口登录飞牛 fnOS（刷新页面会回到登录页），登录后再点「授权」。')
+          } else {
+            failHard('无法连接服务：' + e.message, '确认应用正在运行后，从插件重新发起授权。')
+          }
+        }
+      })()
+    })()
   </script>
 </body>
 </html>

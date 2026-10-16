@@ -41,12 +41,15 @@ compose() {
 
 case "$1" in
   start)
-    log_msg "compose up -d (${COMPOSE_FILE})"
+    # ⚠️ 必须带 --build：Docker 形态下升级 fpk 只换磁盘文件，运行容器用的仍是旧镜像；
+    # 不重建镜像 = 所有修复永远到不了容器（0.5.0/0.5.1 授权修复未生效的根因）。
+    # 无变更时 Docker 层缓存命中，代价仅数秒。
+    log_msg "compose up -d --build (${COMPOSE_FILE})"
     # 设备直连端口：manifest service_port 声明后由 fnOS 经 TRIM_SERVICE_PORT 注入，
     # 透传给容器（compose environment 引用本 shell 环境变量）
     export DEVICE_PORT="${TRIM_SERVICE_PORT:-39232}"
     log_msg "device port: ${DEVICE_PORT}"
-    compose up -d >> "$LOG_FILE" 2>&1
+    compose up -d --build >> "$LOG_FILE" 2>&1
     ;;
   stop)
     log_msg "compose down"

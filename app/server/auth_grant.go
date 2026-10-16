@@ -14,6 +14,7 @@ package main
 //   - state 由扩展生成并在回调时严格比对（扩展侧职责）
 
 import (
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -47,23 +48,40 @@ type mintReq struct {
 	Platform    string `json:"platform"`
 }
 
+// csrfCheck CSRF 检查（对齐 fnosvault）：仅拒绝「浏览器明确标记为跨站」的请求；
+// 网关可能剥离 Sec-Fetch-* 头，缺头不拒绝（宽松处理，真正防线是网关登录态 + 白名单）。
+func csrfCheck(c *gin.Context) bool {
+	site := strings.ToLower(c.GetHeader("Sec-Fetch-Site"))
+	if site != "" && site != "same-origin" && site != "same-site" && site != "none" {
+		return false
+	}
+	return true
+}
+
 // handleGrantMint 「NAS 账号授权」设备令牌签发（仅网关引擎注册）。
+// 带完整请求日志：真机排障时从容器日志即可看到 mint 是否到达、参数是否齐全。
 func handleGrantMint(store *Store, devicePort string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if c.GetHeader("Sec-Fetch-Site") != "same-origin" {
+		uid := c.GetHeader("X-Trim-Userid")
+		var body mintReq
+		bindErr := c.ShouldBindJSON(&body) // body 只读一次；日志与校验共用
+		log.Printf("[grant/mint] hit: sec-fetch-site=%q uid=%q bind_err=%v redirect=%q state_len=%d device=%q",
+			c.GetHeader("Sec-Fetch-Site"), uid, bindErr, body.RedirectUri, len(body.State), body.DeviceId)
+
+		if !csrfCheck(c) {
+			log.Printf("[grant/mint] REJECT cross-site")
 			c.JSON(http.StatusForbidden, gin.H{"error": "跨站请求被拒绝", "code": "CSRF_REJECTED"})
 			return
 		}
-		var body mintReq
-		if err := c.ShouldBindJSON(&body); err != nil {
+		if bindErr != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid body"})
 			return
 		}
 		if !isAllowedGrantRedirect(body.RedirectUri) {
+			log.Printf("[grant/mint] REJECT bad redirect_uri: %q", body.RedirectUri)
 			c.JSON(http.StatusBadRequest, gin.H{"error": "回调地址不在允许列表中", "code": "BAD_REDIRECT_URI"})
 			return
 		}
-		uid := c.GetHeader("X-Trim-Userid")
 		if uid == "" {
 			uid = ownerLocal
 		}
@@ -73,9 +91,11 @@ func handleGrantMint(store *Store, devicePort string) gin.HandlerFunc {
 		}
 		token, deviceId, err := store.GrantDevice(uid, body.DeviceId, name, body.Platform)
 		if err != nil {
+			log.Printf("[grant/mint] ERROR db: %v", err)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
+		log.Printf("[grant/mint] OK device=%s uid=%s", deviceId, uid)
 		c.JSON(http.StatusOK, gin.H{
 			"token":        token,
 			"device_id":    deviceId,
