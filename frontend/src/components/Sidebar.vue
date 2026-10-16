@@ -5,6 +5,7 @@ import { ref } from 'vue'
 const props = defineProps({
   groups: { type: Array, default: () => [] }, // [{id,name,icon}]
   active: { type: String, default: '__all__' },
+  version: { type: String, default: '' },
 })
 const emit = defineEmits(['select', 'change'])
 
@@ -73,6 +74,7 @@ function removeGroup(g) {
       </div>
     </div>
     <button class="side-add" title="新建分类" @click="addGroup">＋</button>
+    <div v-if="version" class="side-version" :title="`KwinkGuide v${version}`">v{{ version }}</div>
   </aside>
 </template>
 
@@ -120,4 +122,12 @@ function removeGroup(g) {
   border: 1px dashed var(--border-strong);
 }
 .side-add:hover { border-color: var(--accent); }
+.side-version {
+  text-align: center;
+  font-size: 10.5px;
+  color: var(--text-dim);
+  opacity: 0.75;
+  padding-top: 6px;
+  font-variant-numeric: tabular-nums;
+}
 </style>

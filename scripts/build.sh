@@ -51,6 +51,8 @@ case "${BUMP:-patch}" in
   major) NEW="$((MAJ + 1)).0.0" ;;
   *)     NEW="$MAJ.$MIN.$((PAT + 1))" ;;
 esac
+# 版本单一事实来源：写入 version.txt（Go //go:embed 编进二进制，/api/health 返回）
+printf '%s' "$NEW" > "$SERVER_DIR/version.txt"
 # 防御：即使 manifest 与 releases 脱节，也确保新版本号从未被任何历史包使用过
 while compgen -G "$REL_DIR/kwinkguide_${NEW}_x86_*.fpk" >/dev/null; do
   echo "    版本 $NEW 已有历史归档，继续递增"

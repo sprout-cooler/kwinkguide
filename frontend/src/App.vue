@@ -27,6 +27,7 @@ const showDocker = ref(false)
 const showSettings = ref(false)
 const brokenIcons = reactive(new Set())
 const mainArea = ref(null)
+const appVersion = ref('')
 
 const engines = {
   bing: { name: '必应', url: 'https://www.bing.com/search?q=%s' },
@@ -214,6 +215,7 @@ onMounted(async () => {
   try {
     await ensureAuth()
     auth.value = getAuth()
+    api.health().then((h) => { if (h && h.version) appVersion.value = h.version }).catch(() => {})
     await Promise.all([loadItems(), loadSettings()])
   } catch (e) {
     showToast('初始化失败：' + e.message)
@@ -229,6 +231,7 @@ onBeforeUnmount(() => clearInterval(clockTimer))
     <Sidebar
       :groups="groups"
       :active="activeGroup"
+      :version="appVersion"
       @select="activeGroup = $event"
       @change="handleGroupChange"
     />

@@ -2,6 +2,7 @@
 // 设置中心（整页）：常规 / 外观 / 组件 / 关于
 // 数据：服务端 settings（跨端同步）；主题为每浏览器偏好（localStorage）。
 import { ref, onMounted } from 'vue'
+import { api } from '../api.js'
 import {
   getServerSetting, setServerSetting,
   loadGroups, loadMemorials, saveMemorials,
@@ -13,6 +14,8 @@ const props = defineProps({
   newsEnabled: Boolean,
   newsSource: String,
 })
+
+const serverVersion = ref('')
 
 const tab = ref('general')
 const tabs = [
@@ -98,7 +101,10 @@ async function saveNews() {
   say('资讯组件设置已保存')
 }
 
-onMounted(loadAll)
+onMounted(() => {
+  api.health().then((h) => { if (h && h.version) serverVersion.value = h.version }).catch(() => {})
+  loadAll()
+})
 </script>
 
 <template>
@@ -207,7 +213,7 @@ onMounted(loadAll)
         <!-- 关于 -->
         <section v-show="tab === 'about'">
           <h2>关于</h2>
-          <div class="row"><div class="row-info"><div class="row-name">KwinkGuide</div>
+          <div class="row"><div class="row-info"><div class="row-name">KwinkGuide <span class="ver">v{{ serverVersion || '…' }}</span></div>
             <div class="row-desc">个人导航 · NAS 权威副本 · 多端增量同步。自托管于你的飞牛 NAS，数据不出家门。</div></div></div>
           <div class="row"><div class="row-info"><div class="row-name">项目地址</div>
             <div class="row-desc"><a href="https://gitee.com/cool_fashion_palace_2514978304/kwink-guide" target="_blank" rel="noopener">gitee.com/cool_fashion_palace_2514978304/kwink-guide</a></div></div></div>
@@ -249,6 +255,11 @@ onMounted(loadAll)
 .row.col { flex-direction: column; align-items: stretch; }
 .row-info { flex: 1; }
 .row-name { font-size: 14px; font-weight: 600; }
+.ver {
+  font-size: 11.5px; font-weight: 600; color: var(--accent);
+  background: var(--accent-weak); border-radius: 6px; padding: 2px 8px; margin-left: 6px;
+  font-variant-numeric: tabular-nums;
+}
 .row-desc { font-size: 12px; color: var(--text-dim); margin-top: 3px; line-height: 1.6; }
 .sp-select { padding: 8px 12px; border-radius: 10px; border: 1px solid var(--input-border);
   background: var(--input-bg); color: var(--text); outline: none; }

@@ -22,6 +22,7 @@ const keyword = ref('')
 const now = ref(new Date())
 let clockTimer = 0
 let toastTimer = 0
+const manifestVersion = chrome.runtime.getManifest().version
 const timeText = computed(() => {
   const d = now.value
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
@@ -203,7 +204,7 @@ onBeforeUnmount(() => clearInterval(clockTimer))
     <transition name="fade">
       <div v-if="toast" class="toast">{{ toast }}</div>
     </transition>
-    <div v-if="lastSync" class="sync-meta">上次同步 {{ new Date(lastSync).toLocaleTimeString() }}</div>
+    <div v-if="lastSync" class="sync-meta">上次同步 {{ new Date(lastSync).toLocaleTimeString() }} · v{{ manifestVersion }}</div>
   </div>
 </template>
 

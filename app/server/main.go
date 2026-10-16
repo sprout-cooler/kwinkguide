@@ -77,7 +77,7 @@ func registerAPI(r *gin.Engine, cfg config, store *Store) {
 	api := r.Group("/api")
 	{
 		api.GET("/health", func(c *gin.Context) {
-			c.JSON(http.StatusOK, gin.H{"status": "ok", "service": "kwinkguide"})
+			c.JSON(http.StatusOK, gin.H{"status": "ok", "service": "kwinkguide", "version": appVersion()})
 		})
 		// 公开：配对流程不需要令牌（设备端口上也可用，供插件直连引导）
 		api.POST("/pair/start", handlePairStart(store))

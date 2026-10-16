@@ -19,6 +19,8 @@ const paired = ref(false)
 const busy = ref(false)
 const msg = ref('')
 const msgOk = ref(false)
+const pluginVersion = ref('')
+const nasVersion = ref('')
 
 function say(text, ok = false) {
   msg.value = text
@@ -35,6 +37,17 @@ async function load() {
   cursor.value = c.cursor
   lastSync.value = c.lastSync
   paired.value = await isConfigured()
+  pluginVersion.value = chrome.runtime.getManifest().version
+  // NAS 服务版本（/api/health 公开接口，直连优先）
+  nasVersion.value = ''
+  const base = (c.nasOrigin || '').trim()
+  if (base) {
+    try {
+      const res = await fetch(base.replace(/\/+$/, '') + '/api/health')
+      const d = await res.json().catch(() => null)
+      if (d && d.version) nasVersion.value = d.version
+    } catch { /* ignore */ }
+  }
 }
 
 // ---- 方式一：NAS 账号授权登录 ----
@@ -141,6 +154,8 @@ onMounted(load)
       <div class="kv"><span>直连地址</span><b class="mono">{{ origin || '未连通' }}</b></div>
       <div class="kv"><span>账号</span><b>{{ auth?.username || '—' }}</b></div>
       <div class="kv"><span>设备 ID</span><b class="mono">{{ auth?.device_id?.slice(0, 18) }}…</b></div>
+      <div class="kv"><span>插件版本</span><b class="mono">v{{ pluginVersion }}</b></div>
+      <div class="kv"><span>NAS 服务版本</span><b class="mono">{{ nasVersion ? 'v' + nasVersion : '—' }}</b></div>
       <div class="kv"><span>同步游标</span><b class="mono">{{ cursor }}</b></div>
       <div class="kv"><span>上次同步</span><b>{{ lastSync ? new Date(lastSync).toLocaleString() : '—' }}</b></div>
       <div class="row-btns">
