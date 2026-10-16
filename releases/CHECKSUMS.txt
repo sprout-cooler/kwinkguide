@@ -62,3 +62,7 @@ be9e341bf188803bc2349cbbfa2e75a7817fe4392dc3e1005ef341dd6a5cfbc7  kwinkguide-ext
 93746fdcb4ecbaa0a7b15a025352e7fa166117abe043682680f8801359efc57e  kwinkguide-ext-0.4.13-chrome.zip  version=0.4.13 date=2026-10-16 21:49:49 git=51bad79 (1.1b 天气/待办/笔记组件)
 93746fdcb4ecbaa0a7b15a025352e7fa166117abe043682680f8801359efc57e  kwinkguide-ext-0.4.13-edge.zip  version=0.4.13 date=2026-10-16 21:49:50 git=51bad79 (1.1b 天气/待办/笔记组件)
 ee55cc584728eb899498fed61e76cb9be6e1e56753e7d494e028fcd989400ff3  kwinkguide-ext-0.4.13-firefox.zip  version=0.4.13 date=2026-10-16 21:49:51 git=51bad79 (1.1b 天气/待办/笔记组件)
+bea155f63616fb2d0a894a07cfe6994edff4afe7d0cb5583efa0e9c52524a888  kwinkguide_0.5.12_x86_20261016.fpk  version=0.5.12 date=2026-10-16 21:54:40 git=0406423
+e7eb87a5a9795e04f77b4702f27af0cdca514f273cdadd57837b0cff5374e9e3  kwinkguide-ext-0.4.14-chrome.zip  version=0.4.14 date=2026-10-16 21:56:44 git=0406423 (1.2 WebSocket 实时通道)
+e7eb87a5a9795e04f77b4702f27af0cdca514f273cdadd57837b0cff5374e9e3  kwinkguide-ext-0.4.14-edge.zip  version=0.4.14 date=2026-10-16 21:56:45 git=0406423 (1.2 WebSocket 实时通道)
+4638af794d384a739baf1366f514e0dcd9cfa7aaae0fdeb5f406135bfcc9ea99  kwinkguide-ext-0.4.14-firefox.zip  version=0.4.14 date=2026-10-16 21:56:46 git=0406423 (1.2 WebSocket 实时通道)

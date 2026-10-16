@@ -3,6 +3,7 @@
 // ⚠️ 路径必须与 build.mjs 的拷贝目标一致：dist/shared/（没有 src/ 层），
 // 写成 ./src/shared/ 会导致 SW 注册失败（Status code: 3 = 脚本加载失败）。
 import { syncNow, localUpsert, loadGroups } from './shared/sync.js'
+import { startRealtime, stopRealtime } from './shared/ws.js'
 
 const ALARM = 'kwinkguide-sync'
 
@@ -14,9 +15,11 @@ chrome.runtime.onInstalled.addListener(() => {
     title: '收藏到 KwinkGuide',
     contexts: ['page', 'image', 'link', 'selection'],
   })
+  startRealtime()
 })
 chrome.runtime.onStartup.addListener(() => {
   chrome.alarms.create(ALARM, { periodInMinutes: 5 })
+  startRealtime()
 })
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === ALARM) syncNow().catch(() => {})

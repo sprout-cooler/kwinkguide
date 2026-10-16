@@ -129,6 +129,8 @@ func handleChangesPost(store *Store) gin.HandlerFunc {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
+		// WebSocket 实时广播：同 owner 的在线连接立即拉取增量（1.2）
+		hub.publish(owner, gin.H{"type": "change", "at": time.Now().UTC().Format(time.RFC3339)})
 		c.JSON(http.StatusOK, gin.H{"results": results})
 	}
 }

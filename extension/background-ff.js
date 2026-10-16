@@ -1,6 +1,7 @@
 // Firefox 构建入口：MV3 event page 不支持 ES Module，
 // 由 build.mjs 经 esbuild 打包为单文件 IIFE（内联 sync/db/uuid）。
 import { syncNow, localUpsert, loadGroups } from './src/shared/sync.js'
+import { startRealtime } from './src/shared/ws.js'
 
 const ALARM = 'kwinkguide-sync'
 
@@ -11,9 +12,11 @@ chrome.runtime.onInstalled.addListener(() => {
     title: '收藏到 KwinkGuide',
     contexts: ['page', 'image', 'link', 'selection'],
   })
+  startRealtime()
 })
 chrome.runtime.onStartup.addListener(() => {
   chrome.alarms.create(ALARM, { periodInMinutes: 5 })
+  startRealtime()
 })
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === ALARM) syncNow().catch(() => {})

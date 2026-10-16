@@ -273,6 +273,46 @@ async function rePair() {
 // 启动时应用本地主题偏好
 applyTheme(currentTheme())
 
+// ---- WebSocket 实时通道（1.2）：变更广播 → 静默增量同步；连不上退避重试，轮询兜底 ----
+let wsConn = null
+let wsRetry = 0
+let wsTimer = 0
+function wsUrl() {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
+  const seg = location.pathname.split('/').filter(Boolean)
+  const prefix = seg[0] === 'app' && seg[1] ? `/${seg[0]}/${seg[1]}` : ''
+  const token = getAuth()?.token || ''
+  if (!token) return ''
+  return `${proto}//${location.host}${prefix}/api/ws?token=${encodeURIComponent(token)}`
+}
+function wsSchedule() {
+  wsRetry++
+  clearTimeout(wsTimer)
+  const delay = Math.min(60000, Math.round(5000 * Math.pow(1.6, wsRetry - 1)))
+  wsTimer = setTimeout(wsConnect, delay)
+}
+function wsConnect() {
+  const url = wsUrl()
+  if (!url) return
+  try {
+    wsConn = new WebSocket(url)
+  } catch {
+    wsSchedule()
+    return
+  }
+  wsConn.onopen = () => { wsRetry = 0 }
+  wsConn.onmessage = (e) => {
+    try {
+      const d = JSON.parse(e.data)
+      if (d && d.type === 'change') {
+        syncNow().then(() => Promise.all([loadItems(), loadSettings()])).catch(() => {})
+      }
+    } catch { /* ignore */ }
+  }
+  wsConn.onclose = () => wsSchedule()
+  wsConn.onerror = () => { try { wsConn && wsConn.close() } catch { /* ignore */ } }
+}
+
 onMounted(async () => {
   clockTimer = setInterval(() => (now.value = new Date()), 1000)
   try {
@@ -286,7 +326,11 @@ onMounted(async () => {
     loading.value = false
   }
 })
-onBeforeUnmount(() => clearInterval(clockTimer))
+onBeforeUnmount(() => {
+  clearInterval(clockTimer)
+  clearTimeout(wsTimer)
+  try { if (wsConn) wsConn.close() } catch { /* ignore */ }
+})
 </script>
 
 <template>

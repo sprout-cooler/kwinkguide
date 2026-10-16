@@ -109,6 +109,8 @@ func buildGatewayEngine(cfg config, store *Store) *gin.Engine {
 	// 网关专属：「NAS 账号授权登录」
 	r.POST("/api/ext/grant/mint", handleGrantMint(store, cfg.DevicePort))
 	r.GET("/api/auth/whoami", handleWhoami())
+	// WebSocket 实时通道（双引擎均注册）
+	r.GET("/api/ws", handleWS(store))
 
 	// 静态资源（Vue 构建产物 + grant.html 授权页）
 	r.NoRoute(func(c *gin.Context) {
@@ -137,6 +139,8 @@ func buildDeviceEngine(cfg config, store *Store) *gin.Engine {
 	}
 	r.Any("/api/ext/*rest", forbidden)
 	r.Any("/api/auth/*rest", forbidden)
+	// WebSocket 实时通道（设备端口同样可用，token 走 query）
+	r.GET("/api/ws", handleWS(store))
 	return r
 }
 
