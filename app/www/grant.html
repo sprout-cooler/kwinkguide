@@ -75,10 +75,12 @@
     } else {
       document.getElementById('g-device').textContent = deviceName
       document.getElementById('g-platform').textContent = platform || '-'
-      // 展示当前登录账号（网关转发 X-Trim-* 头）
-      fetch('/api/auth/whoami').then(r => r.ok ? r.json() : null).then(d => {
-        document.getElementById('g-user').textContent = (d && d.username) ? d.username : (d && d.uid) || '未知'
-      }).catch(() => { document.getElementById('g-user').textContent = '未知' })
+    // 展示当前登录账号（网关转发 X-Trim-* 头）。
+    // ⚠️ 必须用「页面相对路径」：经统一网关访问时页面 URL 是 /app/kwinkguide/grant.html，
+    // 根相对路径 /api/... 会打门户根（没有该接口），相对路径才能命中 /app/kwinkguide/api/...
+    fetch('api/auth/whoami').then(r => r.ok ? r.json() : null).then(d => {
+      document.getElementById('g-user').textContent = (d && d.username) ? d.username : (d && d.uid) || '未知'
+    }).catch(() => { document.getElementById('g-user').textContent = '未知' })
     }
 
     document.getElementById('g-deny').addEventListener('click', deny)
@@ -87,14 +89,22 @@
       const btn = document.getElementById('g-allow')
       btn.disabled = true
       try {
-        const res = await fetch('/api/ext/grant/mint', {
+        // ⚠️ 页面相对路径：经统一网关访问时页面 URL 是 /app/kwinkguide/grant.html，
+        // 根相对路径 /api/... 会打门户根（没有该接口），相对路径才能命中 /app/kwinkguide/api/...
+        const res = await fetch('api/ext/grant/mint', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ redirectUri, state, deviceId, deviceName, platform }),
         })
-        const data = await res.json().catch(() => null)
+        const text = await res.text()
+        let data = null
+        try { data = JSON.parse(text) } catch { data = null }
         if (!res.ok || !data || !data.token) {
-          fail('授权失败：' + ((data && data.error) || ('HTTP ' + res.status)))
+          let reason = (data && data.error) || ('HTTP ' + res.status)
+          if (!data && /^\s*</.test(text)) {
+            reason = '接口返回了网页而不是数据（登录态可能已失效），请刷新本页重新登录 NAS 后再授权'
+          }
+          fail('授权失败：' + reason)
           btn.disabled = false
           return
         }
@@ -102,7 +112,7 @@
         // 令牌只出现在 fragment（#后），不进服务端与网关日志
         redirect('access_token=' + encodeURIComponent(data.token) +
           '&device_id=' + encodeURIComponent(data.device_id) +
-          '&device_port=' + encodeURIComponent(data.device_port || '39231') +
+          '&device_port=' + encodeURIComponent(data.device_port || '39232') +
           '&username=' + encodeURIComponent(data.username || '') +
           '&state=' + encodeURIComponent(state))
       } catch (e) {
