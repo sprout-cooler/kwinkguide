@@ -130,4 +130,11 @@ function removeGroup(g) {
   padding-top: 6px;
   font-variant-numeric: tabular-nums;
 }
+/* 响应式（1.8）：窄屏侧栏收窄为纯图标栏 */
+@media (max-width: 920px) {
+  .sidebar { width: 60px; padding: 12px 6px; }
+  .s-name { display: none; }
+  .side-ops { display: none !important; }
+  .side-item:hover .side-ops { display: none; }
+}
 </style>

@@ -16,6 +16,16 @@ const props = defineProps({
 })
 
 const serverVersion = ref('')
+const WALLPAPER_PRESETS = {
+  sky: 'linear-gradient(160deg, #eaf1fb 0%, #e3ebf6 55%, #dfe9f5 100%)',
+  dawn: 'linear-gradient(160deg, #fdeee0 0%, #f9dfd3 100%)',
+  mint: 'linear-gradient(160deg, #e0f2ec 0%, #d3e9dd 100%)',
+  violet: 'linear-gradient(160deg, #ece9f7 0%, #ddd7f0 100%)',
+  sakura: 'linear-gradient(160deg, #fbe9ee 0%, #f5dbe4 100%)',
+  midnight: 'linear-gradient(160deg, #131c2b 0%, #0d1420 100%)',
+}
+const wallpaper = ref(null)
+const wallpaperUrl = ref('')
 
 const tab = ref('general')
 const tabs = [
@@ -57,6 +67,10 @@ async function loadAll() {
   memorials.value = await loadMemorials()
   newsEnabled.value = (await getServerSetting('news.enabled', props.newsEnabled ? '1' : '0')) === '1'
   newsSource.value = await getServerSetting('news.source', props.newsSource || 'sina')
+  try {
+    const raw = await getServerSetting('wallpaper', '')
+    wallpaper.value = raw ? JSON.parse(raw) : null
+  } catch { wallpaper.value = null }
   // 自定义搜索引擎（search.engines: [{id,name,url}]，url 含 %s 占位符）
   try {
     const raw = await getServerSetting('search.engines', '[]')
@@ -110,6 +124,28 @@ function pickTheme(m) {
   theme.value = m
   setTheme(m)
   say('主题已应用（每浏览器生效）')
+}
+
+// ---- 壁纸（跨端同步） ----
+async function setWallpaper(w) {
+  wallpaper.value = w
+  if (w) {
+    await setServerSetting('wallpaper', JSON.stringify(w))
+  } else {
+    await setServerSetting('wallpaper', '')
+  }
+  emit('changed')
+}
+async function applyWallpaperUrl() {
+  const u = (wallpaperUrl.value || '').trim()
+  if (!u) { say('请填写图片地址', false); return }
+  await setWallpaper({ type: 'url', value: u })
+  say('壁纸已设置', true)
+}
+async function clearWallpaper() {
+  wallpaperUrl.value = ''
+  await setWallpaper(null)
+  say('已恢复默认背景', true)
 }
 
 // ---- 纪念日管理 ----
@@ -212,6 +248,23 @@ onMounted(() => {
                 :key="m.id" class="seg-btn" :class="{ active: theme === m.id }" @click="pickTheme(m.id)">
                 {{ m.n }}
               </button>
+            </div>
+          </div>
+          <div class="row col">
+            <div class="row-info">
+              <div class="row-name">壁纸</div>
+              <div class="row-desc">预设渐变或自定义图片地址（跨端同步；不填恢复默认）</div>
+            </div>
+            <div class="wp-grid">
+              <button v-for="(css, k) in WALLPAPER_PRESETS" :key="k" class="wp-chip"
+                :style="{ background: css }"
+                :class="{ active: wallpaper && wallpaper.type === 'preset' && wallpaper.value === k }"
+                :title="k" @click="setWallpaper({ type: 'preset', value: k })"></button>
+            </div>
+            <div class="mem-add">
+              <input v-model="wallpaperUrl" class="sp-input" type="text" placeholder="自定义图片 URL（https://...）" />
+              <button class="btn" @click="applyWallpaperUrl">应用</button>
+              <button class="btn" @click="clearWallpaper">恢复默认</button>
             </div>
           </div>
         </section>
@@ -380,5 +433,23 @@ onMounted(() => {
 .eng-name { font-weight: 600; flex-shrink: 0; }
 .eng-url { flex: 1; color: var(--text-dim); font-size: 12px; overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: right; }
+.wp-grid { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0; }
+.wp-chip {
+  width: 64px; height: 40px; border-radius: 10px; cursor: pointer;
+  border: 2px solid transparent; box-shadow: inset 0 0 0 1px rgba(15,40,80,.08);
+}
+.wp-chip.active { border-color: var(--accent); }
+
+/* 响应式（1.8）：窄屏设置中心侧栏横向化 */
+@media (max-width: 760px) {
+  .settings-page { flex-direction: column; }
+  .sp-side { width: 100%; height: auto; position: static;
+    flex-direction: row; align-items: center; overflow-x: auto; padding: 10px; }
+  .sp-brand { padding: 0 10px 0 4px; white-space: nowrap; }
+  .sp-tab { white-space: nowrap; }
+  .sp-close { margin-top: 0; margin-left: auto; white-space: nowrap; }
+  .sp-main { padding: 18px 16px 40px; }
+  .row { flex-direction: column; align-items: flex-start; gap: 8px; }
+}
 a { color: var(--accent); }
 </style>

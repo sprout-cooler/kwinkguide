@@ -104,4 +104,9 @@ async function removeGroup(g) {
 .side-add { padding: 10px 0; border-radius: 12px; font-size: 18px; color: var(--accent); border: 1px dashed var(--border-strong); }
 .side-add:hover { border-color: var(--accent); }
 .side-version { text-align: center; font-size: 10.5px; color: var(--text-dim); opacity: .75; padding-top: 6px; }
+/* 响应式（1.8）：窄屏侧栏收窄为纯图标栏 */
+@media (max-width: 920px) {
+  .sidebar { width: 60px; padding: 12px 6px; }
+  .s-name { display: none; }
+}
 </style>

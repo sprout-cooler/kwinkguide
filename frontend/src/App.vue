@@ -85,6 +85,10 @@ async function loadSettings() {
     customEngines.value = Array.isArray(list) ? list : []
   } catch { customEngines.value = [] }
   netMode.value = await getServerSetting('net.mode', 'auto')
+  try {
+    const raw = await getServerSetting('wallpaper', '')
+    wallpaper.value = raw ? JSON.parse(raw) : null
+  } catch { wallpaper.value = null }
   const startup = await getServerSetting('ui.startupGroup', '__all__')
   const list = ['__all__', ...groups.value.map((g) => g.id)]
   if (list.includes(startup)) activeGroup.value = startup
@@ -179,7 +183,23 @@ function onSettingsChanged() {
   loadSettings().catch(() => {})
 }
 
-// ---- 展示辅助 ----
+// ---- 壁纸（settings wallpaper: {type:'preset'|'url', value}，跨端同步） ----
+const WALLPAPER_PRESETS = {
+  sky: 'linear-gradient(160deg, #eaf1fb 0%, #e3ebf6 55%, #dfe9f5 100%)',
+  dawn: 'linear-gradient(160deg, #fdeee0 0%, #f9dfd3 100%)',
+  mint: 'linear-gradient(160deg, #e0f2ec 0%, #d3e9dd 100%)',
+  violet: 'linear-gradient(160deg, #ece9f7 0%, #ddd7f0 100%)',
+  sakura: 'linear-gradient(160deg, #fbe9ee 0%, #f5dbe4 100%)',
+  midnight: 'linear-gradient(160deg, #131c2b 0%, #0d1420 100%)',
+}
+const wallpaper = ref(null)
+const pageStyle = computed(() => {
+  const w = wallpaper.value
+  if (!w) return {}
+  if (w.type === 'url' && w.value) return { background: `url("${w.value}") center/cover fixed no-repeat` }
+  if (w.type === 'preset' && WALLPAPER_PRESETS[w.value]) return { background: WALLPAPER_PRESETS[w.value] }
+  return {}
+})
 function hue(str) {
   let h = 0
   for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) >>> 0
@@ -266,7 +286,7 @@ onBeforeUnmount(() => clearInterval(clockTimer))
 </script>
 
 <template>
-  <div class="page">
+  <div class="page" :style="pageStyle">
     <Sidebar
       :groups="groups"
       :active="activeGroup"
@@ -524,4 +544,13 @@ onBeforeUnmount(() => clearInterval(clockTimer))
 }
 .fade-enter-active, .fade-leave-active { transition: opacity 0.25s; }
 .fade-enter-from, .fade-leave-to { opacity: 0; }
+
+/* 响应式（1.8）：窄屏侧栏收窄、网格加密、顶栏换行 */
+@media (max-width: 920px) {
+  .topbar { flex-wrap: wrap; gap: 10px; padding: 14px 18px 4px; }
+  .brand { min-width: auto; }
+  .search { max-width: none; }
+  .content { padding: 12px 18px 50px; }
+  .grid { grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 12px; }
+}
 </style>
