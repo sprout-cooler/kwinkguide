@@ -26,6 +26,8 @@ const memorials = ref([])
 const newMem = ref({ name: '', date: '', icon: '📌' })
 const widgetNews = ref(false)
 const widgetNewsSource = ref('sina')
+const weatherEnabled = ref(false)
+const weatherCity = ref('北京')
 const netMode = ref('auto')
 
 function say(text, ok = false) {
@@ -48,6 +50,8 @@ async function load() {
   memorials.value = await loadMemorials()
   widgetNews.value = (await getSetting('news.enabled', '0')) === '1'
   widgetNewsSource.value = await getSetting('news.source', 'sina')
+  weatherEnabled.value = (await getSetting('weather.enabled', '0')) === '1'
+  weatherCity.value = await getSetting('weather.city', '北京')
   netMode.value = await getSetting('net.mode', 'auto')
   // NAS 服务版本（/api/health 公开接口）：直连优先，网关兜底（需带 fnOS 会话 cookie）
   nasVersion.value = ''
@@ -197,6 +201,11 @@ async function saveNetMode() {
   await setSetting('net.mode', netMode.value)
   say('网络环境已保存', true)
 }
+async function saveWeather() {
+  await setSetting('weather.enabled', weatherEnabled.value ? '1' : '0')
+  await setSetting('weather.city', weatherCity.value || '北京')
+  say('天气组件设置已保存', true)
+}
 
 onMounted(load)
 </script>
@@ -274,6 +283,18 @@ onMounted(load)
           <option value="sina">新浪滚动新闻</option>
           <option value="36kr">36氪快讯</option>
         </select>
+      </div>
+      <div class="row">
+        <div class="row-info"><div class="row-name">天气</div>
+          <div class="dim">NAS 侧代理公开天气源（30 分钟缓存），无需 API Key</div></div>
+        <label class="switch">
+          <input type="checkbox" v-model="weatherEnabled" @change="saveWeather" />
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div v-if="weatherEnabled" class="row">
+        <div class="row-info"><div class="row-name">城市</div></div>
+        <input v-model="weatherCity" class="sp-input" type="text" placeholder="北京" @change="saveWeather" />
       </div>
     </section>
 

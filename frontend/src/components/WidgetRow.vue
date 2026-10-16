@@ -1,14 +1,16 @@
 <script setup>
-// 组件行：纪念日卡（取最近一条放大）+ 今日资讯卡（RSS 滚动列表）
-// 原创实现：仅借鉴"组件化信息卡"的产品形态，视觉与代码全部自绘，不使用任何 WeTab 素材。
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+// 组件行：纪念日卡 + 今日资讯卡 + 天气卡 + 待办卡 + 笔记卡
+// 原创实现：仅借鉴主流导航产品"组件化信息卡"的产品形态，视觉与代码全部自绘。
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { api } from '../api.js'
-import { memorialDays } from '../settings.js'
+import { memorialDays, loadTodos, saveTodos, loadNotes, saveNotes } from '../settings.js'
 
 const props = defineProps({
   memorials: { type: Array, default: () => [] },
   newsEnabled: { type: Boolean, default: false },
   newsSource: { type: String, default: 'sina' },
+  weatherEnabled: { type: Boolean, default: false },
+  weatherCity: { type: String, default: '北京' },
 })
 const emit = defineEmits(['open-settings'])
 
@@ -54,8 +56,67 @@ async function loadNews() {
 onMounted(() => {
   loadNews()
   newsTimer = setInterval(loadNews, 10 * 60 * 1000) // 10 分钟刷新（服务端另有 30min 缓存）
+  loadWeather()
+  weatherTimer = setInterval(loadWeather, 30 * 60 * 1000)
+  refreshTodos()
+  refreshNotes()
 })
-onBeforeUnmount(() => clearInterval(newsTimer))
+onBeforeUnmount(() => {
+  clearInterval(newsTimer)
+  clearInterval(weatherTimer)
+  if (noteSaveTimer) clearTimeout(noteSaveTimer)
+})
+
+// ---- 天气 ----
+const weather = ref(null)
+const weatherErr = ref('')
+let weatherTimer = 0
+async function loadWeather() {
+  if (!props.weatherEnabled) return
+  try {
+    weather.value = await api.weather(props.weatherCity)
+    weatherErr.value = ''
+  } catch (e) {
+    weatherErr.value = e.message
+    weather.value = null
+  }
+}
+watch(() => [props.weatherEnabled, props.weatherCity], loadWeather)
+
+// ---- 待办 ----
+const todos = ref([])
+const newTodo = ref('')
+async function refreshTodos() {
+  todos.value = await loadTodos()
+}
+async function addTodo() {
+  const text = (newTodo.value || '').trim()
+  if (!text) return
+  todos.value.push({ id: Date.now().toString(36), text, done: false })
+  newTodo.value = ''
+  await saveTodos(todos.value)
+}
+async function toggleTodo(t) {
+  t.done = !t.done
+  await saveTodos(todos.value)
+}
+async function removeTodo(id) {
+  todos.value = todos.value.filter((t) => t.id !== id)
+  await saveTodos(todos.value)
+}
+
+// ---- 笔记（防抖 1s 自动保存） ----
+const noteText = ref('')
+let noteSaveTimer = 0
+async function refreshNotes() {
+  noteText.value = await loadNotes()
+}
+function onNoteInput() {
+  clearTimeout(noteSaveTimer)
+  noteSaveTimer = setTimeout(async () => {
+    await saveNotes(noteText.value).catch(() => {})
+  }, 1000)
+}
 </script>
 
 <template>
@@ -94,6 +155,55 @@ onBeforeUnmount(() => clearInterval(newsTimer))
           <a :href="n.link" target="_blank" rel="noopener noreferrer">{{ n.title }}</a>
         </li>
       </ol>
+    </div>
+
+    <!-- 天气 -->
+    <div v-if="weatherEnabled" class="widget weather">
+      <div class="w-head">
+        <span class="w-title">🌤️ {{ weatherCity }}</span>
+        <button class="w-refresh" title="刷新" @click.stop="loadWeather">↻</button>
+      </div>
+      <template v-if="weather">
+        <div class="wx-main">
+          <span class="wx-temp">{{ weather.temp }}°</span>
+          <span class="wx-text">{{ weather.text }}</span>
+        </div>
+        <div class="wx-meta">湿度 {{ weather.humidity }}% · 风速 {{ weather.wind }} km/h</div>
+        <div class="wx-forecast">
+          <span v-for="(f, i) in weather.forecast" :key="i" class="wx-day">
+            {{ f.date.slice(5) }} {{ f.min }}~{{ f.max }}° {{ f.text }}
+          </span>
+        </div>
+      </template>
+      <div v-else class="n-loading">{{ weatherErr ? '天气源暂不可用' : '加载中…' }}</div>
+    </div>
+
+    <!-- 待办 -->
+    <div class="widget todo">
+      <div class="w-head">
+        <span class="w-title">✅ 待办</span>
+        <span class="w-more">{{ todos.filter(t => !t.done).length }} 项未完成</span>
+      </div>
+      <div class="t-add">
+        <input v-model="newTodo" type="text" placeholder="添加待办，回车确认" @keydown.enter="addTodo" />
+      </div>
+      <ul class="t-list">
+        <li v-for="t in todos" :key="t.id" :class="{ done: t.done }">
+          <label class="t-check"><input type="checkbox" :checked="t.done" @change="toggleTodo(t)" /></label>
+          <span class="t-text">{{ t.text }}</span>
+          <button class="t-del" title="删除" @click="removeTodo(t.id)">×</button>
+        </li>
+        <li v-if="!todos.length" class="t-empty">还没有待办事项</li>
+      </ul>
+    </div>
+
+    <!-- 笔记 -->
+    <div class="widget note">
+      <div class="w-head">
+        <span class="w-title">📝 笔记</span>
+        <span class="w-more">自动保存</span>
+      </div>
+      <textarea v-model="noteText" class="n-area" placeholder="随手记点什么…（1 秒后自动保存，跨端同步）" @input="onNoteInput"></textarea>
     </div>
   </div>
 </template>
@@ -150,4 +260,39 @@ onBeforeUnmount(() => clearInterval(newsTimer))
 }
 .n-list a:hover { color: var(--accent); }
 .n-loading { font-size: 12px; color: var(--text-dim); padding: 12px 0; }
+
+/* 天气 */
+.wx-main { display: flex; align-items: baseline; gap: 8px; }
+.wx-temp { font-size: 32px; font-weight: 800; color: var(--accent); font-variant-numeric: tabular-nums; }
+.wx-text { font-size: 14px; color: var(--text); }
+.wx-meta { font-size: 11.5px; color: var(--text-dim); margin-top: 2px; }
+.wx-forecast { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.wx-day { font-size: 11px; padding: 3px 8px; border-radius: 999px; background: var(--accent-weak); color: var(--text-dim); }
+
+/* 待办 */
+.t-add input {
+  width: 100%; box-sizing: border-box; padding: 7px 10px; font-size: 12.5px;
+  border: 1px solid var(--input-border); border-radius: 8px; background: var(--input-bg);
+  color: var(--text); outline: none;
+}
+.t-add input:focus { border-color: var(--accent); }
+.t-list { list-style: none; margin: 8px 0 0; padding: 0; max-height: 150px; overflow-y: auto; }
+.t-list li { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px dashed var(--row-border); }
+.t-list li:last-child { border-bottom: none; }
+.t-check input { accent-color: var(--accent); }
+.t-text { flex: 1; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.t-list li.done .t-text { text-decoration: line-through; color: var(--text-dim); }
+.t-del { font-size: 13px; color: var(--text-dim); visibility: hidden; }
+.t-list li:hover .t-del { visibility: visible; }
+.t-del:hover { color: var(--danger); }
+.t-empty { font-size: 12px; color: var(--text-dim); padding: 8px 0; }
+
+/* 笔记 */
+.n-area {
+  width: 100%; box-sizing: border-box; min-height: 96px; resize: vertical;
+  border: 1px solid var(--input-border); border-radius: 8px; background: var(--input-bg);
+  color: var(--text); padding: 8px 10px; font-size: 12.5px; line-height: 1.7; outline: none;
+  font-family: inherit;
+}
+.n-area:focus { border-color: var(--accent); }
 </style>

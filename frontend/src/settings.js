@@ -83,3 +83,25 @@ export function setTheme(mode) {
   localStorage.setItem('kwinkguide.theme', mode)
   applyTheme(mode)
 }
+
+// ---- 待办（todos: [{id,text,done}]，跨端同步） ----
+export async function loadTodos() {
+  const raw = await getServerSetting('todos', '[]')
+  try {
+    const list = JSON.parse(raw)
+    return Array.isArray(list) ? list : []
+  } catch {
+    return []
+  }
+}
+export async function saveTodos(list) {
+  return setServerSetting('todos', JSON.stringify(list))
+}
+
+// ---- 笔记（notes: 纯文本，跨端同步） ----
+export async function loadNotes() {
+  return getServerSetting('notes', '')
+}
+export async function saveNotes(text) {
+  return setServerSetting('notes', text)
+}

@@ -20,6 +20,8 @@ const activeGroup = ref('__all__')
 const memorials = ref([])
 const newsEnabled = ref(false)
 const newsSource = ref('sina')
+const weatherEnabled = ref(false)
+const weatherCity = ref('北京')
 const loading = ref(true)
 const toast = ref('')
 const editing = ref(null)
@@ -74,6 +76,8 @@ async function loadSettings() {
   memorials.value = await loadMemorials()
   newsEnabled.value = (await getServerSetting('news.enabled', '0')) === '1'
   newsSource.value = await getServerSetting('news.source', 'sina')
+  weatherEnabled.value = (await getServerSetting('weather.enabled', '0')) === '1'
+  weatherCity.value = await getServerSetting('weather.city', '北京')
   const savedEngine = await getServerSetting('search.engine', '')
   if (savedEngine && engines.value[savedEngine]) {
     engine.value = savedEngine
@@ -330,10 +334,11 @@ onBeforeUnmount(() => clearInterval(clockTimer))
         <div v-if="loading" class="hint">加载中…</div>
         <template v-else>
           <WidgetRow
-            v-if="memorials.length || newsEnabled"
             :memorials="memorials"
             :news-enabled="newsEnabled"
             :news-source="newsSource"
+            :weather-enabled="weatherEnabled"
+            :weather-city="weatherCity"
             @open-settings="showSettings = true"
           />
 

@@ -428,6 +428,31 @@ export function memorialDays(dateStr, today = new Date()) {
 export async function loadNews(source) {
   return req('/api/news' + (source ? '?source=' + encodeURIComponent(source) : ''))
 }
+
+// ---- 天气（服务端代理 wttr.in + 缓存） ----
+export async function loadWeather(city) {
+  return req('/api/weather?city=' + encodeURIComponent(city || '北京'))
+}
+
+// ---- 待办/笔记（settings 存储，跨端同步） ----
+export async function loadTodos() {
+  const raw = await getSetting('todos', '[]')
+  try {
+    const list = JSON.parse(raw)
+    return Array.isArray(list) ? list : []
+  } catch {
+    return []
+  }
+}
+export async function saveTodos(list) {
+  return setSetting('todos', JSON.stringify(list))
+}
+export async function loadNotes() {
+  return getSetting('notes', '')
+}
+export async function saveNotes(text) {
+  return setSetting('notes', text)
+}
 export async function localUpsert(fields) {
   const prev = fields.id ? await db.getItem(fields.id) : null
   const row = {

@@ -45,6 +45,8 @@ const theme = ref(currentTheme())
 const memorials = ref([])
 const newsEnabled = ref(props.newsEnabled)
 const newsSource = ref(props.newsSource || 'sina')
+const weatherEnabled = ref(false)
+const weatherCity = ref('北京')
 
 const engines = ref({ bing: '必应', baidu: '百度', google: '谷歌' })
 const customEngines = ref([]) // [{id,name,url}] url 含 %s 占位
@@ -67,6 +69,8 @@ async function loadAll() {
   memorials.value = await loadMemorials()
   newsEnabled.value = (await getServerSetting('news.enabled', props.newsEnabled ? '1' : '0')) === '1'
   newsSource.value = await getServerSetting('news.source', props.newsSource || 'sina')
+  weatherEnabled.value = (await getServerSetting('weather.enabled', '0')) === '1'
+  weatherCity.value = await getServerSetting('weather.city', '北京')
   try {
     const raw = await getServerSetting('wallpaper', '')
     wallpaper.value = raw ? JSON.parse(raw) : null
@@ -176,6 +180,12 @@ async function saveNews() {
   await setServerSetting('news.source', newsSource.value)
   emit('changed')
   say('资讯组件设置已保存')
+}
+async function saveWeather() {
+  await setServerSetting('weather.enabled', weatherEnabled.value ? '1' : '0')
+  await setServerSetting('weather.city', weatherCity.value || '北京')
+  emit('changed')
+  say('天气组件设置已保存')
 }
 
 onMounted(() => {
@@ -312,6 +322,23 @@ onMounted(() => {
             <select v-model="newsSource" class="sp-select" @change="saveNews">
               <option v-for="(n, k) in newsSources" :key="k" :value="k">{{ n }}</option>
             </select>
+          </div>
+          <div class="row">
+            <div class="row-info">
+              <div class="row-name">天气</div>
+              <div class="row-desc">NAS 侧代理公开天气源（wttr.in，30 分钟缓存），无需 API Key</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" v-model="weatherEnabled" @change="saveWeather" />
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="row" v-if="weatherEnabled">
+            <div class="row-info">
+              <div class="row-name">城市</div>
+              <div class="row-desc">支持中文城市名（如：北京/上海/深圳）</div>
+            </div>
+            <input v-model="weatherCity" class="sp-input" type="text" placeholder="北京" @change="saveWeather" />
           </div>
         </section>
 

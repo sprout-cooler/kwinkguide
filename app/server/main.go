@@ -94,6 +94,7 @@ func registerAPI(r *gin.Engine, cfg config, store *Store) {
 			auth.GET("/containers", listContainersHandler(cfg.DockerSock, store))
 			auth.POST("/containers/:id/adopt", handleContainerAdopt(store, cfg.DockerSock))
 			auth.GET("/news", handleNews(store))
+			auth.GET("/weather", handleWeather(store))
 		}
 	}
 }

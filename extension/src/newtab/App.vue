@@ -15,6 +15,8 @@ const activeGroup = ref('__all__')
 const memorials = ref([])
 const newsEnabled = ref(false)
 const newsSource = ref('sina')
+const weatherEnabled = ref(false)
+const weatherCity = ref('北京')
 const unpaired = ref(false)
 const toast = ref('')
 const editing = ref(null)
@@ -57,6 +59,8 @@ async function loadSettings() {
   memorials.value = await loadMemorials()
   newsEnabled.value = (await getSetting('news.enabled', '0')) === '1'
   newsSource.value = await getSetting('news.source', 'sina')
+  weatherEnabled.value = (await getSetting('weather.enabled', '0')) === '1'
+  weatherCity.value = await getSetting('weather.city', '北京')
   netMode.value = await getSetting('net.mode', 'auto')
   try {
     const raw = await getSetting('wallpaper', '')
@@ -227,10 +231,11 @@ onBeforeUnmount(() => clearInterval(clockTimer))
         </div>
 
         <WidgetRow
-          v-if="!unpaired && (memorials.length || newsEnabled)"
           :memorials="memorials"
           :news-enabled="newsEnabled"
           :news-source="newsSource"
+          :weather-enabled="weatherEnabled"
+          :weather-city="weatherCity"
           @open-settings="openOptions"
         />
 
