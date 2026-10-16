@@ -4,6 +4,7 @@ import { ref, onMounted } from 'vue'
 import {
   pair, unpair, syncNow, getConfig, isConfigured,
   accountAuth, recheckDevice, probeDevice,
+  loadMemorials, saveMemorials, getSetting, setSetting,
 } from '../shared/sync.js'
 
 const gwInput = ref('')        // 方式一：NAS 网页地址
@@ -21,6 +22,10 @@ const msg = ref('')
 const msgOk = ref(false)
 const pluginVersion = ref('')
 const nasVersion = ref('')
+const memorials = ref([])
+const newMem = ref({ name: '', date: '', icon: '📌' })
+const widgetNews = ref(false)
+const widgetNewsSource = ref('sina')
 
 function say(text, ok = false) {
   msg.value = text
@@ -38,6 +43,10 @@ async function load() {
   lastSync.value = c.lastSync
   paired.value = await isConfigured()
   pluginVersion.value = chrome.runtime.getManifest().version
+  // 组件配置（与 Web 端共用 settings）
+  memorials.value = await loadMemorials()
+  widgetNews.value = (await getSetting('news.enabled', '0')) === '1'
+  widgetNewsSource.value = await getSetting('news.source', 'sina')
   // NAS 服务版本（/api/health 公开接口）：直连优先，网关兜底（需带 fnOS 会话 cookie）
   nasVersion.value = ''
   for (const base of [c.nasOrigin, c.gatewayBase].filter(Boolean)) {
@@ -158,6 +167,31 @@ async function doUnpair() {
   say('已清除', true)
 }
 
+// ---- 组件配置（纪念日 / 今日资讯，与 Web 端共用 settings） ----
+function memKind(date) { return /^\d{4}-/.test(date) ? '周年计数' : '年度倒数' }
+async function addMemorial() {
+  const name = (newMem.value.name || '').trim()
+  const date = (newMem.value.date || '').trim()
+  if (!name || !date) { say('名称与日期必填'); return }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) && !/^\d{2}-\d{2}$/.test(date)) {
+    say('日期格式：MM-DD（年度）或 YYYY-MM-DD（周年）'); return
+  }
+  memorials.value.push({ id: Date.now().toString(36), name, date, icon: newMem.value.icon || '📌' })
+  await saveMemorials(memorials.value)
+  newMem.value = { name: '', date: '', icon: '📌' }
+  say('纪念日已添加（Web 端同步生效）', true)
+}
+async function removeMemorial(id) {
+  memorials.value = memorials.value.filter((m) => m.id !== id)
+  await saveMemorials(memorials.value)
+  say('已删除', true)
+}
+async function saveWidgetNews() {
+  await setSetting('news.enabled', widgetNews.value ? '1' : '0')
+  await setSetting('news.source', widgetNewsSource.value)
+  say('资讯组件设置已保存', true)
+}
+
 onMounted(load)
 </script>
 
@@ -188,6 +222,40 @@ onMounted(load)
         </div>
       </div>
       <p v-if="msg" class="msg" :class="{ ok: msgOk }">{{ msg }}</p>
+    </section>
+
+    <!-- 组件配置（与 Web 端共用 settings） -->
+    <section v-if="paired" class="card">
+      <div class="sec-title">组件（纪念日 / 今日资讯）</div>
+      <div class="mem-list">
+        <div v-for="m in memorials" :key="m.id" class="mem-row">
+          <span>{{ m.icon }} {{ m.name }}</span>
+          <span class="mem-date">{{ m.date }}（{{ memKind(m.date) }}）</span>
+          <button class="mini-btn" @click="removeMemorial(m.id)">删除</button>
+        </div>
+        <div v-if="!memorials.length" class="dim">还没有纪念日，添加一个吧</div>
+      </div>
+      <div class="mem-add">
+        <input v-model="newMem.icon" class="sp-input icon" type="text" placeholder="📌" maxlength="4" />
+        <input v-model="newMem.name" class="sp-input" type="text" placeholder="名称（如：与酱结婚）" />
+        <input v-model="newMem.date" class="sp-input" type="text" placeholder="MM-DD 或 YYYY-MM-DD" />
+        <button class="btn" @click="addMemorial">添加</button>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <div class="row-info"><div class="row-name">今日资讯</div>
+          <div class="dim">服务端定时抓取公开 RSS（30 分钟缓存）</div></div>
+        <label class="switch">
+          <input type="checkbox" v-model="widgetNews" @change="saveWidgetNews" />
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div v-if="widgetNews" class="row">
+        <div class="row-info"><div class="row-name">资讯来源</div></div>
+        <select v-model="widgetNewsSource" class="sp-select" @change="saveWidgetNews">
+          <option value="sina">新浪滚动新闻</option>
+          <option value="36kr">36氪快讯</option>
+        </select>
+      </div>
     </section>
 
     <!-- 未连接：两种方式 -->
@@ -265,6 +333,26 @@ h1 { font-size: 20px; color: #1f2d3d; margin-bottom: 18px; }
 .btn.primary:disabled { opacity: .6; }
 .btn:disabled { opacity: .6; }
 .dim { color: #6b7a90; font-size: 12px; line-height: 1.8; }
+.mem-list { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 10px; }
+.mem-row { display: flex; align-items: center; gap: 12px; font-size: 13.5px;
+  background: #fbfcfe; border-radius: 10px; padding: 8px 12px; }
+.mem-date { flex: 1; color: #6b7a90; font-size: 12px; text-align: right; }
+.mini-btn { font-size: 12px; color: #e5484d; }
+.mem-add { display: flex; gap: 8px; align-items: center; }
+.sp-input { padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(15,40,80,.14);
+  outline: none; font-size: 13px; background: #fbfcfe; color: #1f2d3d; }
+.sp-input.icon { width: 52px; text-align: center; }
+.mem-add .sp-input:not(.icon) { flex: 1; }
+.sp-select { padding: 8px 12px; border-radius: 10px; border: 1px solid rgba(15,40,80,.14);
+  background: #fbfcfe; color: #1f2d3d; outline: none; }
+.switch { position: relative; width: 44px; height: 24px; flex-shrink: 0; }
+.switch input { opacity: 0; width: 0; height: 0; }
+.slider { position: absolute; inset: 0; border-radius: 999px; background: rgba(15,40,80,.14);
+  transition: .2s; cursor: pointer; }
+.slider::before { content: ''; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px;
+  border-radius: 50%; background: #fff; transition: .2s; }
+.switch input:checked + .slider { background: #3d7bff; }
+.switch input:checked + .slider::before { transform: translateX(20px); }
 .opt-direct { margin-top: 12px; padding-top: 12px; border-top: 1px dashed rgba(15,40,80,.12); }
 .opt-direct .mem-add { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
 .sp-input { flex: 1; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(15,40,80,.14);

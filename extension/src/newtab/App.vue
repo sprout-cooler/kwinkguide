@@ -1,15 +1,27 @@
 <script setup>
-// 新标签页：时钟 + 聚合搜索 + 导航网格（数据来自 IndexedDB，后台与 NAS 双向同步）
+// 新标签页（对齐 Web 端）：侧栏分类（滚轮切换）+ 组件行（纪念日/今日资讯）+ 导航网格
 import { ref, computed, reactive, onMounted, onBeforeUnmount } from 'vue'
 import * as db from '../shared/db.js'
-import { localUpsert, localDelete, syncNow, getConfig, isConfigured } from '../shared/sync.js'
+import {
+  localUpsert, localDelete, syncNow, getConfig, isConfigured,
+  loadGroups, loadMemorials, getSetting,
+} from '../shared/sync.js'
+import Sidebar from './components/Sidebar.vue'
+import WidgetRow from './components/WidgetRow.vue'
 
 const items = ref([])
-const toast = ref('')
-const editing = ref(null) // null 关闭；{_title,_url,_icon,id?,pos?,rev?} 编辑态
-const brokenIcons = reactive(new Set())
-const lastSync = ref('')
+const groups = ref([])
+const activeGroup = ref('__all__')
+const memorials = ref([])
+const newsEnabled = ref(false)
+const newsSource = ref('sina')
 const unpaired = ref(false)
+const toast = ref('')
+const editing = ref(null)
+const brokenIcons = reactive(new Set())
+const mainArea = ref(null)
+const lastSync = ref('')
+const manifestVersion = chrome.runtime.getManifest().version
 
 const engines = {
   bing: { name: '必应', url: 'https://www.bing.com/search?q=%s' },
@@ -22,7 +34,6 @@ const keyword = ref('')
 const now = ref(new Date())
 let clockTimer = 0
 let toastTimer = 0
-const manifestVersion = chrome.runtime.getManifest().version
 const timeText = computed(() => {
   const d = now.value
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
@@ -39,24 +50,42 @@ function showToast(msg) {
   toastTimer = setTimeout(() => (toast.value = ''), 3000)
 }
 
-async function loadItems() {
-  items.value = await db.allItems()
+async function loadItems() { items.value = await db.allItems() }
+
+async function loadSettings() {
+  groups.value = await loadGroups()
+  memorials.value = await loadMemorials()
+  newsEnabled.value = (await getSetting('news.enabled', '0')) === '1'
+  newsSource.value = await getSetting('news.source', 'sina')
 }
 
-async function refreshFromNas() {
-  if (!(await isConfigured())) { unpaired.value = true; return }
-  unpaired.value = false
-  const r = await syncNow().catch(() => null)
-  if (r) lastSync.value = r.lastSync || ''
-  await loadItems()
+const visibleItems = computed(() => {
+  if (activeGroup.value === '__all__') return items.value
+  return items.value.filter((i) => i.group_id === activeGroup.value)
+})
+
+function onGroupsChange(e) {
+  groups.value = e.groups || []
+  if (e.reloadItems) loadItems()
 }
 
-function hue(str) {
-  let h = 0
-  for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) >>> 0
-  return h % 360
+// ---- 滚轮切换分类（内容到边缘才切换，500ms 节流） ----
+let wheelLock = 0
+function onWheel(e) {
+  const el = mainArea.value
+  if (!el) return
+  const canScroll = el.scrollHeight > el.clientHeight + 4
+  if (canScroll && !((e.deltaY > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 4) || (e.deltaY < 0 && el.scrollTop <= 4))) return
+  const t = Date.now()
+  if (t - wheelLock < 500 || Math.abs(e.deltaY) < 25) return
+  wheelLock = t
+  const list = ['__all__', ...groups.value.map((g) => g.id)]
+  const idx = list.indexOf(activeGroup.value)
+  const next = e.deltaY > 0 ? Math.min(idx + 1, list.length - 1) : Math.max(idx - 1, 0)
+  if (next !== idx) activeGroup.value = list[next]
 }
-function initial(t) { return (t || '?').trim().slice(0, 1).toUpperCase() }
+
+// ---- 条目操作 ----
 function openItem(it) {
   const u = it.url || it.lan_url || it.wan_url
   if (!u) { showToast('该条目未设置地址'); return }
@@ -69,119 +98,121 @@ function search() {
   const tpl = (engines[engine.value] || engines.bing).url
   window.open(tpl.replace('%s', encodeURIComponent(q)), '_blank')
 }
-
-function openOptions() { chrome.runtime.openOptionsPage() }
-
-function openNew() {
-  editing.value = { _title: '', _url: '', _icon: '' }
-}
+function openNew() { editing.value = { _title: '', _url: '', _icon: '' } }
 function openEdit(it) {
-  editing.value = { id: it.id, pos: it.pos, rev: it.rev, _title: it.title || '', _url: it.url || '', _icon: it.icon || '' }
+  editing.value = { id: it.id, _title: it.title || '', _url: it.url || '', _icon: it.icon || '' }
 }
-
 async function removeItem(it) {
   if (!window.confirm(`删除「${it.title}」？`)) return
   await localDelete(it.id)
   await loadItems()
   showToast('已删除（将同步到 NAS）')
 }
-
 async function save() {
   const e = editing.value
   const t = (e._title || '').trim()
   const u = (e._url || '').trim()
   if (!t || !u) { showToast('标题与地址必填'); return }
   const url = /^[a-z][a-z0-9+.-]*:\/\//i.test(u) ? u : 'http://' + u
-  const pos = e.id ? (e.pos || 0) : items.value.reduce((m, x) => Math.max(m, x.pos || 0), 0) + 1
-  await localUpsert({ id: e.id, title: t, url, icon: (e._icon || '').trim(), pos })
+  const pos = e.id ? undefined : items.value.reduce((m, x) => Math.max(m, x.pos || 0), 0) + 1
+  await localUpsert({
+    id: e.id, title: t, url, icon: (e._icon || '').trim(), pos,
+    group_id: e.id ? undefined : (activeGroup.value === '__all__' ? '' : activeGroup.value),
+  })
   editing.value = null
   await loadItems()
   showToast('已保存（将同步到 NAS）')
 }
+function openOptions() { chrome.runtime.openOptionsPage() }
+
+function hue(str) {
+  let h = 0
+  for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) >>> 0
+  return h % 360
+}
+function initial(t) { return (t || '?').trim().slice(0, 1).toUpperCase() }
 
 onMounted(async () => {
   clockTimer = setInterval(() => (now.value = new Date()), 1000)
   await loadItems()
   const c = await getConfig()
   lastSync.value = c.lastSync
-  await refreshFromNas()
+  if (!(await isConfigured())) { unpaired.value = true; return }
+  unpaired.value = false
+  await loadSettings()
+  await syncNow().catch(() => {})
+  await Promise.all([loadItems(), loadSettings()])
 })
 onBeforeUnmount(() => clearInterval(clockTimer))
 </script>
 
 <template>
   <div class="page">
-    <header class="topbar">
-      <div class="brand">
-        <div class="logo">K</div>
-        <span class="brand-name">KwinkGuide</span>
-      </div>
+    <Sidebar :groups="groups" :active="activeGroup" @select="activeGroup = $event" @change="onGroupsChange" />
 
-      <div class="search">
-        <select class="search-engine" :value="engine" @change="setEngine($event.target.value)">
-          <option v-for="(e, k) in engines" :key="k" :value="k">{{ e.name }}</option>
-        </select>
-        <input
-          v-model="keyword"
-          class="search-input"
-          type="text"
-          placeholder="搜索一下…"
-          @keydown.enter="search"
+    <div class="main-area" ref="mainArea" @wheel.passive="onWheel">
+      <header class="topbar">
+        <div class="brand">
+          <div class="logo">K</div>
+          <span class="brand-name">KwinkGuide</span>
+        </div>
+        <div class="search">
+          <select class="search-engine" :value="engine" @change="setEngine($event.target.value)">
+            <option v-for="(e, k) in engines" :key="k" :value="k">{{ e.name }}</option>
+          </select>
+          <input v-model="keyword" class="search-input" type="text" placeholder="搜索一下…" @keydown.enter="search" />
+          <button class="search-btn" @click="search">搜索</button>
+        </div>
+        <div class="top-right">
+          <div class="clock">
+            <div class="clock-time">{{ timeText }}</div>
+            <div class="clock-date">{{ dateText }}</div>
+          </div>
+          <button class="ghost-btn" @click="openOptions">设置</button>
+        </div>
+      </header>
+
+      <main class="content">
+        <div v-if="unpaired" class="notice">
+          尚未与 NAS 配对——打开
+          <a href="#" @click.prevent="openOptions">扩展设置</a>
+          完成「飞牛账号授权」或「配对码」后自动同步。
+        </div>
+
+        <WidgetRow
+          v-if="!unpaired && (memorials.length || newsEnabled)"
+          :memorials="memorials"
+          :news-enabled="newsEnabled"
+          :news-source="newsSource"
+          @open-settings="openOptions"
         />
-        <button class="search-btn" @click="search">搜索</button>
-      </div>
 
-      <div class="top-right">
-        <div class="clock">
-          <div class="clock-time">{{ timeText }}</div>
-          <div class="clock-date">{{ dateText }}</div>
+        <div v-if="items.length === 0 && !unpaired" class="empty">
+          <div class="empty-icon">+</div>
+          <p>还没有导航条目</p>
+          <p class="dim">点下方「添加导航」，滚轮上下滚动可切换分类</p>
         </div>
-        <button class="ghost-btn" title="扩展设置" @click="openOptions">设置</button>
-      </div>
-    </header>
-
-    <main class="content">
-      <div v-if="unpaired" class="notice">
-        尚未与 NAS 配对——打开
-        <a href="#" @click.prevent="openOptions">扩展设置</a>
-        ，填入 NAS 地址与 Web 端「设置 → 生成配对码」的 6 位数字即可开始同步。
-      </div>
-
-      <div v-if="items.length === 0" class="empty">
-        <div class="empty-icon">+</div>
-        <p>还没有导航条目</p>
-        <p class="dim">点下方「添加导航」；NAS 端添加的条目会自动同步过来</p>
-      </div>
-      <div v-else class="grid">
-        <div v-for="it in items" :key="it.id" class="tile" :title="it.url" @click="openItem(it)">
-          <div class="tile-icon">
-            <img
-              v-if="it.icon && !brokenIcons.has(it.id)"
-              :src="it.icon"
-              alt=""
-              @error="brokenIcons.add(it.id)"
-            />
-            <span
-              v-else
-              class="tile-letter"
-              :style="{ background: `hsl(${hue(it.title || it.id)} 68% 55%)` }"
-            >{{ initial(it.title) }}</span>
+        <div v-else-if="visibleItems.length || items.length" class="grid">
+          <div v-for="it in visibleItems" :key="it.id" class="tile" :title="it.url" @click="openItem(it)">
+            <div class="tile-icon">
+              <img v-if="it.icon && !brokenIcons.has(it.id)" :src="it.icon" alt="" @error="brokenIcons.add(it.id)" />
+              <span v-else class="tile-letter" :style="{ background: `hsl(${hue(it.title || it.id)} 68% 55%)` }">{{ initial(it.title) }}</span>
+            </div>
+            <div class="tile-title">{{ it.title || '未命名' }}</div>
+            <span v-if="it.type === 'container'" class="badge">容器</span>
+            <div class="tile-ops">
+              <button class="op" @click.stop="openEdit(it)">编</button>
+              <button class="op op-danger" @click.stop="removeItem(it)">删</button>
+            </div>
           </div>
-          <div class="tile-title">{{ it.title || '未命名' }}</div>
-          <div class="tile-ops">
-            <button class="op" @click.stop="openEdit(it)">编</button>
-            <button class="op op-danger" @click.stop="removeItem(it)">删</button>
+          <div class="tile tile-add" @click="openNew">
+            <div class="tile-icon"><span class="plus">＋</span></div>
+            <div class="tile-title dim">添加导航</div>
           </div>
         </div>
+      </main>
+    </div>
 
-        <div class="tile tile-add" @click="openNew">
-          <div class="tile-icon"><span class="plus">＋</span></div>
-          <div class="tile-title dim">添加导航</div>
-        </div>
-      </div>
-    </main>
-
-    <!-- 编辑弹窗 -->
     <div v-if="editing !== null" class="modal-mask" @click.self="editing = null">
       <div class="modal">
         <h3>{{ editing.id ? '编辑导航' : '添加导航' }}</h3>
@@ -209,75 +240,79 @@ onBeforeUnmount(() => clearInterval(clockTimer))
 </template>
 
 <style scoped>
-.page { min-height: 100vh; display: flex; flex-direction: column;
+.page { min-height: 100vh; display: flex; flex-direction: row;
   background: linear-gradient(160deg, #eaf1fb 0%, #e3ebf6 55%, #dfe9f5 100%); }
+@media (prefers-color-scheme: dark) {
+  .page { background: linear-gradient(160deg, #131c2b, #0d1420); }
+  .modal { background: #1b2438; }
+  .modal h3, .tile-title, .brand-name, .clock-time { color: #e8eef7; }
+  .dim { color: #93a3ba !important; }
+  .field span { color: #93a3ba; }
+  .field input { background: #141d30; border-color: rgba(255,255,255,.18); color: #e8eef7; }
+}
+.main-area { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .topbar { display: flex; align-items: center; gap: 18px; padding: 18px 28px; }
 .brand { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
 .logo { width: 34px; height: 34px; border-radius: 10px; background: linear-gradient(135deg, #3d7bff, #7a5cff);
   color: #fff; font-weight: 700; font-size: 18px; display: flex; align-items: center; justify-content: center; }
-.brand-name { font-weight: 700; font-size: 17px; color: #1f2d3d; }
+.brand-name { font-weight: 700; font-size: 17px; }
 .search { flex: 1; max-width: 560px; display: flex; align-items: center; background: rgba(255,255,255,.86);
   border: 1px solid rgba(15,40,80,.08); border-radius: 999px; padding: 4px 6px 4px 4px;
   box-shadow: 0 6px 24px rgba(31,60,105,.10); }
-.search-engine { border: none; background: rgba(61,123,255,.12); color: #3d7bff; border-radius: 999px;
-  padding: 7px 10px; font-size: 13px; outline: none; }
-.search-input { flex: 1; border: none; background: transparent; outline: none; padding: 8px 14px; font-size: 14px; color: #1f2d3d; }
+@media (prefers-color-scheme: dark) { .search { background: rgba(30,41,66,.86); border-color: rgba(255,255,255,.08); } }
+.search-engine { border: none; background: rgba(61,123,255,.12); color: #3d7bff; border-radius: 999px; padding: 7px 10px; font-size: 13px; outline: none; }
+.search-input { flex: 1; border: none; background: transparent; outline: none; padding: 8px 14px; font-size: 14px; }
 .search-btn { background: #3d7bff; color: #fff; border-radius: 999px; padding: 8px 18px; font-size: 13px; }
 .top-right { display: flex; align-items: center; gap: 10px; margin-left: auto; flex-shrink: 0; }
 .clock { text-align: right; margin-right: 6px; }
-.clock-time { font-size: 20px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; color: #1f2d3d; }
+.clock-time { font-size: 20px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .clock-date { font-size: 12px; color: #6b7a90; }
-.ghost-btn { background: rgba(255,255,255,.86); border: 1px solid rgba(15,40,80,.08); border-radius: 10px;
-  padding: 8px 14px; font-size: 13px; color: #1f2d3d; }
+.ghost-btn { background: rgba(255,255,255,.86); border: 1px solid rgba(15,40,80,.08); border-radius: 10px; padding: 8px 14px; font-size: 13px; }
+@media (prefers-color-scheme: dark) { .ghost-btn { background: rgba(30,41,66,.86); border-color: rgba(255,255,255,.08); color: #e8eef7; } }
 .ghost-btn:hover { border-color: #3d7bff; color: #3d7bff; }
-
-.content { flex: 1; padding: 26px 40px 60px; }
+.content { flex: 1; padding: 14px 34px 60px; }
 .notice { max-width: 640px; margin: 0 auto 18px; background: #fff8e6; border: 1px solid #f0d48a;
   border-radius: 12px; padding: 12px 16px; font-size: 13px; color: #6b5416; line-height: 1.7; }
 .notice a { color: #3d7bff; font-weight: 600; }
-.empty { text-align: center; color: #6b7a90; padding-top: 90px; }
+.empty { text-align: center; color: #6b7a90; padding-top: 80px; }
 .empty-icon { width: 64px; height: 64px; margin: 0 auto 14px; border-radius: 18px; background: rgba(255,255,255,.86);
-  display: flex; align-items: center; justify-content: center; font-size: 30px; color: #3d7bff;
-  border: 1px dashed #3d7bff; }
+  display: flex; align-items: center; justify-content: center; font-size: 30px; color: #3d7bff; border: 1px dashed #3d7bff; }
 .dim { color: #6b7a90; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 18px; max-width: 1080px; margin: 0 auto; }
 .tile { position: relative; background: rgba(255,255,255,.86); border: 1px solid rgba(15,40,80,.08);
-  border-radius: 14px; padding: 16px 10px 12px; text-align: center; cursor: pointer;
-  transition: transform .15s, box-shadow .15s; }
+  border-radius: 14px; padding: 16px 10px 12px; text-align: center; cursor: pointer; transition: transform .15s, box-shadow .15s; }
+@media (prefers-color-scheme: dark) { .tile { background: rgba(30,41,66,.86); border-color: rgba(255,255,255,.08); } }
 .tile:hover { transform: translateY(-3px); box-shadow: 0 6px 24px rgba(31,60,105,.10); }
 .tile-icon { width: 52px; height: 52px; margin: 0 auto 8px; border-radius: 14px; overflow: hidden;
   display: flex; align-items: center; justify-content: center; background: rgba(31,60,105,.05); }
 .tile-icon img { width: 100%; height: 100%; object-fit: cover; }
-.tile-letter { color: #fff; font-size: 24px; font-weight: 700; width: 100%; height: 100%;
-  display: flex; align-items: center; justify-content: center; }
-.tile-title { font-size: 13px; line-height: 1.35; color: #1f2d3d; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile-letter { color: #fff; font-size: 24px; font-weight: 700; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
+.tile-title { font-size: 13px; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badge { position: absolute; top: 8px; left: 8px; font-size: 10px; padding: 2px 6px; border-radius: 6px;
+  background: rgba(61,123,255,.12); color: #3d7bff; }
 .tile-ops { position: absolute; top: 6px; right: 6px; display: none; gap: 4px; }
 .tile:hover .tile-ops { display: flex; }
-.op { font-size: 11px; padding: 3px 7px; border-radius: 7px; background: rgba(255,255,255,.92);
-  border: 1px solid rgba(15,40,80,.14); color: #1f2d3d; }
+.op { font-size: 11px; padding: 3px 7px; border-radius: 7px; background: rgba(255,255,255,.92); border: 1px solid rgba(15,40,80,.14); }
 .op:hover { color: #3d7bff; border-color: #3d7bff; }
 .op-danger:hover { color: #e5484d; border-color: #e5484d; }
-.tile-add { border-style: dashed; background: rgba(255,255,255,.5); }
+.tile-add { border-style: dashed; opacity: 0.8; }
 .tile-add:hover { border-color: #3d7bff; }
 .plus { font-size: 26px; color: #3d7bff; }
-
 .modal-mask { position: fixed; inset: 0; z-index: 50; background: rgba(20,35,60,.35);
   display: flex; align-items: center; justify-content: center; padding: 20px; }
 .modal { width: 100%; max-width: 440px; background: #fff; border-radius: 16px;
   box-shadow: 0 18px 60px rgba(15,35,70,.25); padding: 22px 24px; }
-.modal h3 { font-size: 16px; margin-bottom: 16px; color: #1f2d3d; }
+.modal h3 { font-size: 16px; margin-bottom: 16px; }
 .field { display: block; margin-bottom: 12px; }
 .field span { display: block; font-size: 12px; color: #6b7a90; margin-bottom: 5px; }
 .field input { width: 100%; padding: 9px 12px; border: 1px solid rgba(15,40,80,.14); border-radius: 10px;
-  outline: none; font-size: 14px; background: #fbfcfe; color: #1f2d3d; }
+  outline: none; font-size: 14px; background: #fbfcfe; }
 .field input:focus { border-color: #3d7bff; }
 .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
-.btn { padding: 8px 18px; border-radius: 10px; border: 1px solid rgba(15,40,80,.14); background: #fff; color: #1f2d3d; }
+.btn { padding: 8px 18px; border-radius: 10px; border: 1px solid rgba(15,40,80,.14); background: #fff; }
 .btn.primary { background: #3d7bff; color: #fff; border-color: #3d7bff; }
-
 .toast { position: fixed; top: 22px; left: 50%; transform: translateX(-50%);
-  background: rgba(30,45,70,.92); color: #fff; padding: 10px 20px; border-radius: 10px;
-  font-size: 13px; z-index: 99; }
+  background: rgba(30,45,70,.92); color: #fff; padding: 10px 20px; border-radius: 10px; font-size: 13px; z-index: 99; }
 .sync-meta { position: fixed; right: 14px; bottom: 10px; font-size: 11px; color: rgba(107,122,144,.75); }
 .fade-enter-active, .fade-leave-active { transition: opacity .25s; }
 .fade-enter-from, .fade-leave-to { opacity: 0; }

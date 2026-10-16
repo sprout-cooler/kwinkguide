@@ -361,7 +361,73 @@ export async function syncNow() {
   return { push, pull, lastSync }
 }
 
-// ---- 本地写操作（离线优先）：写库置脏，再尽力触发同步 ----
+// ---- 设置（跨端同步，与 Web 端共用 settings 表） ----
+export async function getSetting(key, fallback = '') {
+  try {
+    const d = await req(`/api/settings?key=${encodeURIComponent(key)}`)
+    return d.value || fallback
+  } catch {
+    return fallback
+  }
+}
+export async function setSetting(key, value) {
+  return req(`/api/settings?key=${encodeURIComponent(key)}`, {
+    method: 'PUT',
+    body: JSON.stringify({ key, value }),
+  })
+}
+
+// ---- 分类（nav.groups: [{id,name,icon}]）----
+export async function loadGroups() {
+  const raw = await getSetting('nav.groups', '[]')
+  try {
+    const list = JSON.parse(raw)
+    return Array.isArray(list) ? list : []
+  } catch {
+    return []
+  }
+}
+export async function saveGroups(groups) {
+  return setSetting('nav.groups', JSON.stringify(groups))
+}
+
+// ---- 纪念日（memorials: [{id,name,date,icon}]）----
+export async function loadMemorials() {
+  const raw = await getSetting('memorials', '[]')
+  try {
+    const list = JSON.parse(raw)
+    return Array.isArray(list) ? list : []
+  } catch {
+    return []
+  }
+}
+export async function saveMemorials(list) {
+  return setSetting('memorials', JSON.stringify(list))
+}
+
+// 纪念日计算：YYYY-MM-DD → 周年计数；MM-DD → 年度倒数（已过算明年）
+export function memorialDays(dateStr, today = new Date()) {
+  const t = new Date(today.getFullYear(), today.getMonth(), today.getDate())
+  const md = /^\d{4}-\d{2}-\d{2}$/.test(dateStr)
+  if (md) {
+    const [y, m, d] = dateStr.split('-').map(Number)
+    const start = new Date(y, m - 1, d)
+    return { days: Math.round((t - start) / 86400000), kind: 'since' }
+  }
+  const mm = /^(\d{2})-(\d{2})$/.exec(dateStr)
+  if (mm) {
+    const y = today.getFullYear()
+    let next = new Date(y, Number(mm[1]) - 1, Number(mm[2]))
+    if (next < t) next = new Date(y + 1, Number(mm[1]) - 1, Number(mm[2]))
+    return { days: Math.round((next - t) / 86400000), kind: 'countdown' }
+  }
+  return null
+}
+
+// ---- 资讯（服务端 RSS 聚合） ----
+export async function loadNews(source) {
+  return req('/api/news' + (source ? '?source=' + encodeURIComponent(source) : ''))
+}
 export async function localUpsert(fields) {
   const prev = fields.id ? await db.getItem(fields.id) : null
   const row = {
