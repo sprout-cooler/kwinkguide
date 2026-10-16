@@ -28,6 +28,7 @@ const tabs = [
 
 const engine = ref('bing')
 const startupGroup = ref('__all__')
+const netMode = ref('auto')
 const groups = ref([])
 const theme = ref(currentTheme())
 
@@ -51,6 +52,7 @@ const msgOk = ref(false)
 async function loadAll() {
   engine.value = await getServerSetting('search.engine', localStorage.getItem('kwinkguide.engine') || 'bing')
   startupGroup.value = await getServerSetting('ui.startupGroup', '__all__')
+  netMode.value = await getServerSetting('net.mode', 'auto')
   groups.value = await loadGroups()
   memorials.value = await loadMemorials()
   newsEnabled.value = (await getServerSetting('news.enabled', props.newsEnabled ? '1' : '0')) === '1'
@@ -98,6 +100,11 @@ async function saveStartupGroup() {
   await setServerSetting('ui.startupGroup', startupGroup.value)
   emit('changed')
   say('启动分类已保存')
+}
+async function saveNetMode() {
+  await setServerSetting('net.mode', netMode.value)
+  emit('changed')
+  say('网络环境已保存（条目打开时按此选择内网/外网地址）')
 }
 function pickTheme(m) {
   theme.value = m
@@ -177,6 +184,17 @@ onMounted(() => {
             <select v-model="startupGroup" class="sp-select" @change="saveStartupGroup">
               <option value="__all__">全部</option>
               <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.icon }} {{ g.name }}</option>
+            </select>
+          </div>
+          <div class="row">
+            <div class="row-info">
+              <div class="row-name">网络环境</div>
+              <div class="row-desc">条目同时填了内网/外网地址时按此选择；「自动」会探测内网可达性（1.5 秒超时）</div>
+            </div>
+            <select v-model="netMode" class="sp-select" @change="saveNetMode">
+              <option value="auto">自动（探测）</option>
+              <option value="lan">内网优先</option>
+              <option value="wan">外网优先</option>
             </select>
           </div>
         </section>

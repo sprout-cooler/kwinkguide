@@ -26,6 +26,7 @@ const memorials = ref([])
 const newMem = ref({ name: '', date: '', icon: '📌' })
 const widgetNews = ref(false)
 const widgetNewsSource = ref('sina')
+const netMode = ref('auto')
 
 function say(text, ok = false) {
   msg.value = text
@@ -47,6 +48,7 @@ async function load() {
   memorials.value = await loadMemorials()
   widgetNews.value = (await getSetting('news.enabled', '0')) === '1'
   widgetNewsSource.value = await getSetting('news.source', 'sina')
+  netMode.value = await getSetting('net.mode', 'auto')
   // NAS 服务版本（/api/health 公开接口）：直连优先，网关兜底（需带 fnOS 会话 cookie）
   nasVersion.value = ''
   for (const base of [c.nasOrigin, c.gatewayBase].filter(Boolean)) {
@@ -191,6 +193,10 @@ async function saveWidgetNews() {
   await setSetting('news.source', widgetNewsSource.value)
   say('资讯组件设置已保存', true)
 }
+async function saveNetMode() {
+  await setSetting('net.mode', netMode.value)
+  say('网络环境已保存', true)
+}
 
 onMounted(load)
 </script>
@@ -225,6 +231,19 @@ onMounted(load)
     </section>
 
     <!-- 组件配置（与 Web 端共用 settings） -->
+    <section v-if="paired" class="card">
+      <div class="sec-title">打开偏好</div>
+      <div class="row">
+        <div class="row-info"><div class="row-name">网络环境</div>
+          <div class="dim">条目同时填了内网/外网地址时按此选择；「自动」探测内网可达性</div></div>
+        <select v-model="netMode" class="sp-select" @change="saveNetMode">
+          <option value="auto">自动（探测）</option>
+          <option value="lan">内网优先</option>
+          <option value="wan">外网优先</option>
+        </select>
+      </div>
+    </section>
+
     <section v-if="paired" class="card">
       <div class="sec-title">组件（纪念日 / 今日资讯）</div>
       <div class="mem-list">

@@ -57,6 +57,7 @@ async function loadSettings() {
   memorials.value = await loadMemorials()
   newsEnabled.value = (await getSetting('news.enabled', '0')) === '1'
   newsSource.value = await getSetting('news.source', 'sina')
+  netMode.value = await getSetting('net.mode', 'auto')
 }
 
 const visibleItems = computed(() => {
@@ -86,8 +87,33 @@ function onWheel(e) {
 }
 
 // ---- 条目操作 ----
-function openItem(it) {
-  const u = it.url || it.lan_url || it.wan_url
+const netMode = ref('auto')
+const probeCache = new Map()
+async function probeUrl(url) {
+  const hit = probeCache.get(url)
+  if (hit && Date.now() - hit.ts < 60000) return hit.ok
+  let ok = false
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 1500)
+  try {
+    await fetch(url, { mode: 'no-cors', signal: ctrl.signal })
+    ok = true
+  } catch { ok = false }
+  clearTimeout(timer)
+  probeCache.set(url, { ok, ts: Date.now() })
+  return ok
+}
+async function pickUrl(it) {
+  const url = it.url || ''
+  const lan = it.lan_url || ''
+  const wan = it.wan_url || ''
+  if (netMode.value === 'lan') return lan || url
+  if (netMode.value === 'wan') return wan || url
+  if (lan && wan) return (await probeUrl(lan)) ? lan : wan
+  return url || lan || wan
+}
+async function openItem(it) {
+  const u = await pickUrl(it)
   if (!u) { showToast('该条目未设置地址'); return }
   window.open(u, '_blank')
 }

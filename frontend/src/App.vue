@@ -84,6 +84,7 @@ async function loadSettings() {
     const list = JSON.parse(raw)
     customEngines.value = Array.isArray(list) ? list : []
   } catch { customEngines.value = [] }
+  netMode.value = await getServerSetting('net.mode', 'auto')
   const startup = await getServerSetting('ui.startupGroup', '__all__')
   const list = ['__all__', ...groups.value.map((g) => g.id)]
   if (list.includes(startup)) activeGroup.value = startup
@@ -187,9 +188,35 @@ function hue(str) {
 function initial(title) {
   return (title || '?').trim().slice(0, 1).toUpperCase()
 }
-// 打开优先级：主地址 → 内网地址 → 外网地址（内外网切换的基础）
-function openItem(it) {
-  const u = it.url || it.lan_url || it.wan_url
+// 打开优先级：按网络环境（net.mode: auto/lan/wan）选择地址；
+// auto 且内外网地址都填时，探测内网可达（no-cors，1.5s 超时，60s 缓存）。
+const netMode = ref('auto')
+const probeCache = new Map()
+async function probeUrl(url) {
+  const hit = probeCache.get(url)
+  if (hit && Date.now() - hit.ts < 60000) return hit.ok
+  let ok = false
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 1500)
+  try {
+    await fetch(url, { mode: 'no-cors', signal: ctrl.signal })
+    ok = true
+  } catch { ok = false }
+  clearTimeout(timer)
+  probeCache.set(url, { ok, ts: Date.now() })
+  return ok
+}
+async function pickUrl(it) {
+  const url = it.url || ''
+  const lan = it.lan_url || ''
+  const wan = it.wan_url || ''
+  if (netMode.value === 'lan') return lan || url
+  if (netMode.value === 'wan') return wan || url
+  if (lan && wan) return (await probeUrl(lan)) ? lan : wan
+  return url || lan || wan
+}
+async function openItem(it) {
+  const u = await pickUrl(it)
   if (!u) {
     showToast('该条目未设置地址，请编辑补充')
     return

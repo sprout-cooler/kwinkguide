@@ -50,3 +50,7 @@ b21d60f57ea028e699007cc147595e25f52e0834977eb46e6e6966766ecd080d  kwinkguide-ext
 f2332e1dd4f158b3e939b72a8b30f7850e8f3aa1fd59792c90536538f6f1dffe  kwinkguide-ext-0.4.10-chrome.zip  version=0.4.10 date=2026-10-16 21:23:25 git=c28fa69 (1.5 搜索聚合 + 1.6 一键收藏)
 f2332e1dd4f158b3e939b72a8b30f7850e8f3aa1fd59792c90536538f6f1dffe  kwinkguide-ext-0.4.10-edge.zip  version=0.4.10 date=2026-10-16 21:23:26 git=c28fa69 (1.5 搜索聚合 + 1.6 一键收藏)
 96eada8ecc6d090d819b97728fcdfe3440b176c15fee1f5713afa3b8595441d4  kwinkguide-ext-0.4.10-firefox.zip  version=0.4.10 date=2026-10-16 21:23:27 git=c28fa69 (1.5 搜索聚合 + 1.6 一键收藏)
+2a79caff5ab7cd7dd8eb1563fbd3716fc390a1fdb9cae4d03f1611cd1c0f70e5  kwinkguide_0.5.8_x86_20261016.fpk  version=0.5.8 date=2026-10-16 21:26:09 git=c9c69b1
+187b9057b6b050c280db4cd900aa4c40d1e248834a989ae42cb20da7da5c73cf  kwinkguide-ext-0.4.11-chrome.zip  version=0.4.11 date=2026-10-16 21:26:41 git=c9c69b1 (1.4 内外网智能切换)
+187b9057b6b050c280db4cd900aa4c40d1e248834a989ae42cb20da7da5c73cf  kwinkguide-ext-0.4.11-edge.zip  version=0.4.11 date=2026-10-16 21:26:42 git=c9c69b1 (1.4 内外网智能切换)
+be9e341bf188803bc2349cbbfa2e75a7817fe4392dc3e1005ef341dd6a5cfbc7  kwinkguide-ext-0.4.11-firefox.zip  version=0.4.11 date=2026-10-16 21:26:43 git=c9c69b1 (1.4 内外网智能切换)
