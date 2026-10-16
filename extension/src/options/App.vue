@@ -81,14 +81,14 @@ async function doAccountAuth() {
       await load()
       say(`✅ 授权成功（${r.username || '已登录'}），数据已同步`, true)
     } else if (r.viaGateway) {
-      // 直连端口不可达（典型：fnOS 防火墙未放行容器端口）→ 网关兜底通道已可用
+      // 直连端口不可达（典型：fnOS 注入的旧端口被同机应用占用——0.5.16 起服务端自动换埠兜底）
       say('② 令牌已获取 → ③ 直连端口暂不可达，已回退网关通道', true)
       const sync = await syncNow().catch(() => null)
       await load()
       if (sync && !sync.pull?.error && !sync.push?.error) {
         say('✅ 授权成功，正经网关通道同步（保持 fnOS 登录即可）；可在下方补填直连地址优化', true)
       } else {
-        say('⚠️ 已授权但网关通道也未连通（浏览器需已登录 fnOS）。请在下方补填直连地址后重新检查', true)
+        say('⚠️ 已授权但网关通道也未连通——请先点下方「登录 fnOS」在主浏览器登录一次（授权弹窗的登录态不会带到浏览器），再点「重新检查」', true)
       }
     } else {
       say('✅ NAS 账号已授权成功，但暂时连不上。请在下方「直连地址」手动填写后点「重新检查」', true)
@@ -144,7 +144,7 @@ async function doRecheck() {
       await load()
     } else {
       await load()
-      say('❌ 仍未连通。请确认 NAS 防火墙已放行该端口（或浏览器已登录 fnOS 走网关通道）')
+      say('❌ 仍未连通。两条路都试过了：① 设备直连端口（升级 fpk 0.5.16 后服务端会自动换埠，无需手填）；② 点「登录 fnOS」在主浏览器登录后走网关。请先登录再重新检查')
     }
   } catch (e) {
     say('❌ ' + (e.message || String(e)))
@@ -174,6 +174,10 @@ async function doUnpair() {
 }
 
 // ---- 组件配置（纪念日 / 今日资讯，与 Web 端共用 settings） ----
+function openNasLogin() {
+  const base = (gwInput.value || '').trim() || 'http://' + '192.168.31.204:5666'
+  window.open(base.replace(/\/+$/, '') + '/', '_blank')
+}
 function memKind(date) { return /^\d{4}-/.test(date) ? '周年计数' : '年度倒数' }
 async function addMemorial() {
   const name = (newMem.value.name || '').trim()
@@ -230,10 +234,11 @@ onMounted(load)
       </div>
       <!-- 直连地址优化（网关兜底已可用时作为可选项） -->
       <div v-if="!origin" class="opt-direct">
-        <div class="dim">当前经「统一网关」通道同步（需浏览器保持 fnOS 登录）。如已放行设备直连端口（39232），可填写地址优化为直连：</div>
+        <div class="dim">当前经「统一网关」通道同步（需浏览器保持 fnOS 登录）。如已放行设备直连端口，可填写地址优化为直连：</div>
         <div class="mem-add">
           <input v-model="manualOrigin" class="sp-input" type="text" placeholder="例如：http://192.168.31.204:39232" />
           <button class="btn" :disabled="busy" @click="doRecheck">{{ busy ? '检查中…' : '重新检查' }}</button>
+          <button class="btn" @click="openNasLogin">登录 fnOS</button>
         </div>
       </div>
       <p v-if="msg" class="msg" :class="{ ok: msgOk }">{{ msg }}</p>

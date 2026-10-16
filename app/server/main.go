@@ -170,6 +170,10 @@ func withPrefixStrip(h http.Handler, prefix string) http.Handler {
 	})
 }
 
+// devicePortFallbacks 设备直连端口候选（首候选之外的换埠顺序）：
+// 注入端口被占用时依次尝试；与 cmd/main 的候选列表保持一致。
+var devicePortFallbacks = []string{"39232", "39233", "39234", "39235", "39236", "39237", "39238", "39239", "39240"}
+
 func main() {
 	cfg := loadConfig()
 	log.SetFlags(log.LstdFlags | log.Lmsgprefix)
@@ -221,14 +225,33 @@ func main() {
 	// ⚠️ 绑定失败只告警不退出：网关通道（Web UI/账号授权）不受影响，
 	//    插件直连降级不可用——不能因端口冲突拖死整个应用。
 	if dport := strings.TrimSpace(cfg.DevicePort); dport != "" && dport != "0" {
-		ln, err := net.Listen("tcp", ":"+dport)
-		if err != nil {
-			log.Printf("WARN device direct port %s unavailable (%v); gateway still serving", dport, err)
-		} else {
+		// 注入/传入端口可能不可用（fnOS 旧端口注册、被同机应用占用）。
+		// 按候选列表换埠绑定，并把实际端口写回 cfg——mint 返回真实端口，
+		// 插件授权后探测才不会扑空（真机事故：注入 39231 被 fnosvault 占用，
+		// mint 却返回 39231，插件探测 fnosvault 端口 + 空端口双双失败）。
+		bound := ""
+		for _, cand := range append([]string{dport}, devicePortFallbacks...) {
+			if cand == "" || cand == "0" {
+				continue
+			}
+			ln, err := net.Listen("tcp", ":"+cand)
+			if err != nil {
+				log.Printf("WARN device direct port %s unavailable (%v), trying next", cand, err)
+				continue
+			}
 			devServer := &http.Server{Handler: buildDeviceEngine(cfg, store)}
 			servers = append(servers, devServer)
-			log.Printf("device direct listening on tcp %s (bearer only)", dport)
+			log.Printf("device direct listening on tcp %s (bearer only)", cand)
 			go serve(devServer, ln)
+			bound = cand
+			break
+		}
+		if bound != "" && bound != dport {
+			cfg.DevicePort = bound
+			log.Printf("device direct port switched %s -> %s (mint will advertise %s)", dport, bound, bound)
+		}
+		if bound == "" {
+			log.Printf("WARN no device direct port available (tried %v); gateway still serving", append([]string{dport}, devicePortFallbacks...))
 		}
 	} else {
 		log.Printf("device direct port disabled (DEVICE_PORT=%q)", cfg.DevicePort)

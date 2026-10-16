@@ -45,10 +45,33 @@ case "$1" in
     # 不重建镜像 = 所有修复永远到不了容器（0.5.0/0.5.1 授权修复未生效的根因）。
     # 无变更时 Docker 层缓存命中，代价仅数秒。
     log_msg "compose up -d --build (${COMPOSE_FILE})"
-    # 设备直连端口：manifest service_port 声明后由 fnOS 经 TRIM_SERVICE_PORT 注入，
-    # 透传给容器（compose environment 引用本 shell 环境变量）
-    export DEVICE_PORT="${TRIM_SERVICE_PORT:-39232}"
-    log_msg "device port: ${DEVICE_PORT}"
+    # 设备直连端口：manifest service_port 声明后由 fnOS 经 TRIM_SERVICE_PORT 注入。
+    # ⚠️ 注入值不可信：fnOS 的端口注册在首次安装时定型，升级不随 manifest 更新
+    # （真机 2026-10-16 事故：manifest 早已 39231→39232 避开 fnosvault，fnOS 仍注入
+    # 旧注册的 39231 → bind: address already in use → 直连全程不可用）。
+    # 因此把注入值仅当第一候选，逐个探测，选第一个可绑定的端口透传给容器。
+    port_free() {
+      local p="$1"
+      if command -v ss >/dev/null 2>&1; then
+        ! ss -ltn 2>/dev/null | grep -q ":${p} "
+      elif command -v netstat >/dev/null 2>&1; then
+        ! netstat -ltn 2>/dev/null | grep -q ":${p} "
+      else
+        return 0
+      fi
+    }
+    DEVICE_PORT=""
+    for CAND in "${TRIM_SERVICE_PORT:-}" 39232 39233 39234 39235 39236 39237 39238 39239 39240; do
+      [ -z "$CAND" ] && continue
+      if port_free "$CAND"; then DEVICE_PORT="$CAND"; break; fi
+    done
+    [ -z "$DEVICE_PORT" ] && DEVICE_PORT="${TRIM_SERVICE_PORT:-39232}"
+    export DEVICE_PORT
+    if [ "${TRIM_SERVICE_PORT:-}" != "$DEVICE_PORT" ]; then
+      log_msg "WARN injected TRIM_SERVICE_PORT=${TRIM_SERVICE_PORT:-none} unusable; device port: ${DEVICE_PORT}"
+    else
+      log_msg "device port: ${DEVICE_PORT}"
+    fi
     compose up -d --build >> "$LOG_FILE" 2>&1
     ;;
   stop)
