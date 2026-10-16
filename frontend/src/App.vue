@@ -28,12 +28,19 @@ const showSettings = ref(false)
 const brokenIcons = reactive(new Set())
 const mainArea = ref(null)
 const appVersion = ref('')
+const customEngines = ref([])
 
-const engines = {
+const engines = ref({
   bing: { name: '必应', url: 'https://www.bing.com/search?q=%s' },
   baidu: { name: '百度', url: 'https://www.baidu.com/s?wd=%s' },
   google: { name: '谷歌', url: 'https://www.google.com/search?q=%s' },
-}
+})
+// 自定义引擎（settings search.engines）与内置合并
+const allEngines = computed(() => {
+  const out = { ...engines.value }
+  for (const e of customEngines.value) out[e.id] = { name: e.name, url: e.url }
+  return out
+})
 const engine = ref(localStorage.getItem('kwinkguide.engine') || 'bing')
 const keyword = ref('')
 
@@ -68,10 +75,15 @@ async function loadSettings() {
   newsEnabled.value = (await getServerSetting('news.enabled', '0')) === '1'
   newsSource.value = await getServerSetting('news.source', 'sina')
   const savedEngine = await getServerSetting('search.engine', '')
-  if (savedEngine && engines[savedEngine]) {
+  if (savedEngine && engines.value[savedEngine]) {
     engine.value = savedEngine
     localStorage.setItem('kwinkguide.engine', savedEngine)
   }
+  try {
+    const raw = await getServerSetting('search.engines', '[]')
+    const list = JSON.parse(raw)
+    customEngines.value = Array.isArray(list) ? list : []
+  } catch { customEngines.value = [] }
   const startup = await getServerSetting('ui.startupGroup', '__all__')
   const list = ['__all__', ...groups.value.map((g) => g.id)]
   if (list.includes(startup)) activeGroup.value = startup
@@ -192,7 +204,7 @@ function setEngine(e) {
 function search() {
   const q = keyword.value.trim()
   if (!q) return
-  const tpl = (engines[engine.value] || engines.bing).url
+  const tpl = (allEngines.value[engine.value] || allEngines.value.bing).url
   window.open(tpl.replace('%s', encodeURIComponent(q)), '_blank')
 }
 
@@ -245,7 +257,7 @@ onBeforeUnmount(() => clearInterval(clockTimer))
 
         <div class="search">
           <select class="search-engine" :value="engine" @change="setEngine($event.target.value)">
-            <option v-for="(e, k) in engines" :key="k" :value="k">{{ e.name }}</option>
+            <option v-for="(e, k) in allEngines" :key="k" :value="k">{{ e.name }}</option>
           </select>
           <input
             v-model="keyword"

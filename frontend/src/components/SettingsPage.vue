@@ -22,6 +22,7 @@ const tabs = [
   { id: 'general', name: '常规', icon: '⚙️' },
   { id: 'appearance', name: '外观', icon: '🎨' },
   { id: 'widgets', name: '组件', icon: '🧩' },
+  { id: 'search', name: '搜索', icon: '🔍' },
   { id: 'about', name: '关于', icon: 'ℹ️' },
 ]
 
@@ -34,7 +35,9 @@ const memorials = ref([])
 const newsEnabled = ref(props.newsEnabled)
 const newsSource = ref(props.newsSource || 'sina')
 
-const engines = { bing: '必应', baidu: '百度', google: '谷歌' }
+const engines = ref({ bing: '必应', baidu: '百度', google: '谷歌' })
+const customEngines = ref([]) // [{id,name,url}] url 含 %s 占位
+const newEngine = ref({ name: '', url: '' })
 const newsSources = { sina: '新浪滚动新闻', '36kr': '36氪快讯' }
 
 function say(text, ok = true) {
@@ -52,6 +55,12 @@ async function loadAll() {
   memorials.value = await loadMemorials()
   newsEnabled.value = (await getServerSetting('news.enabled', props.newsEnabled ? '1' : '0')) === '1'
   newsSource.value = await getServerSetting('news.source', props.newsSource || 'sina')
+  // 自定义搜索引擎（search.engines: [{id,name,url}]，url 含 %s 占位符）
+  try {
+    const raw = await getServerSetting('search.engines', '[]')
+    const list = JSON.parse(raw)
+    customEngines.value = Array.isArray(list) ? list : []
+  } catch { customEngines.value = [] }
 }
 
 async function saveEngine() {
@@ -59,6 +68,31 @@ async function saveEngine() {
   localStorage.setItem('kwinkguide.engine', engine.value)
   emit('changed')
   say('默认搜索引擎已保存')
+}
+
+// ---- 自定义搜索引擎 ----
+function allEngines() {
+  return { ...engines.value, ...Object.fromEntries(customEngines.value.map((e) => [e.id, e.name])) }
+}
+async function addEngine() {
+  const name = (newEngine.value.name || '').trim()
+  let url = (newEngine.value.url || '').trim()
+  if (!name || !url) { say('名称与地址必填', false); return }
+  if (!url.includes('%s')) { say('地址必须包含 %s 占位符（搜索词位置）', false); return }
+  if (!/^https?:\/\//i.test(url)) url = 'https://' + url
+  const id = 'e' + Date.now().toString(36)
+  customEngines.value.push({ id, name, url })
+  await setServerSetting('search.engines', JSON.stringify(customEngines.value))
+  newEngine.value = { name: '', url: '' }
+  emit('changed')
+  say('搜索引擎已添加')
+}
+async function removeEngine(id) {
+  customEngines.value = customEngines.value.filter((e) => e.id !== id)
+  await setServerSetting('search.engines', JSON.stringify(customEngines.value))
+  if (engine.value === id) { engine.value = 'bing'; await saveEngine() }
+  emit('changed')
+  say('已删除')
 }
 async function saveStartupGroup() {
   await setServerSetting('ui.startupGroup', startupGroup.value)
@@ -210,6 +244,39 @@ onMounted(() => {
           </div>
         </section>
 
+        <!-- 搜索 -->
+        <section v-show="tab === 'search'">
+          <h2>搜索</h2>
+          <div class="row">
+            <div class="row-info">
+              <div class="row-name">默认搜索引擎</div>
+              <div class="row-desc">新标签搜索框默认使用的引擎</div>
+            </div>
+            <select v-model="engine" class="sp-select" @change="saveEngine">
+              <option v-for="(n, k) in allEngines()" :key="k" :value="k">{{ n }}</option>
+            </select>
+          </div>
+          <div class="row col">
+            <div class="row-info">
+              <div class="row-name">自定义搜索引擎</div>
+              <div class="row-desc">地址中的 %s 为搜索词占位符，例如 https://x.com/search?q=%s</div>
+            </div>
+            <div class="eng-list">
+              <div v-for="e in customEngines" :key="e.id" class="eng-row">
+                <span class="eng-name">{{ e.name }}</span>
+                <span class="eng-url">{{ e.url }}</span>
+                <button class="mini-btn" @click="removeEngine(e.id)">删除</button>
+              </div>
+              <div v-if="!customEngines.length" class="dim">只有内置三引擎，添加一个自定义的吧</div>
+            </div>
+            <div class="mem-add">
+              <input v-model="newEngine.name" class="sp-input" type="text" placeholder="名称（如：GitHub）" />
+              <input v-model="newEngine.url" class="sp-input" type="text" placeholder="https://github.com/search?q=%s" />
+              <button class="btn primary" @click="addEngine">添加</button>
+            </div>
+          </div>
+        </section>
+
         <!-- 关于 -->
         <section v-show="tab === 'about'">
           <h2>关于</h2>
@@ -289,5 +356,11 @@ onMounted(() => {
 .switch input:checked + .slider { background: var(--accent); }
 .switch input:checked + .slider::before { transform: translateX(20px); }
 .dim { color: var(--text-dim); font-size: 12.5px; }
+.eng-list { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.eng-row { display: flex; align-items: center; gap: 12px; font-size: 13.5px;
+  background: var(--input-bg); border-radius: 10px; padding: 8px 12px; }
+.eng-name { font-weight: 600; flex-shrink: 0; }
+.eng-url { flex: 1; color: var(--text-dim); font-size: 12px; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: right; }
 a { color: var(--accent); }
 </style>

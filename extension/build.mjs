@@ -43,6 +43,8 @@ cpSync('manifest.json', 'dist-chrome/manifest.json')
 cpSync('background.js', 'dist-chrome/background.js')
 mkdirSync('dist-chrome/shared', { recursive: true })
 cpSync('src/shared', 'dist-chrome/shared', { recursive: true })
+mkdirSync('dist-chrome/content', { recursive: true })
+cpSync('src/content/collect.js', 'dist-chrome/content/collect.js')
 copyIcons('dist-chrome')
 console.log('[build] dist-chrome OK (chrome / edge)')
 
@@ -59,4 +61,6 @@ await esbuild.build({
   outfile: 'dist-firefox/background.js',
   logLevel: 'error',
 })
+mkdirSync('dist-firefox/content', { recursive: true })
+cpSync('src/content/collect.js', 'dist-firefox/content/collect.js')
 console.log('[build] dist-firefox OK (firefox, bundled background)')
