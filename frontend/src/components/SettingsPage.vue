@@ -17,6 +17,7 @@ const props = defineProps({
 
 const serverVersion = ref('')
 const devices = ref([])
+const whoami = ref({})
 const WALLPAPER_PRESETS = {
   sky: 'linear-gradient(160deg, #eaf1fb 0%, #e3ebf6 55%, #dfe9f5 100%)',
   dawn: 'linear-gradient(160deg, #fdeee0 0%, #f9dfd3 100%)',
@@ -192,6 +193,7 @@ async function saveWeather() {
 
 onMounted(() => {
   api.health().then((h) => { if (h && h.version) serverVersion.value = h.version }).catch(() => {})
+  api.whoami().then((d) => { whoami.value = d || {} }).catch(() => {})
   loadDevices()
   loadAll()
 })
@@ -427,6 +429,12 @@ function deviceSeen(iso) {
           <h2>关于</h2>
           <div class="row"><div class="row-info"><div class="row-name">KwinkGuide <span class="ver">v{{ serverVersion || '…' }}</span></div>
             <div class="row-desc">个人导航 · NAS 权威副本 · 多端增量同步。自托管于你的飞牛 NAS，数据不出家门。</div></div></div>
+          <div class="row">
+            <div class="row-info">
+              <div class="row-name">当前账号</div>
+              <div class="row-desc">数据归属：<b>{{ whoami.username || whoami.uid || '本地模式' }}</b>。家庭成员各登录各的飞牛账号，即各自一套导航、互不干扰；浏览器插件用同一个飞牛账号授权，数据与网页互通。</div>
+            </div>
+          </div>
           <div class="row"><div class="row-info"><div class="row-name">项目地址</div>
             <div class="row-desc"><a href="https://gitee.com/cool_fashion_palace_2514978304/kwink-guide" target="_blank" rel="noopener">gitee.com/cool_fashion_palace_2514978304/kwink-guide</a></div></div></div>
           <div class="row"><div class="row-info"><div class="row-name">设计说明</div>

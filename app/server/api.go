@@ -52,7 +52,14 @@ type pairStartReq struct {
 
 func handlePairStart(store *Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		code, err := store.CreatePairing(ownerLocal)
+		// 多用户（P2-3）：有 fnOS 登录态归该账号，无则回落单租户 local
+		owner := c.GetHeader("X-Trim-Userid")
+		if owner == "" {
+			owner = ownerLocal
+		} else {
+			store.ClaimLegacyData(owner)
+		}
+		code, err := store.CreatePairing(owner)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return

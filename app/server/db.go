@@ -15,7 +15,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -556,4 +558,57 @@ func MarshalItem(it *itemRow) map[string]interface{} {
 		"updated_at":   it.UpdatedAt,
 		"origin":       it.Origin,
 	}
+}
+
+// ---- 多用户/家庭分组（P2-3）：uid 优先归属 + 惰性认领 ----
+// 归属规则：有 fnOS 登录态（X-Trim-Userid）时数据归该账号；无登录态回落 ownerLocal
+// （游客/本地兼容）。同一 fnOS 账号的 Web 页面与账号授权插件天然落在同一空间。
+
+var (
+	claimMu     sync.Mutex
+	claimedUIDs = map[string]bool{}
+)
+
+// ClaimLegacyData 惰性认领：某 uid 首次使用时，若其名下无任何数据而 local 名下有
+// （单租户时期产物），则把 local 数据一次性迁移给该 uid。每个 uid 只尝试一次。
+func (s *Store) ClaimLegacyData(uid string) {
+	if uid == "" || uid == ownerLocal {
+		return
+	}
+	claimMu.Lock()
+	if claimedUIDs[uid] {
+		claimMu.Unlock()
+		return
+	}
+	claimedUIDs[uid] = true
+	claimMu.Unlock()
+
+	var ownCount, localCount int
+	_ = s.db.QueryRow("SELECT COUNT(*) FROM items WHERE owner_uid=?", uid).Scan(&ownCount)
+	if ownCount > 0 {
+		return // 该账号已有数据，不认领
+	}
+	_ = s.db.QueryRow("SELECT COUNT(*) FROM items WHERE owner_uid=?", ownerLocal).Scan(&localCount)
+	if localCount == 0 {
+		return
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, stmt := range []string{
+		"UPDATE items SET owner_uid=? WHERE owner_uid=?",
+		"UPDATE op_log SET owner_uid=? WHERE owner_uid=?",
+		"UPDATE settings SET owner_uid=? WHERE owner_uid=?",
+		"UPDATE devices SET owner_uid=? WHERE owner_uid=?",
+	} {
+		if _, err := tx.Exec(stmt, uid, ownerLocal); err != nil {
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return
+	}
+	log.Printf("[claim] legacy single-tenant data migrated to uid=%s", uid)
 }

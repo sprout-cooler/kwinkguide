@@ -18,11 +18,11 @@ type deviceRow struct {
 	Current  bool   `json:"current"`
 }
 
-// handleDevicesList GET /api/devices
+// handleDevicesList GET /api/devices（按归属用户过滤：家庭成员只见自己的设备）
 func handleDevicesList(store *Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		rows, err := store.db.Query(
-			`SELECT device_id, name, last_seen FROM devices ORDER BY last_seen DESC`)
+			`SELECT device_id, name, last_seen FROM devices WHERE owner_uid=? ORDER BY last_seen DESC`, ownerOf(c))
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
@@ -55,7 +55,8 @@ func handleDeviceRevoke(store *Store) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "不能吊销当前设备（会导致本页面掉登录）"})
 			return
 		}
-		res, err := store.db.Exec(`DELETE FROM devices WHERE device_id=?`, id)
+		// 仅允许吊销自己归属下的设备
+		res, err := store.db.Exec(`DELETE FROM devices WHERE device_id=? AND owner_uid=?`, id, ownerOf(c))
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return

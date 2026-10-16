@@ -112,6 +112,7 @@ export const api = {
   news: (source) => req('/api/news' + (source ? '?source=' + encodeURIComponent(source) : '')),
   weather: (city) => req('/api/weather?city=' + encodeURIComponent(city || '北京')),
   devices: () => req('/api/devices'),
+  whoami: () => req('/api/auth/whoami'),
   revokeDevice: (id) => req('/api/devices/' + encodeURIComponent(id), { method: 'DELETE' }),
   containerAction: (id, action) => req(`/api/containers/${encodeURIComponent(id)}/${action}`, { method: 'POST' }),
   getSetting: (key) => req('/api/settings?key=' + encodeURIComponent(key)),

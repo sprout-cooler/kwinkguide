@@ -82,12 +82,14 @@ func handleGrantMint(store *Store, devicePort string) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "回调地址不在允许列表中", "code": "BAD_REDIRECT_URI"})
 			return
 		}
-		// ⚠️ 单租户归一（P0/P1）：本项目为个人自托管单用户应用（多用户隔离属 P2，
-		// owner_uid 列即为此预留）。所有通道——网页自配对（ownerLocal）与账号授权——
-		// 的设备必须落在同一 owner 命名空间，否则数据互相不可见
-		// （真机事故：mint 绑 X-Trim-Userid=1000，Web 数据全属 local → 插件拉取 0 条）。
-		// X-Trim-Userid 仅作日志与将来 P2 的身份来源。
-		owner := ownerLocal
+		// 多用户/家庭分组（P2-3）：有 fnOS 登录态时设备归该账号（一家人各一套导航，
+		// 同一账号的 Web 页面与授权插件天然同空间）；无登录态回落单租户 local。
+		owner := c.GetHeader("X-Trim-Userid")
+		if owner == "" {
+			owner = ownerLocal
+		} else {
+			store.ClaimLegacyData(owner)
+		}
 		name := strings.TrimSpace(body.DeviceName)
 		if name == "" {
 			name = "浏览器插件"

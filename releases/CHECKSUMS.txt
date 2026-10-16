@@ -67,3 +67,4 @@ e7eb87a5a9795e04f77b4702f27af0cdca514f273cdadd57837b0cff5374e9e3  kwinkguide-ext
 e7eb87a5a9795e04f77b4702f27af0cdca514f273cdadd57837b0cff5374e9e3  kwinkguide-ext-0.4.14-edge.zip  version=0.4.14 date=2026-10-16 21:56:45 git=0406423 (1.2 WebSocket 实时通道)
 4638af794d384a739baf1366f514e0dcd9cfa7aaae0fdeb5f406135bfcc9ea99  kwinkguide-ext-0.4.14-firefox.zip  version=0.4.14 date=2026-10-16 21:56:46 git=0406423 (1.2 WebSocket 实时通道)
 8617d0a7db0d1001b64b95428131b266445a2cbd153e527142e0c8235b796d06  kwinkguide_0.5.14_x86_20261016.fpk  version=0.5.14 date=2026-10-16 22:05:56 git=b25eee3
+696ca543711554b0c98a90362e2b9a92118bfc91a94e12e63fa10a46627ad166  kwinkguide_0.5.15_x86_20261016.fpk  version=0.5.15 date=2026-10-16 22:11:22 git=4519cc5

@@ -1,5 +1,5 @@
 appname=kwinkguide
-version=0.5.14
+version=0.5.15
 display_name=KwinkGuide 导航
 desc=个人导航页 + Docker 容器自动识别 + 多端数据同步（NAS 权威副本）
 maintainer=sprout-cooler
