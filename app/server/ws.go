@@ -60,11 +60,12 @@ var upgrader = websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { retu
 func handleWS(store *Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		token := c.Query("token")
-		owner, ok := store.DeviceOwner(token)
+		auth, ok := store.DeviceOwner(token)
 		if !ok {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
 			return
 		}
+		owner := auth.OwnerUID
 		conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
 		if err != nil {
 			return // 协议/网络问题，静默结束

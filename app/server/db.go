@@ -426,16 +426,22 @@ func (s *Store) GrantDevice(owner, deviceID, name, platform string) (token, fina
 }
 
 // DeviceOwner 校验令牌并返回归属用户。
-func (s *Store) DeviceOwner(token string) (string, bool) {
+// deviceAuth 令牌解析结果：归属用户 + 设备 ID（设备管理/自吊销防护用）
+type deviceAuth struct {
+	OwnerUID string
+	DeviceID string
+}
+
+func (s *Store) DeviceOwner(token string) (deviceAuth, bool) {
 	hash := sha256Hex(token)
-	var owner, seen string
-	err := s.db.QueryRow("SELECT owner_uid, last_seen FROM devices WHERE token_hash=?", hash).Scan(&owner, &seen)
+	var owner, deviceID, seen string
+	err := s.db.QueryRow("SELECT owner_uid, device_id, last_seen FROM devices WHERE token_hash=?", hash).Scan(&owner, &deviceID, &seen)
 	if err != nil {
-		return "", false
+		return deviceAuth{}, false
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	_, _ = s.db.Exec("UPDATE devices SET last_seen=? WHERE token_hash=?", now, hash)
-	return owner, true
+	return deviceAuth{OwnerUID: owner, DeviceID: deviceID}, true
 }
 
 // ---- 设置 ----

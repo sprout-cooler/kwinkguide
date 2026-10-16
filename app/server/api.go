@@ -29,7 +29,8 @@ func authMiddleware(store *Store) gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid token"})
 			return
 		}
-		c.Set("owner", owner)
+		c.Set("device_id", owner.DeviceID)
+		c.Set("owner", owner.OwnerUID)
 		c.Next()
 	}
 }

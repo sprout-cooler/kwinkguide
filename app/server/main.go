@@ -92,7 +92,8 @@ func registerAPI(r *gin.Engine, cfg config, store *Store) {
 			auth.GET("/settings", handleSettingsGet(store))
 			auth.PUT("/settings", handleSettingsPut(store))
 			auth.GET("/containers", listContainersHandler(cfg.DockerSock, store))
-			auth.POST("/containers/:id/adopt", handleContainerAdopt(store, cfg.DockerSock))
+			// adopt 与 start/stop/restart 共用 :action 参数段（gin 不支持同级静态+参数段）
+			auth.POST("/containers/:id/:action", handleContainerAction(store, cfg.DockerSock))
 			auth.GET("/news", handleNews(store))
 			auth.GET("/weather", handleWeather(store))
 		}
@@ -109,6 +110,9 @@ func buildGatewayEngine(cfg config, store *Store) *gin.Engine {
 	// 网关专属：「NAS 账号授权登录」
 	r.POST("/api/ext/grant/mint", handleGrantMint(store, cfg.DevicePort))
 	r.GET("/api/auth/whoami", handleWhoami())
+	// 设备管理（P2-1，仅网关：Web 设置页使用）
+	r.GET("/api/devices", handleDevicesList(store))
+	r.DELETE("/api/devices/:id", handleDeviceRevoke(store))
 	// WebSocket 实时通道（双引擎均注册）
 	r.GET("/api/ws", handleWS(store))
 

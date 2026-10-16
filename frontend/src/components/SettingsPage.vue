@@ -16,6 +16,7 @@ const props = defineProps({
 })
 
 const serverVersion = ref('')
+const devices = ref([])
 const WALLPAPER_PRESETS = {
   sky: 'linear-gradient(160deg, #eaf1fb 0%, #e3ebf6 55%, #dfe9f5 100%)',
   dawn: 'linear-gradient(160deg, #fdeee0 0%, #f9dfd3 100%)',
@@ -33,6 +34,7 @@ const tabs = [
   { id: 'appearance', name: '外观', icon: '🎨' },
   { id: 'widgets', name: '组件', icon: '🧩' },
   { id: 'search', name: '搜索', icon: '🔍' },
+  { id: 'devices', name: '设备', icon: '📱' },
   { id: 'about', name: '关于', icon: 'ℹ️' },
 ]
 
@@ -190,8 +192,31 @@ async function saveWeather() {
 
 onMounted(() => {
   api.health().then((h) => { if (h && h.version) serverVersion.value = h.version }).catch(() => {})
+  loadDevices()
   loadAll()
 })
+
+// ---- 设备管理（P2-1） ----
+async function loadDevices() {
+  try {
+    const d = await api.devices()
+    devices.value = d.devices || []
+  } catch { devices.value = [] }
+}
+async function revokeDevice(dev) {
+  if (!window.confirm(`吊销设备「${dev.name || dev.device_id.slice(0, 8)}」？该设备需重新授权/配对后才能同步。`)) return
+  try {
+    await api.revokeDevice(dev.device_id)
+    await loadDevices()
+    say('设备已吊销', true)
+  } catch (e) {
+    say('吊销失败：' + e.message, false)
+  }
+}
+function deviceSeen(iso) {
+  if (!iso) return '—'
+  try { return new Date(iso).toLocaleString() } catch { return iso }
+}
 </script>
 
 <template>
@@ -375,6 +400,28 @@ onMounted(() => {
           </div>
         </section>
 
+        <!-- 设备 -->
+        <section v-show="tab === 'devices'">
+          <h2>设备</h2>
+          <div class="row col">
+            <div class="row-info">
+              <div class="row-name">已授权设备</div>
+              <div class="row-desc">浏览器插件等设备经账号授权/配对码接入；吊销后令牌立即失效</div>
+            </div>
+            <div class="dev-list">
+              <div v-for="d in devices" :key="d.device_id" class="dev-row">
+                <span class="dev-name">{{ d.name || '未命名设备' }}
+                  <span v-if="d.current" class="dev-cur">本机</span>
+                </span>
+                <span class="dev-meta">{{ d.device_id.slice(0, 12) }}… · {{ deviceSeen(d.last_seen) }}</span>
+                <button class="mini-btn" :disabled="d.current" @click="revokeDevice(d)">吊销</button>
+              </div>
+              <div v-if="!devices.length" class="dim">暂无其他设备</div>
+            </div>
+            <button class="btn" @click="loadDevices">刷新列表</button>
+          </div>
+        </section>
+
         <!-- 关于 -->
         <section v-show="tab === 'about'">
           <h2>关于</h2>
@@ -478,5 +525,14 @@ onMounted(() => {
   .sp-main { padding: 18px 16px 40px; }
   .row { flex-direction: column; align-items: flex-start; gap: 8px; }
 }
+.dev-list { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; width: 100%; }
+.dev-row { display: flex; align-items: center; gap: 12px; font-size: 13.5px;
+  background: var(--input-bg); border-radius: 10px; padding: 8px 12px; }
+.dev-name { font-weight: 600; flex-shrink: 0; }
+.dev-cur { font-size: 10.5px; background: var(--accent-weak); color: var(--accent);
+  border-radius: 6px; padding: 1px 6px; margin-left: 6px; font-weight: 400; }
+.dev-meta { flex: 1; color: var(--text-dim); font-size: 12px; text-align: right; }
+.mini-btn { font-size: 12px; color: var(--danger); }
+.mini-btn:disabled { color: var(--text-dim); cursor: not-allowed; }
 a { color: var(--accent); }
 </style>

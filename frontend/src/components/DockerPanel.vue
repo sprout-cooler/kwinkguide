@@ -11,6 +11,20 @@ const available = ref(true)
 const reason = ref('')
 const containers = ref([])
 const adopting = ref('')
+const acting = ref('')
+
+async function act(c, action) {
+  const label = { start: '启动', stop: '停止', restart: '重启' }[action] || action
+  if (action === 'stop' && !window.confirm(`停止容器「${c.name || c.id.slice(0, 12)}」？`)) return
+  acting.value = c.id + ':' + action
+  try {
+    await api.containerAction(c.id, action)
+    await load()
+  } catch (e) {
+    window.alert(label + '失败：' + e.message)
+  }
+  acting.value = ''
+}
 
 async function load() {
   loading.value = true
@@ -88,6 +102,11 @@ onMounted(load)
           >
             {{ adopting === c.id ? '收录中…' : '一键收录' }}
           </button>
+          <div class="row-acts">
+            <button v-if="c.state !== 'running'" class="mini" :disabled="acting" title="启动" @click="act(c, 'start')">▶</button>
+            <button v-if="c.state === 'running'" class="mini" :disabled="acting" title="停止" @click="act(c, 'stop')">■</button>
+            <button class="mini" :disabled="acting" title="重启" @click="act(c, 'restart')">↻</button>
+          </div>
         </li>
       </ul>
 
@@ -139,5 +158,12 @@ onMounted(load)
 .btn { padding: 7px 14px; border-radius: 9px; border: 1px solid var(--border-strong); background: var(--card-solid); font-size: 13px; }
 .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
 .btn.primary:disabled { opacity: 0.6; }
+.row-acts { display: flex; gap: 4px; flex-shrink: 0; }
+.mini {
+  width: 30px; height: 30px; border-radius: 8px; font-size: 13px;
+  border: 1px solid var(--border-strong); background: var(--card-solid); color: var(--text);
+}
+.mini:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.mini:disabled { opacity: .5; }
 .actions { display: flex; justify-content: flex-end; margin-top: 14px; }
 </style>

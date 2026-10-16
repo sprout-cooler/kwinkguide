@@ -125,3 +125,55 @@ func listContainersHandler(sock string, store *Store) gin.HandlerFunc {
 		c.JSON(http.StatusOK, gin.H{"containers": list, "available": true})
 	}
 }
+
+// dockerAction 对容器执行 start/stop/restart（经 docker.sock）。
+func dockerAction(sock, id, action string) error {
+	switch action {
+	case "start", "stop", "restart":
+	default:
+		return fmt.Errorf("unknown action %q", action)
+	}
+	// 容器 ID 仅允许十六进制（防路径注入）
+	if len(id) == 0 || len(id) > 64 || !isHexID(id) {
+		return fmt.Errorf("invalid container id")
+	}
+	resp, err := dockerClient(sock).Post(
+		fmt.Sprintf("http://docker/containers/%s/%s", id, action), "application/json", nil)
+	if err != nil {
+		return fmt.Errorf("docker api: %w", err)
+	}
+	defer resp.Body.Close()
+	// 204 成功；304 已处于目标状态（视为成功）
+	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusNotModified {
+		return fmt.Errorf("docker api status %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func isHexID(s string) bool {
+	for _, r := range s {
+		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+// handleContainerAction POST /api/containers/:id/:action
+// action=adopt → 收录为导航条目；start|stop|restart → 容器生命周期操作。
+func handleContainerAction(store *Store, sock string) gin.HandlerFunc {
+	adopt := handleContainerAdopt(store, sock)
+	return func(c *gin.Context) {
+		action := c.Param("action")
+		if action == "adopt" {
+			adopt(c)
+			return
+		}
+		id := c.Param("id")
+		if err := dockerAction(sock, id, action); err != nil {
+			c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"ok": true})
+	}
+}
