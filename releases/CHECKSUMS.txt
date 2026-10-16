@@ -29,3 +29,7 @@ af47a981a6748bdc6c741271d64f4452a74fd482b211fc56131ee77f7d6ff462  kwinkguide_0.5
 61369e80697b263ca04ab7a5169c412f8db8e79c782f59a0d14f5cd300608d08  kwinkguide-ext-0.4.5-chrome.zip  version=0.4.5 date=2026-10-16 19:32:42 git=be333b9 (版本号显示)
 61369e80697b263ca04ab7a5169c412f8db8e79c782f59a0d14f5cd300608d08  kwinkguide-ext-0.4.5-edge.zip  version=0.4.5 date=2026-10-16 19:32:43 git=be333b9 (版本号显示)
 3ae19841ca50e24a069e735960f5bc8deee8f69b3c4e94f44a78e159310a87f8  kwinkguide-ext-0.4.5-firefox.zip  version=0.4.5 date=2026-10-16 19:32:44 git=be333b9 (版本号显示)
+1f80c2f45dfe821844a3d8406f55530e8f13f2b0886729b67362060edbe2e7fc  kwinkguide_0.5.5_x86_20261016.fpk  version=0.5.5 date=2026-10-16 19:46:51 git=ee6a7a3
+c67180347b344f606b06344f18e1164bbc635a0f17c04ee036377cab9e2fe031  kwinkguide-ext-0.4.6-chrome.zip  version=0.4.6 date=2026-10-16 19:47:23 git=ee6a7a3 (授权链路诊断+镜像版本标签)
+c67180347b344f606b06344f18e1164bbc635a0f17c04ee036377cab9e2fe031  kwinkguide-ext-0.4.6-edge.zip  version=0.4.6 date=2026-10-16 19:47:24 git=ee6a7a3 (授权链路诊断+镜像版本标签)
+08d263c8f52dcea273969fbf338ed69cd144d8733186e863a1a71020104409f6  kwinkguide-ext-0.4.6-firefox.zip  version=0.4.6 date=2026-10-16 19:47:25 git=ee6a7a3 (授权链路诊断+镜像版本标签)

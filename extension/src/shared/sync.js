@@ -152,15 +152,28 @@ export async function accountAuth(gatewayInput, deviceName) {
     redirect_uri: redirectUri,
     state,
   })
-  const finalUrl = await launchWebAuthFlow({ url: `${gw.appBase}/grant.html?${qs}`, interactive: true })
+  const authUrl = `${gw.appBase}/grant.html?${qs}`
+  console.log('[kwinkguide:auth] ① 打开授权窗口', authUrl)
+  let finalUrl
+  try {
+    finalUrl = await launchWebAuthFlow({ url: authUrl, interactive: true })
+  } catch (e) {
+    console.error('[kwinkguide:auth] ② launchWebAuthFlow 失败', e)
+    throw new Error('授权窗口未完成：' + (e && e.message || e))
+  }
+  console.log('[kwinkguide:auth] ② 授权窗口返回', String(finalUrl).slice(0, 160))
   if (!finalUrl) throw new Error('授权窗口被关闭，未完成授权')
 
   // 3) 解析 fragment（#后，不进服务端日志）
   const resp = new URLSearchParams(String(finalUrl).replace(/^[^#]*#?/, ''))
+  console.log('[kwinkguide:auth] ③ fragment 参数', Object.fromEntries([...resp.entries()]).access_token ? 'token 存在' : '无 token', 'error=' + resp.get('error'))
   if (resp.get('error') === 'access_denied') throw new Error('你在授权页选择了「拒绝」')
-  if (resp.get('state') !== state) throw new Error('授权回调 state 校验失败，请重试')
+  if (resp.get('state') !== state) {
+    console.error('[kwinkguide:auth] state 不匹配', resp.get('state'), '!=', state)
+    throw new Error('授权回调 state 校验失败，请重试')
+  }
   const token = resp.get('access_token') || ''
-  if (!token) throw new Error('授权回调中没有设备令牌，请重试')
+  if (!token || token === 'undefined') throw new Error('授权回调中没有设备令牌，请重试')
 
   // 4) 令牌先落盘（只出现这一次）；地址探测失败也不清令牌
   const devicePort = resp.get('device_port') || String(DEFAULT_DEVICE_PORT)
@@ -172,9 +185,13 @@ export async function accountAuth(gatewayInput, deviceName) {
   // 探测带重试：升级安装后容器重建镜像需 30–60s，此窗口内授权不应误报失败
   let picked = ''
   for (let attempt = 0; attempt < 3 && !picked; attempt++) {
-    if (attempt > 0) await new Promise((r) => setTimeout(r, 3000))
+    if (attempt > 0) {
+      console.log('[kwinkguide:auth] ④ 探测第', attempt + 1, '轮', candidates)
+      await new Promise((r) => setTimeout(r, 3000))
+    }
     picked = await probeDevice(deviceCandidates(gw.origin, devicePort))
   }
+  console.log('[kwinkguide:auth] ④ 探测结果', picked || '不可达')
   await chrome.storage.local.set({
     nasOrigin: picked || '',
     gatewayBase: gw.appBase,

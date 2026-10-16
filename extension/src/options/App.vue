@@ -54,18 +54,21 @@ async function load() {
 async function doAccountAuth() {
   msg.value = ''
   busy.value = true
+  say('① 正在打开授权窗口，请在弹窗中登录飞牛账号并点「授权」…', true)
   try {
     const name = (deviceName.value || '').trim() || '浏览器插件'
     const r = await accountAuth(gwInput.value, name)
     await load()
     if (r.picked) {
-      say(`授权成功（${r.username || '已登录'}），已连通 ${r.picked}`, true)
+      say(`② 令牌已获取 → ③ 已连通 ${r.picked}`, true)
       await syncNow()
       await load()
+      say(`✅ 授权成功（${r.username || '已登录'}），数据已同步`, true)
     } else {
       say('✅ NAS 账号已授权成功，但暂时连不上设备直连地址（39232）。请在下方「直连地址」手动填写后点「重新检查」', true)
     }
   } catch (e) {
+    console.error('[kwinkguide:auth] 失败', e)
     say('❌ ' + (e.message || String(e)))
   }
   busy.value = false

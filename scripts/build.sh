@@ -53,6 +53,9 @@ case "${BUMP:-patch}" in
 esac
 # 版本单一事实来源：写入 version.txt（Go //go:embed 编进二进制，/api/health 返回）
 printf '%s' "$NEW" > "$SERVER_DIR/version.txt"
+# 版本化镜像标签：把版本号烧进 compose 的 image 标签，升级后强制重建镜像
+sed -i "s|image: kwinkguide:[0-9][0-9.]*|image: kwinkguide:${NEW}|" "$ROOT/app/docker/docker-compose.yaml"
+grep -n "image: kwinkguide:" "$ROOT/app/docker/docker-compose.yaml"
 # 防御：即使 manifest 与 releases 脱节，也确保新版本号从未被任何历史包使用过
 while compgen -G "$REL_DIR/kwinkguide_${NEW}_x86_*.fpk" >/dev/null; do
   echo "    版本 $NEW 已有历史归档，继续递增"

@@ -107,24 +107,44 @@
         }
         const res = await fetch(API_PREFIX + '/api' + p, opt)
         const text = await res.text()
-        let data = {}
-        try { data = JSON.parse(text) } catch (e) { /* 非 JSON 保持 {} */ }
+        let data = null
+        try { data = JSON.parse(text) } catch (e) { /* 非 JSON 保持 null */ }
         if (!res.ok) {
           const err = new Error((data && (data.error || data.message)) || '请求失败（' + res.status + '）')
           err.code = (data && data.code) || 'ERROR'
           err.status = res.status
           throw err
         }
+        // 200 但非 JSON（典型：网关把未登录请求 302 到登录页，跟随后拿到 200 HTML）
+        // —— 必须显式报错，绝不能把空对象当数据继续走（fnosvault §1.1 规则 4）
+        if (data === null || typeof data !== 'object') {
+          const err = new Error('接口返回了网页而不是数据（登录态可能已失效）')
+          err.code = 'BAD_RESPONSE'
+          err.status = res.status
+          throw err
+        }
         return data
       }
 
-      function failHard(title, detail) {
+      function failHard(title, detail, withLogin) {
         document.getElementById('loading').hidden = true
         const panel = document.getElementById('panel')
         panel.hidden = true
         const box = document.getElementById('err')
         box.hidden = false
         box.textContent = title + (detail ? '\n' + detail : '')
+        if (withLogin) {
+          const btn = document.createElement('button')
+          btn.className = 'btn primary'
+          btn.style.marginTop = '12px'
+          btn.textContent = '打开 fnOS 登录页'
+          btn.addEventListener('click', () => {
+            location.href = location.origin + '/'
+          })
+          const wrap = document.createElement('div')
+          wrap.appendChild(btn)
+          box.appendChild(wrap)
+        }
       }
 
       function returnToExtension(fragment) {
@@ -188,6 +208,10 @@
         // 门禁二：确认 NAS 登录态（未登录整页报错，引导先登录 fnOS）
         try {
           const session = await api('GET', '/auth/whoami')
+          if (!session || !session.uid) {
+            failHard('未检测到 NAS 登录状态。', '请先登录飞牛 fnOS 再授权。', true)
+            return
+          }
           document.getElementById('loading').hidden = true
           document.getElementById('panel').hidden = false
           document.getElementById('g-user').textContent =
@@ -198,10 +222,10 @@
           document.getElementById('g-deny').addEventListener('click', deny)
           document.getElementById('g-allow').addEventListener('click', allow)
         } catch (e) {
-          if (e.status === 401) {
-            failHard('未检测到 NAS 登录状态。', '请先在本窗口登录飞牛 fnOS（刷新页面会回到登录页），登录后再点「授权」。')
+          if (e.status === 401 || e.code === 'BAD_RESPONSE') {
+            failHard('未检测到 NAS 登录状态。', '请先登录飞牛 fnOS 再授权。', true)
           } else {
-            failHard('无法连接服务：' + e.message, '确认应用正在运行后，从插件重新发起授权。')
+            failHard('无法连接服务：' + e.message, '确认应用正在运行后，从插件重新发起授权。', false)
           }
         }
       })()
