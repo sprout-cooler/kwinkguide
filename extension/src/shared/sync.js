@@ -169,7 +169,12 @@ export async function accountAuth(gatewayInput, deviceName) {
     token,
     username: resp.get('username') || '',
   }
-  const picked = await probeDevice(deviceCandidates(gw.origin, devicePort))
+  // 探测带重试：升级安装后容器重建镜像需 30–60s，此窗口内授权不应误报失败
+  let picked = ''
+  for (let attempt = 0; attempt < 3 && !picked; attempt++) {
+    if (attempt > 0) await new Promise((r) => setTimeout(r, 3000))
+    picked = await probeDevice(deviceCandidates(gw.origin, devicePort))
+  }
   await chrome.storage.local.set({
     nasOrigin: picked || '',
     gatewayBase: gw.appBase,
@@ -193,24 +198,26 @@ export async function recheckDevice() {
   return picked
 }
 
-// ---- 请求封装（设备直连，Bearer-only）----
-// 响应解析：先读文本再 JSON.parse；2xx 非 JSON（如误配到网关收到登录页 HTML）
-// 抛带操作指引的 BAD_RESPONSE，永远不允许把 null 当数据返回。
+// ---- 请求封装（双入口，对齐 fnosvault nas-client）----
+// 主入口：设备直连（Bearer-only，不依赖 fnOS 登录态）；
+// 兜底入口：统一网关（/app/kwinkguide + fnOS 会话 cookie，credentials include）——
+// 设备端口不可达且浏览器恰好有 fnOS 登录态时自动回退，避免落入手填地址。
+// 响应解析：先读文本再 JSON.parse；2xx 非 JSON（网关把未登录请求 302 到登录页后拿到 200 HTML）
+// 抛 BAD_RESPONSE，永远不允许把 null 当数据返回（fnosvault §1.1 规则 4）。
 
-async function req(path, opts = {}, retried = false) {
-  const { nasOrigin, auth } = await getConfig()
-  if (!nasOrigin || !auth || !auth.token) throw new Error('未连接 NAS（请完成账号授权或配对）')
+async function reqOnce(base, path, opts) {
+  const { auth } = await getConfig()
   const headers = { ...(opts.headers || {}) }
-  headers.Authorization = 'Bearer ' + auth.token
+  if (auth && auth.token) headers.Authorization = 'Bearer ' + auth.token
   if (opts.body) headers['Content-Type'] = 'application/json'
-  const res = await fetch(nasOrigin.replace(/\/+$/, '') + path, { ...opts, headers })
-  if (res.status === 401 && !retried) throw new Error('设备令牌已失效，请重新授权或配对')
+  const res = await fetch(base.replace(/\/+$/, '') + path, { ...opts, headers })
   const text = await res.text()
   let data = null
   try { data = JSON.parse(text) } catch { data = null }
   if (!res.ok) {
     let msg = (data && data.error) || `HTTP ${res.status}`
-    if (!data && /^\s*</.test(text)) msg = '返回了网页而不是接口数据（地址可能配成了网关入口），请检查设备直连地址'
+    if (res.status === 401) msg = '设备令牌已失效，请重新授权或配对'
+    if (!data && /^\s*</.test(text)) msg = '返回了网页而不是接口数据（登录态可能已失效）'
     const err = new Error(msg)
     err.code = !data ? 'BAD_RESPONSE' : 'HTTP_ERROR'
     err.status = res.status
@@ -222,6 +229,33 @@ async function req(path, opts = {}, retried = false) {
     throw err
   }
   return data
+}
+
+async function req(path, opts = {}, retried = false) {
+  const { nasOrigin, gatewayBase, auth } = await getConfig()
+  if (!nasOrigin && !gatewayBase) throw new Error('未连接 NAS（请完成账号授权或配对）')
+  if (!auth || !auth.token) throw new Error('未连接 NAS（请完成账号授权或配对）')
+
+  let primaryErr = null
+  if (nasOrigin) {
+    try {
+      return await reqOnce(nasOrigin, path, opts)
+    } catch (e) {
+      // 仅网络级失败/疑似登录页 HTML 才回退网关；明确的 HTTP 业务错误（401/400）不回退
+      primaryErr = e
+      const fallbackable = e.code === 'BAD_RESPONSE' || /无法连接|Failed to fetch|NetworkError/i.test(String(e.message))
+      if (!fallbackable) throw e
+    }
+  }
+  if (gatewayBase && !retried) {
+    try {
+      // 网关入口：带 fnOS 会话 cookie（credentials include），网关校验登录态后转发
+      return await reqOnce(gatewayBase, path, { ...opts, credentials: 'include' })
+    } catch (e) {
+      if (!nasOrigin) throw e
+    }
+  }
+  throw primaryErr || new Error('未连接 NAS')
 }
 
 // ---- 拉取：按 seq 游标增量应用到本地库 ----

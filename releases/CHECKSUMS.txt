@@ -22,3 +22,6 @@ cc7a252f8ddbb42e6258ad31dd5266f2d0a6f02a2b986e1e6d6a5b10f6b6a810  kwinkguide_0.4
 63ecb7b9ae1f059e994fdf6d991965add656d26754999ee29cbb682ec557fe48  kwinkguide-ext-0.4.3-firefox.zip  version=0.4.3 date=2026-10-16 02:54:02 git=5932233 (设备端口改 39232 避让 fnosvault)
 64d3458df7e702c748444555f5a4119f083fb045416ffc5e97919a5d29075ede  kwinkguide_0.5.1_x86_20261016.fpk  version=0.5.1 date=2026-10-16 18:14:10 git=4d94230
 8c383126075f527affe46242ccd6a6485b45d4b6aaa61969af3d4f1242d28713  kwinkguide_0.5.3_x86_20261016.fpk  version=0.5.3 date=2026-10-16 18:44:28 git=5e7a9a9
+a4433e4b134111e1fd273900ecd614796a3bc56bb53697f7a235970d3520e4fd  kwinkguide-ext-0.4.4-chrome.zip  version=0.4.4 date=2026-10-16 19:14:38 git=33e3421 (授权后自动连通增强：探测重试+网关兜底)
+a4433e4b134111e1fd273900ecd614796a3bc56bb53697f7a235970d3520e4fd  kwinkguide-ext-0.4.4-edge.zip  version=0.4.4 date=2026-10-16 19:14:39 git=33e3421 (授权后自动连通增强：探测重试+网关兜底)
+ec68f225d076703a3b91a6538a6d358b42ab54fbd4bc625f5cb03279eea82e47  kwinkguide-ext-0.4.4-firefox.zip  version=0.4.4 date=2026-10-16 19:14:40 git=33e3421 (授权后自动连通增强：探测重试+网关兜底)

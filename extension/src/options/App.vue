@@ -187,7 +187,7 @@ onMounted(load)
           <input v-model="manualOrigin" type="text" placeholder="例如：http://192.168.31.204:39232" />
         </label>
         <button class="btn" :disabled="busy" @click="doRecheck">{{ busy ? '检查中…' : '重新检查' }}</button>
-        <p class="dim">授权已成功且令牌已保存，补上可达地址即可同步，无需重新授权。</p>
+        <p class="dim">兜底通道：正常情况授权后会自动连通，无需手动填写。仅在自动探测失败时使用。</p>
       </section>
     </template>
 
