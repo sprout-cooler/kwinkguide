@@ -7,12 +7,73 @@
 
 import { uuidV7 } from './uuid.js'
 import * as db from './db.js'
+import { buildSnapshot, mergeWithSnapshot, snapshotFromStorage, getSettingCached, readCardCache, SNAPSHOT_KEY, CARD_CACHE_PREFIX } from './snapshot.js'
 
 export const GATEWAY_PREFIX = '/app/kwinkguide'
 export const DEFAULT_DEVICE_PORT = 39232
 // 单次请求超时：手动同步/轮询共用。超时即失败并提示，不无限等待。
 export const SYNC_TIMEOUT_MS = 12000
 export function nowISO() { return new Date().toISOString() }
+
+// ---- 卡片数据缓存（热榜/资讯/系统）：刷新后先渲染缓存，再后台刷新 ----
+async function readCard(got, ttlMs = 30 * 60 * 1000) {
+  if (!got) return null
+  const key = Object.keys(got)[0]
+  return readCardCache(got[key], ttlMs)
+}
+async function writeCard(name, data, ttlMs) {
+  if (!data) return
+  try {
+    await chrome.storage.local.set({ [CARD_CACHE_PREFIX + name]: { data, at: Date.now(), ttlMs } })
+  } catch { /* 配额异常忽略：缓存只是兜底 */ }
+}
+
+// ---- 本地快照（chrome.storage.local 二级副本，见 snapshot.js 的说明）----
+
+/** 同步/本地写入后调用：把当前条目写成快照，供刷新后即时渲染与故障兜底。 */
+export async function saveItemsSnapshot() {
+  try {
+    const rows = await db.allRows()
+    const snap = buildSnapshot(rows, Date.now())
+    await chrome.storage.local.set({ [SNAPSHOT_KEY]: snap })
+    return snap
+  } catch (e) {
+    console.warn('[kwinkguide:snapshot] 写入失败', e && e.message)
+    return null
+  }
+}
+
+/** 读取快照（页面初始化时用）。 */
+export async function readItemsSnapshot() {
+  try {
+    const got = await chrome.storage.local.get(SNAPSHOT_KEY)
+    return snapshotFromStorage(got && got[SNAPSHOT_KEY])
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 初始化用读取：IndexedDB 优先，失败/为空则用快照补齐。
+ * @returns {{rows: Array, source: 'idb'|'snapshot'|'empty', restored: number}}
+ *          restored = 由快照补回来的条数（>0 说明本地库当时不可用，页面会提示用户）
+ */
+export async function loadLocalRows() {
+  let idbRows = []
+  let idbError = ''
+  try {
+    idbRows = await db.allItems()
+  } catch (e) {
+    idbError = (e && e.message) || String(e)
+    console.warn('[kwinkguide:local] IndexedDB 读取失败：', idbError)
+  }
+  const snap = await readItemsSnapshot()
+  const merged = mergeWithSnapshot(idbRows, snap)
+  let source = 'idb'
+  if (!idbRows.length && merged.rows.length) source = 'snapshot'
+  if (!merged.rows.length) source = 'empty'
+  return { rows: merged.rows, source, restored: merged.fromSnapshot, idbError, snapshotAt: snap ? snap.at : 0 }
+}
 
 export async function getConfig() {
   const { nasOrigin = '', gatewayBase = '', auth = null, cursor = 0, lastSync = '' } =
@@ -574,6 +635,9 @@ export function syncNow() {
     }
     const lastSync = nowISO()
     await chrome.storage.local.set({ lastSync })
+    // 每次同步（含后台 5 分钟轮询）都刷新快照：用户刷新页面时，
+    // 无论 IndexedDB 是否可用，都有一份可立刻渲染的本地副本。
+    await saveItemsSnapshot().catch(() => {})
     return {
       ok: !fatal,
       error: fatal,
@@ -604,18 +668,28 @@ export function describeSyncResult(r) {
 
 // 热榜聚合（2.5）：只读服务端 30min 缓存；失败静默返回 null
 export async function loadHot() {
+  const key = 'hot'
+  const cached = await readCard(await chrome.storage.local.get(CARD_CACHE_PREFIX + key))
   try {
-    return await req('/api/hot')
-  } catch {
+    const d = await req('/api/hot')
+    await writeCard(key, d, 30 * 60 * 1000)
+    return d
+  } catch (e) {
+    if (cached) return cached
     return null
   }
 }
 
 // 系统监控（2.4）：只读服务端 30s 后台采样缓存；失败静默返回 null（组件显示"暂时读不到"）
 export async function loadSystem() {
+  const key = 'system'
+  const cached = await readCard(await chrome.storage.local.get(CARD_CACHE_PREFIX + key), 10 * 60 * 1000)
   try {
-    return await req('/api/system')
-  } catch {
+    const d = await req('/api/system')
+    await writeCard(key, d, 30 * 1000)
+    return d
+  } catch (e) {
+    if (cached) return cached
     return null
   }
 }
@@ -664,12 +738,14 @@ export async function resolveConflict(id, keepLocal) {
 
 // ---- 设置（跨端同步，与 Web 端共用 settings 表） ----
 export async function getSetting(key, fallback = '') {
-  try {
-    const d = await req(`/api/settings?key=${encodeURIComponent(key)}`)
-    return d.value || fallback
-  } catch {
-    return fallback
-  }
+  // 服务端优先；NAS 不可达时回落到本地缓存（而不是默认值），
+  // 避免"网络抖一下，用户的分类/壁纸/纪念日看起来被重置"。
+  return getSettingCached(
+    chrome.storage.local,
+    async (k) => req(`/api/settings?key=${encodeURIComponent(k)}`),
+    key,
+    fallback,
+  )
 }
 // 设置写入带乐观并发校验：先读当前 rev，再带 if_rev 提交。
 // 两端同时改同一设置（分类/纪念日/壁纸…）时，后写方会拿到 409 + 服务端现值，
@@ -682,7 +758,9 @@ export async function setSetting(key, value) {
   })
   const cur = await req(`/api/settings${q}`)
   try {
-    return await put(cur.rev || 0)
+    const r = await put(cur.rev || 0)
+    await chrome.storage.local.set({ ['cache.setting.' + key]: { value: String(value), at: Date.now() } }).catch(() => {})
+    return r
   } catch (e) {
     if (e && e.status === 409) {
       console.warn('[kwinkguide:settings] %s 已被其他端修改，基于最新值重试', key)
@@ -742,7 +820,17 @@ export function memorialDays(dateStr, today = new Date()) {
 
 // ---- 资讯（服务端 RSS 聚合） ----
 export async function loadNews(source) {
-  return req('/api/news' + (source ? '?source=' + encodeURIComponent(source) : ''))
+  const key = 'news:' + (source || 'sina')
+  const cached = await readCard(await chrome.storage.local.get(CARD_CACHE_PREFIX + key))
+  try {
+    const d = await req('/api/news' + (source ? '?source=' + encodeURIComponent(source) : ''))
+    await writeCard(key, d, 10 * 60 * 1000)
+    return d
+  } catch (e) {
+    // 服务端不可达：用缓存兜底（刷新后仍能看到上次的资讯）
+    if (cached) return cached
+    throw e
+  }
 }
 
 // ---- 天气（服务端代理 wttr.in + 缓存） ----
@@ -788,6 +876,7 @@ export async function localUpsert(fields) {
     dirty: 1,
   }
   await db.putItem(row)
+  await saveItemsSnapshot().catch(() => {})
   triggerSync()
   return row
 }
@@ -799,6 +888,7 @@ export async function localDelete(id) {
   it.dirty = 1
   it.updated_at = nowISO()
   await db.putItem(it)
+  await saveItemsSnapshot().catch(() => {})
   triggerSync()
 }
 

@@ -1,10 +1,10 @@
 <script setup>
 // 新标签页（对齐 Web 端）：侧栏分类（滚轮切换）+ 组件行（纪念日/今日资讯）+ 导航网格
-import { ref, computed, reactive, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, reactive, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import * as db from '../shared/db.js'
 import {
   localUpsert, localDelete, syncNow, getConfig, isConfigured,
-  describeSyncResult, apiBase,
+  describeSyncResult, apiBase, loadLocalRows, saveItemsSnapshot,
   loadGroups, loadMemorials, getSetting,
 } from '../shared/sync.js'
 import { installWheelRouter, canScrollRoot } from '../shared/scrollPanels.js'
@@ -63,7 +63,27 @@ function showToast(msg) {
   toastTimer = setTimeout(() => (toast.value = ''), 3000)
 }
 
-async function loadItems() { items.value = await db.allItems() }
+// 数据来源提示：当本地库读不到而是用快照兜底时，在页面上明确告诉用户
+const dataSource = ref('')   // '' | 'idb' | 'snapshot' | 'empty'
+const lastLocalError = ref('')
+
+// 页面初始化与同步后都走这里：IndexedDB 优先，快照兜底，
+// 保证"刷新后立刻能看到上一次同步到的数据"，不必手动点同步。
+async function loadItems() {
+  try {
+    const r = await loadLocalRows()
+    items.value = r.rows
+    dataSource.value = r.source
+    lastLocalError.value = r.idbError || ''
+    if (r.source === 'snapshot') {
+      console.warn('[kwinkguide:local] 本地库不可用，已用快照恢复 %d 条', r.rows.length)
+    }
+  } catch (e) {
+    // 兜底再兜底：连快照都读不到，至少不要把已渲染的数据清空
+    lastLocalError.value = (e && e.message) || String(e)
+    console.warn('[kwinkguide:local] 读取失败，保留当前画面', lastLocalError.value)
+  }
+}
 
 async function loadSettings() {
   groups.value = await loadGroups()
@@ -220,15 +240,32 @@ onMounted(async () => {
   clockTimer = setInterval(() => (now.value = new Date()), 1000)
   await nextTick()
   uninstallWheel = installWheelRouter(mainArea.value, { onFallback: onPageWheel })
+
+  // ① 先渲染本地数据（IndexedDB → 快照兜底）：这一步不依赖网络，刷新后立刻有内容
   await loadItems()
-  const c = await getConfig()
-  lastSync.value = c.lastSync
-  nasApiBase.value = await apiBase()
-  if (!(await isConfigured())) { unpaired.value = true; return }
-  unpaired.value = false
-  await loadSettings()
-  await syncNow().catch(() => {})
-  await Promise.all([loadItems(), loadSettings()])
+
+  // ② 再读连接信息；每步都独立 catch，任何一步失败都不影响已渲染的内容
+  try {
+    const c = await getConfig()
+    lastSync.value = c.lastSync
+    nasApiBase.value = await apiBase()
+  } catch (e) {
+    console.warn('[kwinkguide:init] 读取连接信息失败', e && e.message)
+  }
+
+  // ③ 未授权：给出提示即可，本地数据照常展示（离线可用）
+  let configured = false
+  try {
+    configured = await isConfigured()
+  } catch { configured = false }
+  unpaired.value = !configured
+
+  // ④ 设置与同步放后台：设置走"服务端优先 + 本地缓存"，NAS 不可达也不会清空分类等配置
+  loadSettings().catch(() => {})
+  if (configured) {
+    await syncNow().catch(() => {})
+    await Promise.all([loadItems(), loadSettings().catch(() => {})])
+  }
 })
 onBeforeUnmount(() => { clearInterval(clockTimer); uninstallWheel?.() })
 </script>
@@ -287,6 +324,13 @@ onBeforeUnmount(() => { clearInterval(clockTimer); uninstallWheel?.() })
           @open-settings="openOptions"
         />
 
+        <!-- 数据来源提示：本地库不可用而是用快照兜底时，明确告诉用户而不是静默 -->
+        <div v-if="dataSource === 'snapshot'" class="source-tip">
+          ⚠️ 本地缓存数据库暂时不可用，当前展示的是上次同步的快照（{{ items.length }} 条）；
+          点「同步刷新」或重新授权可恢复。
+        </div>
+
+        <div class="tiles-panel">
         <div v-if="items.length === 0 && !unpaired" class="empty">
           <div class="empty-icon">+</div>
           <p>还没有导航条目</p>
@@ -309,6 +353,7 @@ onBeforeUnmount(() => { clearInterval(clockTimer); uninstallWheel?.() })
             <div class="tile-icon"><span class="plus">＋</span></div>
             <div class="tile-title dim">添加导航</div>
           </div>
+        </div>
         </div>
       </main>
     </div>
@@ -424,4 +469,23 @@ onBeforeUnmount(() => { clearInterval(clockTimer); uninstallWheel?.() })
   .content { padding: 12px 16px 50px; }
   .grid { grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 12px; }
 }
+
+/* 数据来源提示（快照兜底时） */
+.source-tip {
+  max-width: 1080px; margin: 0 auto 14px; padding: 10px 14px; border-radius: 10px;
+  background: var(--notice-bg); color: var(--notice-text);
+  border: 1px solid var(--notice-border); font-size: 12.5px; line-height: 1.7;
+}
+
+/* 导航区（磁贴）整体卡片化：与上方组件卡片同风格，区块之间一眼可分 */
+.tiles-panel {
+  background: var(--card);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius);
+  box-shadow: var(--card-shadow);
+  padding: 16px 18px;
+  max-width: 1080px;
+  margin: 0 auto;
+}
+@media (max-width: 720px) { .tiles-panel { padding: 12px; } }
 </style>

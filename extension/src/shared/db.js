@@ -10,8 +10,16 @@ const DB_NAME = 'kwinkguide'
 const STORE = 'items'
 const CONFLICTS = 'conflicts'
 
+// ⚠️ 连接只开一次并复用：旧实现每次操作都 open() 且从不 close()，
+// 长时间使用会累积大量连接；连接堆积会让版本升级请求被阻塞（onblocked 无回调 →
+// 表现为"刷新后读取一直转圈、必须手动同步才有数据"）。这里缓存连接句柄，
+// 遇到 blocked/closed 时丢弃句柄，下次重新打开。
+let dbPromise = null
+
 function open() {
-  return new Promise((resolve, reject) => {
+  if (dbPromise) return dbPromise
+  dbPromise = new Promise((resolve, reject) => {
+    let settled = false
     const r = indexedDB.open(DB_NAME, 2)
     r.onupgradeneeded = (ev) => {
       const db = r.result
@@ -24,8 +32,33 @@ function open() {
         db.createObjectStore(CONFLICTS, { keyPath: 'id' })
       }
     }
-    r.onsuccess = () => resolve(r.result)
-    r.onerror = () => reject(r.error)
+    r.onsuccess = () => {
+      const db = r.result
+      db.onclose = () => { dbPromise = null }
+      db.onversionchange = () => { try { db.close() } catch { /* ignore */ } dbPromise = null }
+      settled = true
+      resolve(db)
+    }
+    r.onerror = () => {
+      dbPromise = null
+      if (!settled) reject(r.error || new Error('IndexedDB 打开失败'))
+    }
+    // 有旧连接占用（例如另一标签页正开着旧版本库）时主动让路，而不是永远挂起
+    r.onblocked = () => { console.warn('[kwinkguide:db] 版本升级被旧连接阻塞，稍后重试') }
+  })
+  // 失败必须把缓存的 Promise 清掉，否则后续所有读取都复用同一个 rejected Promise
+  dbPromise.catch(() => { dbPromise = null })
+  return dbPromise
+}
+
+// withTimeout：IndexedDB 偶发卡死时不让 UI 一直等（调用方据此走快照兜底）
+function withTimeout(promise, ms, label) {
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`${label} 超时（${ms}ms）`)), ms)
+    promise.then(
+      (v) => { clearTimeout(t); resolve(v) },
+      (e) => { clearTimeout(t); reject(e) },
+    )
   })
 }
 
@@ -48,12 +81,13 @@ export async function putItem(it) {
   const db = await open()
   return req(txw(db), 'put', it)
 }
-export async function allRows() {
+export async function allRows(timeoutMs = 4000) {
   const db = await open()
-  return req(txr(db), 'getAll')
+  return withTimeout(req(txr(db), 'getAll'), timeoutMs, '读取本地库')
 }
-export async function allItems() {
-  return (await allRows()).filter((i) => !i.deleted).sort((a, b) => (a.pos || 0) - (b.pos || 0))
+export async function allItems(timeoutMs = 4000) {
+  const rows = await allRows(timeoutMs)
+  return rows.filter((i) => !i.deleted).sort((a, b) => (a.pos || 0) - (b.pos || 0))
 }
 export async function dirtyRows() {
   return (await allRows()).filter((i) => i.dirty)

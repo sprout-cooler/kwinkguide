@@ -1,0 +1,86 @@
+/* KwinkGuide 主题变量 —— 深浅色双主题（跟随系统 prefers-color-scheme）
+ *
+ * ⚠️ 这是**单一事实来源**：Web 端（frontend/src/style.css）与插件端
+ *    （extension/src/newtab/main.js）都从这里 @import / import。
+ *    历史事故：插件端没有定义这些变量，组件里的 var(--card)/var(--border)/var(--shadow)
+ *    全部落空 → 卡片没有背景、没有边框、没有阴影，整页看起来是"一片平"。
+ *    因此任何新增组件用到的颜色变量，都必须先加到这里，两端自动都有。
+ *
+ * 命名约定：
+ *   --card*      卡片面（背景/边框/阴影/内分隔线）
+ *   --text*      文本
+ *   --accent/-weak 主色与其弱化态
+ *   --*-bg/-border 语义化底色
+ */
+:root {
+  --bg-grad: linear-gradient(160deg, #eaf1fb 0%, #e3ebf6 55%, #dfe9f5 100%);
+  --card: rgba(255, 255, 255, 0.86);
+  --card-solid: #ffffff;
+  --border: rgba(15, 40, 80, 0.08);
+  --border-strong: rgba(15, 40, 80, 0.14);
+  --text: #1f2d3d;
+  --text-dim: #6b7a90;
+  --accent: #3d7bff;
+  --accent-weak: rgba(61, 123, 255, 0.12);
+  --danger: #e5484d;
+  --ok: #2fa96e;
+  --shadow: 0 6px 24px rgba(31, 60, 105, 0.10);
+  --radius: 14px;
+  --input-bg: #fbfcfe;
+  --input-border: rgba(15, 40, 80, 0.14);
+  --notice-bg: #fff8e6;
+  --notice-border: #f0d48a;
+  --notice-text: #6b5416;
+  --tile-icon-bg: rgba(31, 60, 105, 0.05);
+  --mask: rgba(20, 35, 60, 0.35);
+  --toast-bg: rgba(30, 45, 70, 0.92);
+  --chip-off-bg: rgba(100, 116, 139, 0.12);
+  --chip-off-text: #64748b;
+  --row-border: rgba(15, 40, 80, 0.06);
+  --code-bg: #f6f8fb;
+  --panel-shadow: 0 18px 60px rgba(15, 35, 70, 0.25);
+
+  /* —— 卡片分区专用（2026-10-17：解决"区块之间没有边界"）——
+   * 卡片要在深浅两种主题下都"立得住"，因此背景/边框/阴影都成对定义。 */
+  --card-border: rgba(15, 40, 80, 0.10);
+  --card-shadow: 0 1px 2px rgba(31, 60, 105, 0.06), 0 8px 24px rgba(31, 60, 105, 0.08);
+  --card-shadow-hover: 0 2px 6px rgba(31, 60, 105, 0.10), 0 14px 32px rgba(31, 60, 105, 0.14);
+  --card-divider: rgba(15, 40, 80, 0.08);
+  --section-gap: 16px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg-grad: linear-gradient(160deg, #131c2b 0%, #101724 55%, #0d1420 100%);
+    --card: rgba(30, 41, 66, 0.86);
+    --card-solid: #1b2438;
+    --border: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.18);
+    --text: #e8eef7;
+    --text-dim: #93a3ba;
+    --accent: #6b96ff;
+    --accent-weak: rgba(107, 150, 255, 0.18);
+    --danger: #f87171;
+    --ok: #4ade80;
+    --shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+    --input-bg: #141d30;
+    --input-border: rgba(255, 255, 255, 0.18);
+    --notice-bg: #3a3115;
+    --notice-border: #7a6420;
+    --notice-text: #e6c76a;
+    --tile-icon-bg: rgba(255, 255, 255, 0.06);
+    --mask: rgba(0, 0, 0, 0.55);
+    --toast-bg: rgba(58, 74, 102, 0.96);
+    --chip-off-bg: rgba(148, 163, 184, 0.18);
+    --chip-off-text: #9fb0c7;
+    --row-border: rgba(255, 255, 255, 0.07);
+    --code-bg: #141d30;
+    --panel-shadow: 0 18px 60px rgba(0, 0, 0, 0.5);
+
+    /* 深色下卡片需要更亮的描边才看得见边界，阴影更重才有层次 */
+    --card-border: rgba(255, 255, 255, 0.14);
+    --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.40), 0 10px 28px rgba(0, 0, 0, 0.45);
+    --card-shadow-hover: 0 2px 8px rgba(0, 0, 0, 0.50), 0 16px 36px rgba(0, 0, 0, 0.55);
+    --card-divider: rgba(255, 255, 255, 0.10);
+  }
+}

@@ -117,4 +117,82 @@ assert.equal(fmtPercent(NaN), '0.0%')
 assert.equal(fmtPercent(103.456), '103.5%', '格式化本身不夹取（夹取在 barWidth）')
 ok('fmtPercent：长小数收敛、空值兜底，不出现 NaN/长串')
 
-console.log(`\n滚轮路由单测：${passed} 项全部通过`)
+// ---- 主题变量守卫：两端必须引用同一份 shared/theme.css ----
+// 历史事故：插件端从未定义 --card/--border/--shadow，卡片样式全部落空，整页"一片平"。
+import { readFileSync } from 'node:fs'
+const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8')
+const theme = read('../shared/theme.css')
+const webStyle = read('../frontend/src/style.css')
+const extMain = read('../extension/src/newtab/main.js')
+
+assert.ok(theme.includes(':root'), '共享主题必须有 :root 定义')
+for (const v of ['--card:', '--card-border:', '--card-shadow:', '--card-divider:', '--text:', '--text-dim:', '--accent:', '--border:', '--shadow:', '--radius:']) {
+  assert.ok(theme.includes(v), `共享主题缺少变量 ${v}`)
+}
+assert.ok(webStyle.includes("shared/theme.css"), 'Web 端必须从 shared/theme.css 引入变量')
+assert.ok(extMain.includes('shared/theme.css'), '插件端必须从 shared/theme.css 引入变量')
+assert.ok(!/:root \{/.test(extMain), '插件端不得再自带 :root 定义（会与共享文件分叉）')
+// 深色主题同样要定义卡片变量，否则深色下又变平
+const darkBlock = theme.slice(theme.indexOf('prefers-color-scheme: dark'))
+for (const v of ['--card-border:', '--card-shadow:', '--card-divider:']) {
+  assert.ok(darkBlock.includes(v), `深色主题缺少 ${v}`)
+}
+ok('主题守卫：两端共用 shared/theme.css，卡片变量在深浅两套主题下都齐全')
+
+console.log(`\n滚轮路由 + 主题守卫：${passed} 项全部通过`)
+
+// ---- 运行时守卫：onMounted 里用到的 Vue API 必须已导入 ----
+// 真实事故：插件新标签页 onMounted 用了 nextTick 却漏了 import →
+// 挂载时抛 "nextTick is not defined" → 初始化整条链断掉（页面空白、必须手动同步）。
+// 构建期不报错、运行时才炸，所以必须有这道静态守卫。
+import { readFileSync as _rf } from 'node:fs'
+const vueApiUsed = ['ref', 'computed', 'reactive', 'onMounted', 'onBeforeUnmount', 'nextTick', 'watch']
+for (const f of ['../frontend/src/App.vue', '../extension/src/newtab/App.vue',
+                 '../frontend/src/components/WidgetRow.vue', '../extension/src/newtab/components/WidgetRow.vue']) {
+  const src = _rf(new URL(f, import.meta.url), 'utf8')
+  const body = src.slice(src.indexOf('<script setup>'))
+  const importLine = (body.match(/import \{([^}]*)\} from 'vue'/) || ['', ''])[1]
+  const imported = new Set(importLine.split(',').map((x) => x.trim()).filter(Boolean))
+  const used = vueApiUsed.filter((api) => new RegExp('\\b' + api + '\\s*\\(').test(body))
+  const missing = used.filter((api) => !imported.has(api))
+  assert.equal(missing.length, 0, `${f} 使用了未导入的 Vue API：${missing.join(', ')}`)
+}
+ok('Vue API 导入守卫：所有组件用到的 API 均已从 vue 导入')
+
+// ---- 结构守卫：组件卡片不得互相嵌套 ----
+// 真实事故：插入"系统状态"卡时落在笔记卡未闭合的位置 → 卡片被套进另一张卡里，
+// 视觉上像"一个卡片里还有一张小卡片"。模板结构错了编译器不会报错，只能静态校验。
+// 只判定"嵌套"这一件事：开卡片时若仍在某张卡片内 → 判定嵌套。
+function checkNoNestedWidgets(file) {
+  const src = read(file)
+  const begin = src.indexOf('<div class="widget-row">')
+  // 组件内部还有嵌套 <template v-if>（天气卡），不能用 indexOf('</template>') 截断
+  const finish = src.lastIndexOf('</template>')
+  if (begin < 0 || finish < begin) return `${file}: 找不到组件行模板区间`
+  const tags = src.slice(begin, finish).match(/<div\b[^>]*>|<\/div>/g) || []
+  let depth = 0
+  const stack = []   // 当前打开的 .widget 所在深度
+  for (const t of tags) {
+    if (t === '</div>') {
+      depth--
+      while (stack.length && depth <= stack[stack.length - 1]) stack.pop()
+    } else {
+      // 排除容器 .widget-row（它是网格，不是卡片）
+      if (/^<div class="widget(\s|")/.test(t)) {
+        if (stack.length) {
+          return `${file}: 组件卡嵌套——「${stack[stack.length - 1]}」尚未闭合就开了「${t.slice(13, -1).trim()}」`
+        }
+        stack.push(depth)
+      }
+      depth++
+    }
+  }
+  return stack.length ? `${file}: 有 ${stack.length} 张卡片未闭合` : null
+}
+for (const f of ['../extension/src/newtab/components/WidgetRow.vue', '../frontend/src/components/WidgetRow.vue']) {
+  const err = checkNoNestedWidgets(f)
+  assert.equal(err, null, err || '')
+}
+ok('结构守卫：组件卡片无嵌套（每张卡独立）')
+
+console.log(`\n全部守卫（滚轮 + 主题 + Vue 导入 + 结构）：${passed} 项通过`)

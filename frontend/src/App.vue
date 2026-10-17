@@ -724,4 +724,16 @@ onBeforeUnmount(() => {
   align-self: center; font-size: 12px; color: #fff; padding: 4px 10px; border-radius: 999px;
   background: linear-gradient(135deg, #3d7bff, #7a5cff); letter-spacing: .5px; cursor: default;
 }
+
+/* 导航区（磁贴）整体卡片化：与上方组件卡片同风格，区块之间一眼可分 */
+.tiles-panel {
+  background: var(--card);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius);
+  box-shadow: var(--card-shadow);
+  padding: 16px 18px;
+  max-width: 1080px;
+  margin: 0 auto;
+}
+@media (max-width: 720px) { .tiles-panel { padding: 12px; } }
 </style>

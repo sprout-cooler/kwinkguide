@@ -267,6 +267,8 @@ function onNoteInput() {
         <span class="w-more">自动保存</span>
       </div>
       <textarea v-model="noteText" class="n-area" placeholder="随手记点什么…（1 秒后自动保存，跨端同步）" @input="onNoteInput"></textarea>
+    </div>
+
     <!-- 系统监控（2.4）：读 NAS 本地采样缓存，零外网流量 -->
     <div class="widget sysmon">
       <div class="w-head">
@@ -295,7 +297,6 @@ function onNoteInput() {
         </div>
       </div>
       <div v-if="sys.uptimeSec" class="s-uptime">已运行 {{ uptimeText }}</div>
-    </div>
     </div>
     <!-- 热榜（2.5）：服务端 30min 缓存聚合，客户端只读缓存不再抓源 -->
     <div v-if="hotEnabled" class="widget hot">
@@ -326,17 +327,42 @@ function onNoteInput() {
   max-width: 1080px;
   margin: 0 auto 22px;
 }
+/* ── 卡片边界（2026-10-17）─────────────────────────────────────────────
+ * 之前卡片依赖 var(--card)/var(--border)/var(--shadow)，而插件端从未定义这些变量，
+ * 结果背景/边框/阴影全部落空，整页看起来"一片平"。
+ * 现在：① 变量来自 shared/theme.css（两端同一份）② 卡片同时具备
+ *   背景 + 描边 + 双层阴影 + 头部细分隔线，深浅主题下都立得住。 */
 .widget {
   background: var(--card);
-  border: 1px solid var(--border);
+  border: 1px solid var(--card-border);
   border-radius: var(--radius);
+  box-shadow: var(--card-shadow);
   padding: 14px 16px;
   cursor: pointer;
-  transition: transform .15s, box-shadow .15s;
+  transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease;
   min-height: 128px;
+  /* 顶部一道极淡高光，卡片在深色主题下更有体积感 */
+  position: relative;
+  overflow: hidden;
 }
-.widget:hover { transform: translateY(-2px); box-shadow: var(--shadow); }
-.w-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.widget::before {
+  content: '';
+  position: absolute; inset: 0 0 auto 0; height: 2px;
+  background: linear-gradient(90deg, var(--accent) 0%, transparent 70%);
+  opacity: .5;
+}
+.widget:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--card-shadow-hover);
+  border-color: var(--border-strong);
+}
+/* 卡片头部与内容之间的分隔线：让"标题行"和"数据区"各自成块 */
+.w-head {
+  display: flex; align-items: center; justify-content: space-between;
+  margin: -2px -2px 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--card-divider);
+}
 .w-title { font-size: 13px; font-weight: 600; color: var(--text); }
 .w-more { font-size: 11px; color: var(--text-dim); }
 .w-refresh { font-size: 13px; color: var(--text-dim); }

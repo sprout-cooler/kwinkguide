@@ -1,0 +1,205 @@
+#!/usr/bin/env node
+// 真机验证：用真实 Chromium 加载未打包扩展，验证"刷新后数据自动恢复"。
+// 运行：node scripts/e2e_newtab_persist.mjs
+//
+// 做法：
+//   1. 以持久化用户目录启动 Chromium（加载 dist-chrome 未打包扩展），拿到扩展 ID；
+//   2. 打开扩展新标签页 → 注入假数据（模拟已同步完成的条目）+ 写入快照；
+//   3. **刷新页面**（page.reload，等价于用户按 F5）；
+//   4. 断言：条目仍在（渲染自 chrome.storage.local 快照），且**没有点击同步**；
+//   5. 顺带断言：卡片有实际背景色/边框（主题变量生效，不再是"一片平"）。
+//
+// 说明：不连真实 NAS，用注入数据验证"本地持久化 → 刷新恢复"这条链路；
+// 与 NAS 的交互（同步接口）不在本用例范围内。
+
+import { mkdtempSync, existsSync, readdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import os from 'node:os'
+import path from 'node:path'
+
+// playwright 是**可选**依赖（浏览器自动化），项目本身不需要它。
+// 默认从 node_modules 解析；也可用 PLAYWRIGHT_MODULE 指向托管工作区里的副本，
+// 避免把浏览器依赖装进项目仓库。
+let chromium
+try {
+  const mod = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
+  chromium = mod.chromium || (mod.default && mod.default.chromium)
+} catch {
+  console.error('❌ 未找到 playwright。请任选其一：\n' +
+    '   · npm i -D playwright（项目内）\n' +
+    '   · 设置环境变量 PLAYWRIGHT_MODULE=file:///<path>/node_modules/playwright/index.js')
+  process.exit(2)
+}
+if (!chromium) { console.error('❌ playwright 未导出 chromium'); process.exit(2) }
+
+const EXT = path.resolve('extension/dist-chrome')
+if (!existsSync(path.join(EXT, 'manifest.json'))) {
+  console.error('❌ 未找到扩展产物，请先 node extension/build.mjs')
+  process.exit(1)
+}
+
+// 直接复用本机已缓存的 Chromium：既避免 playwright 再下一份浏览器，
+// 也不受"playwright 版本 ↔ 浏览器构建号"必须严格对应的影响。
+function findChromium() {
+  if (process.env.CHROMIUM_PATH && existsSync(process.env.CHROMIUM_PATH)) return process.env.CHROMIUM_PATH
+  const root = path.join(process.env.PLAYWRIGHT_BROWSERS_PATH || path.join(os.homedir(), 'AppData', 'Local', 'ms-playwright'))
+  if (!existsSync(root)) return undefined
+  const dirs = readdirSync(root).filter((d) => d.startsWith('chromium-')).sort().reverse()
+  for (const d of dirs) {
+    for (const rel of ['chrome-win64/chrome.exe', 'chrome-win/chrome.exe', 'chrome-linux/chrome']) {
+      const p = path.join(root, d, rel)
+      if (existsSync(p)) return p
+    }
+  }
+  return undefined
+}
+const executablePath = findChromium()
+if (!executablePath) {
+  console.error('❌ 未找到本机缓存的 Chromium。请设置 CHROMIUM_PATH 指向 chrome.exe，' +
+    '或运行 npx playwright install chromium')
+  process.exit(2)
+}
+console.log('使用浏览器：' + executablePath)
+
+const userDataDir = mkdtempSync(path.join(tmpdir(), 'kg-e2e-'))
+const ctx = await chromium.launchPersistentContext(userDataDir, {
+  headless: true,
+  executablePath,
+  args: [
+    `--disable-extensions-except=${EXT}`,
+    `--load-extension=${EXT}`,
+    '--no-first-run',
+    '--no-sandbox',
+  ],
+})
+
+let pass = 0
+const ok = (m) => { console.log('✅ ' + m); pass++ }
+
+try {
+  // 拿扩展 ID
+  let sw = ctx.serviceWorkers()[0]
+  if (!sw) sw = await ctx.waitForEvent('serviceworker', { timeout: 15000 })
+  const extId = new URL(sw.url()).host
+  const page = await ctx.newPage()
+  // 收集页面控制台与异常：扩展页里最常见的问题是运行时错误导致整页空白
+  page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.log('  [页面] ' + m.text().slice(0, 200)) })
+  page.on('pageerror', (e) => console.log('  [页面异常] ' + String(e).slice(0, 300)))
+  const url = `chrome-extension://${extId}/newtab.html`
+  await page.goto(url, { waitUntil: 'domcontentloaded' })
+  await page.waitForTimeout(800)
+
+  // ── 注入"已同步数据"：写 IndexedDB + chrome.storage.local 快照 ──
+  await page.evaluate(async () => {
+    const db = await new Promise((res, rej) => {
+      const r = indexedDB.open('kwinkguide', 2)
+      r.onupgradeneeded = () => {
+        const d = r.result
+        if (!d.objectStoreNames.contains('items')) d.createObjectStore('items', { keyPath: 'id' })
+        if (!d.objectStoreNames.contains('conflicts')) d.createObjectStore('conflicts', { keyPath: 'id' })
+      }
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error)
+    })
+    const rows = [
+      { id: 'e2e-1', type: 'link', title: '持久化验证A', url: 'http://a', lan_url: '', wan_url: '', icon: '', group_id: '', pos: 1, container_id: '', rev: 1, updated_at: '', deleted: 0, dirty: 0 },
+      { id: 'e2e-2', type: 'link', title: '持久化验证B', url: 'http://b', lan_url: '', wan_url: '', icon: '', group_id: '', pos: 2, container_id: '', rev: 1, updated_at: '', deleted: 0, dirty: 0 },
+    ]
+    await new Promise((res) => {
+      const tx = db.transaction('items', 'readwrite')
+      const st = tx.objectStore('items')
+      rows.forEach((r) => st.put(r))
+      tx.oncomplete = res
+    })
+    // 快照（与 sync.js 的 buildSnapshot 结构一致）
+    await chrome.storage.local.set({
+      'items.snapshot': { at: Date.now(), truncated: false, rows },
+    })
+  })
+  ok('已注入 2 条条目（IndexedDB + chrome.storage.local 快照）')
+
+  // ── 刷新页面（用户按 F5 的等价操作）──
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.waitForTimeout(1200)
+
+  const diag = await page.evaluate(() => ({
+    appHtmlLen: (document.querySelector('#app') || {}).innerHTML?.length || 0,
+    hasMain: !!document.querySelector('.main-area'),
+    tileCount: document.querySelectorAll('.tile').length,
+    notice: !!document.querySelector('.notice'),
+  }))
+  console.log('  [诊断] ' + JSON.stringify(diag))
+  const titles = await page.$$eval('.tile-title', (els) => els.map((e) => e.textContent.trim()))
+  const hasA = titles.includes('持久化验证A')
+  const hasB = titles.includes('持久化验证B')
+  if (!hasA || !hasB) {
+    console.error('❌ 刷新后条目丢失，实际标题：', titles)
+    process.exit(1)
+  }
+  ok(`刷新后条目自动恢复（无需点击同步）：${titles.filter(Boolean).slice(0, 3).join(' / ')}`)
+
+  // 未授权状态下也应展示本地数据（离线可用），并给出提示而不是空白
+  const noticeVisible = await page.locator('.notice').count()
+  const tileCount = await page.locator('.tile').count()
+  if (tileCount < 2) throw new Error('刷新后磁贴数量不足：' + tileCount)
+  ok(`未连接 NAS 也能展示本地数据（磁贴 ${tileCount} 个${noticeVisible ? '，并给出连接提示' : ''}）`)
+
+  // ── 快照兜底：清空 IndexedDB 后刷新，应由快照恢复 ──
+  await page.evaluate(async () => {
+    const db = await new Promise((res) => {
+      const r = indexedDB.open('kwinkguide', 2); r.onsuccess = () => res(r.result)
+    })
+    await new Promise((res) => {
+      const tx = db.transaction('items', 'readwrite')
+      tx.objectStore('items').clear()
+      tx.oncomplete = res
+    })
+  })
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.waitForTimeout(1200)
+  const titles2 = await page.$$eval('.tile-title', (els) => els.map((e) => e.textContent.trim()))
+  if (!titles2.includes('持久化验证A')) {
+    console.error('❌ IndexedDB 被清空后快照未兜底：', titles2)
+    process.exit(1)
+  }
+  const tip = await page.locator('.source-tip').count()
+  ok(`本地库被清空后由快照兜底恢复（${titles2.length} 个磁贴${tip ? '，并显示来源提示' : ''}）`)
+
+  // ── 主题变量：卡片必须有实际背景与边框（深浅主题下都成立）──
+  const cardStyle = await page.evaluate(() => {
+    const w = document.querySelector('.widget')
+    const panel = document.querySelector('.tiles-panel')
+    if (!w) return null
+    const cs = getComputedStyle(w)
+    const ps = panel ? getComputedStyle(panel) : null
+    return {
+      widgetBg: cs.backgroundColor,
+      widgetBorder: cs.borderTopWidth + ' ' + cs.borderTopStyle + ' ' + cs.borderTopColor,
+      widgetShadow: cs.boxShadow.slice(0, 40),
+      panelBg: ps ? ps.backgroundColor : '',
+      panelBorder: ps ? ps.borderTopWidth : '',
+      rootVar: getComputedStyle(document.documentElement).getPropertyValue('--card').trim(),
+    }
+  })
+  if (!cardStyle) { console.log('ℹ️ 当前视口未渲染组件卡（无 .widget），跳过样式断言'); }
+  else {
+    if (!cardStyle.rootVar) throw new Error('主题变量 --card 未定义：卡片样式会全部落空')
+    const bgOk = cardStyle.widgetBg !== 'rgba(0, 0, 0, 0)' && cardStyle.widgetBg !== 'transparent'
+    const borderOk = !cardStyle.widgetBorder.startsWith('0px')
+    if (!bgOk || !borderOk) throw new Error('卡片缺少背景或边框：' + JSON.stringify(cardStyle))
+    ok(`主题变量生效：卡片背景 ${cardStyle.widgetBg}、边框 ${cardStyle.widgetBorder.split(' ')[0]}、阴影已启用`)
+    if (cardStyle.panelBg && cardStyle.panelBg !== 'rgba(0, 0, 0, 0)') {
+      ok(`导航区已卡片化（背景 ${cardStyle.panelBg}、边框 ${cardStyle.panelBorder}）`)
+    }
+  }
+
+  // 留一张真实截图（浅色 + 深色各一张），便于人工核对卡片边界
+  await page.screenshot({ path: 'releases/e2e-newtab-light.png', fullPage: false })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: 'releases/e2e-newtab-dark.png', fullPage: false })
+  ok('已输出浅色/深色两张真实截图（releases/e2e-newtab-{light,dark}.png）')
+
+  console.log(`\n真机端到端（刷新恢复 + 主题变量）：${pass} 项全部通过`)
+} finally {
+  await ctx.close()
+}
