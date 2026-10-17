@@ -113,9 +113,15 @@ func handleChangesGet(store *Store) gin.HandlerFunc {
 			return
 		}
 		// 设备游标埋点：tombstone 回收的依据（所有设备都同步过才可清理）
-		if deviceID, _ := c.Get("device_id"); deviceID != nil {
-			if id, ok := deviceID.(string); ok {
-				store.TouchDeviceCursor(id, next)
+		// ⚠️ 写入前必须夹到服务端范围内：客户端游标超前（服务端数据被重建/回滚）时
+		// GetChanges 会原样返回那个虚高值，写进 min_cursor 会污染回收判定。
+		progress := next
+		if progress > maxSeq {
+			progress = maxSeq
+		}
+		if deviceID, ok := c.Get("device_id"); ok {
+			if id, isStr := deviceID.(string); isStr && id != "" {
+				store.TouchDeviceCursor(id, progress)
 			}
 		}
 		c.JSON(http.StatusOK, gin.H{
@@ -130,6 +136,46 @@ func handleChangesGet(store *Store) gin.HandlerFunc {
 
 type pushBody struct {
 	Changes []change `json:"changes"`
+}
+
+// ---- 变更历史统计 / 清理（手工触发，避免误删）----
+
+// retainDaysOf 解析保留天数；**下限 7 天**（防手滑写 days=1 把历史一次删光）。
+// 这里的返回值同时用于响应回显，因此下限必须在入口就兜住。
+func retainDaysOf(c *gin.Context) int {
+	d := 90
+	if v := c.Query("days"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			d = n
+		}
+	}
+	if d < 7 {
+		d = 7
+	}
+	return d
+}
+
+func handleChangesStats(store *Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		st, err := store.ChangeStats(ownerOf(c), retainDaysOf(c))
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, st)
+	}
+}
+
+func handleChangesPrune(store *Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		days := retainDaysOf(c)
+		deleted, err := store.PruneChanges(ownerOf(c), days)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"deleted": deleted, "retain_days": days})
+	}
 }
 
 func handleChangesPost(store *Store) gin.HandlerFunc {

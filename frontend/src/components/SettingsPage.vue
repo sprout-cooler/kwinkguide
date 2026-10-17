@@ -195,8 +195,29 @@ onMounted(() => {
   api.health().then((h) => { if (h && h.version) serverVersion.value = h.version }).catch(() => {})
   api.whoami().then((d) => { whoami.value = d || {} }).catch(() => {})
   loadDevices()
+  loadChangeStats()
   loadAll()
 })
+const changeStats = ref({})
+const pruning = ref(false)
+async function loadChangeStats() {
+  try {
+    changeStats.value = await api.changesStats()
+  } catch { changeStats.value = {} }
+}
+async function pruneChanges() {
+  if (!window.confirm(`清理 ${changeStats.value.prunable} 条历史变更记录？（仅限已超过保留期且所有活跃设备都同步过的部分）`)) return
+  pruning.value = true
+  try {
+    const r = await api.pruneChanges()
+    await loadChangeStats()
+    say(`已清理 ${r.deleted} 条历史变更记录`, true)
+  } catch (e) {
+    say('清理失败：' + e.message, false)
+  } finally {
+    pruning.value = false
+  }
+}
 
 // ---- 设备管理（P2-1） ----
 async function loadDevices() {
@@ -225,7 +246,20 @@ function deviceSeen(iso) {
   <div class="settings-mask">
     <div class="settings-page">
       <aside class="sp-side">
-        <div class="sp-brand"><span class="sp-logo">K</span> 设置中心</div>
+        <div class="sp-brand">
+          <span class="sp-logo" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="17" height="17">
+              <rect x="6" y="4" width="12" height="12.6" rx="2.8" fill="none" stroke="#fff" stroke-width="1.7" />
+              <rect x="7.5" y="6.4" width="9" height="4.4" rx="1.4" fill="#fff" />
+              <circle cx="9.2" cy="14" r="1.3" fill="#fff" />
+              <circle cx="14.8" cy="14" r="1.3" fill="#fff" />
+              <circle cx="9.2" cy="18.7" r="1.9" fill="#fff" />
+              <circle cx="14.8" cy="18.7" r="1.9" fill="#fff" />
+              <path d="M4.6 21.2h6.2M13.2 21.2h6.2" stroke="#fff" stroke-width="1.7" stroke-linecap="round" />
+            </svg>
+          </span>
+          设置中心
+        </div>
         <button
           v-for="t in tabs" :key="t.id"
           class="sp-tab" :class="{ active: tab === t.id }"
@@ -422,6 +456,30 @@ function deviceSeen(iso) {
             </div>
             <button class="btn" @click="loadDevices">刷新列表</button>
           </div>
+
+          <!-- 存储与同步：变更历史（op_log）会随使用增长，手工清理可控 -->
+          <div class="row col">
+            <div class="row-info">
+              <div class="row-name">变更历史记录</div>
+              <div class="row-desc">
+                每次增删改都会留下一条历史，供其他设备按游标增量同步。
+                共 {{ changeStats.total ?? '—' }} 条{{ changeStats.prunable ? `，其中 ${changeStats.prunable} 条可清理` : '' }}。
+                清理只删「已超过 {{ changeStats.retainDays || 90 }} 天」且「所有活跃设备都已同步过」的记录——
+                这样离线设备回来也不会把删掉的条目复活。
+              </div>
+            </div>
+            <div v-if="changeStats.activeDevices === 0" class="dim">
+              暂无可依据的活跃设备（最近 7 天内无设备同步），为安全起见不提供清理。
+            </div>
+            <div class="row-btns">
+              <button class="btn" @click="loadChangeStats">刷新统计</button>
+              <button
+                class="btn danger"
+                :disabled="pruning || !changeStats.prunable"
+                @click="pruneChanges"
+              >{{ pruning ? '清理中…' : '清理可回收的历史' }}</button>
+            </div>
+          </div>
         </section>
 
         <!-- 关于 -->
@@ -500,6 +558,11 @@ function deviceSeen(iso) {
   background: var(--card-solid); color: var(--text); cursor: pointer; font-size: 13px; }
 .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
 .btn.primary:hover { filter: brightness(1.08); }
+/* 危险操作（清理历史记录）：红色描边，且未满足条件时置灰不可点 */
+.btn.danger { color: var(--danger, #e5484d); border-color: var(--danger, #e5484d); background: transparent; }
+.btn.danger:hover:not(:disabled) { background: var(--danger, #e5484d); color: #fff; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.row-btns { display: flex; gap: 8px; flex-wrap: wrap; }
 .switch { position: relative; width: 44px; height: 24px; flex-shrink: 0; }
 .switch input { opacity: 0; width: 0; height: 0; }
 .slider { position: absolute; inset: 0; border-radius: 999px; background: var(--border-strong);

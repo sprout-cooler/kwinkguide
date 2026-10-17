@@ -598,6 +598,34 @@ export function describeSyncResult(r) {
 // 冲突副本数量（设置页展示"本地版本已保留 N 份"，证明没有静默丢写）
 export async function conflictCount() { return db.conflictCount() }
 
+// 冲突副本列表（设置页可视化 + 可恢复）
+export async function listConflicts() {
+  const list = await db.allConflicts()
+  return list.sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')))
+}
+export async function clearConflicts() { return db.clearConflicts() }
+
+/**
+ * 恢复某个冲突副本的本地版本：把它写回本地库并标 dirty，下一次同步会以
+ * 「服务端 rev + 1」重新提交（用服务端 rev 作为基线，避免又撞一次 conflict）。
+ * resolved=1 的记录视为已处理（采用服务端版本），直接删除副本。
+ */
+export async function resolveConflict(id, keepLocal) {
+  if (!id) throw new Error('缺少条目 id')
+  if (!keepLocal) {
+    // 采用服务端版本：本地已是服务端胜出版本（pushDirty 已按 server rev 校准），清掉副本即可
+    await db.clearConflict(id)
+    return { id, action: 'server' }
+  }
+  const rec = (await db.allConflicts()).find((c) => c.id === id)
+  if (!rec || !rec.local) throw new Error('冲突副本不存在或已处理')
+  const base = (rec.server && rec.server.Rev) || (rec.local.rev || 0)
+  const src = { ...rec.local, rev: base, dirty: 1, deleted: 0 }
+  await db.putItem(src)
+  await db.clearConflict(id)
+  return { id, action: 'local', rev: base }
+}
+
 // ---- 设置（跨端同步，与 Web 端共用 settings 表） ----
 export async function getSetting(key, fallback = '') {
   try {

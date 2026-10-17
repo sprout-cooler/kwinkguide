@@ -296,6 +296,71 @@ func (s *Store) TouchDeviceCursor(deviceID string, cursor int64) {
 		cursor, time.Now().UTC().Format(time.RFC3339), deviceID)
 }
 
+// ---- op_log 历史回收（tombstone / 变更日志不无限增长）----
+
+// ChangeStats 历史变更统计：总条数、按策略可清理条数、以及判定依据。
+type ChangeStats struct {
+	Total         int64 `json:"total"`
+	Prunable      int64 `json:"prunable"`
+	MinCursor     int64 `json:"minCursor"`
+	ActiveDevices int   `json:"activeDevices"`
+	RetainDays    int   `json:"retainDays"`
+	MaxSeq        int64 `json:"maxSeq"`
+}
+
+// activeDeviceFloor 取「最近 7 天活跃设备」里最慢的同步游标。
+// ⚠️ 只有所有活跃设备的游标都过了某条记录，那条记录才可以删——否则离线设备回来时
+// 会重新拉到已删的 tombstone 之前的历史，导致"删掉的条目复活"。返回 0 表示不可清理。
+func (s *Store) activeDeviceFloor(owner string) (minCursor int64, active int) {
+	cutoff := time.Now().UTC().AddDate(0, 0, -7).Format(time.RFC3339)
+	_ = s.db.QueryRow(`SELECT COUNT(*), COALESCE(MIN(min_cursor),0) FROM devices
+		WHERE owner_uid=? AND last_seen>=?`, owner, cutoff).Scan(&active, &minCursor)
+	return
+}
+
+// ChangeStats 统计变更历史（retainDays 少于 7 天按 7 天兜底，避免误删）。
+func (s *Store) ChangeStats(owner string, retainDays int) (ChangeStats, error) {
+	if retainDays < 7 {
+		retainDays = 7
+	}
+	st := ChangeStats{RetainDays: retainDays}
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM op_log WHERE owner_uid=?", owner).Scan(&st.Total); err != nil {
+		return st, err
+	}
+	st.MaxSeq, _ = s.MaxSeq()
+	st.MinCursor, st.ActiveDevices = s.activeDeviceFloor(owner)
+	if st.MinCursor > 0 {
+		cutoff := time.Now().UTC().AddDate(0, 0, -retainDays).Format(time.RFC3339Nano)
+		_ = s.db.QueryRow(`SELECT COUNT(*) FROM op_log WHERE owner_uid=? AND seq<=? AND updated_at<?`,
+			owner, st.MinCursor, cutoff).Scan(&st.Prunable)
+	}
+	return st, nil
+}
+
+// PruneChanges 清理历史变更记录，返回删除条数。
+// 双重保险：① 至少保留 retainDays 天；② 只删 seq <= 最慢活跃设备游标的部分。
+func (s *Store) PruneChanges(owner string, retainDays int) (int64, error) {
+	if retainDays < 7 {
+		retainDays = 7
+	}
+	minCursor, active := s.activeDeviceFloor(owner)
+	if minCursor <= 0 || active == 0 {
+		return 0, nil // 没有活跃设备同步进度可依据 → 不动任何历史
+	}
+	cutoff := time.Now().UTC().AddDate(0, 0, -retainDays).Format(time.RFC3339Nano)
+	res, err := s.db.Exec(`DELETE FROM op_log WHERE owner_uid=? AND seq<=? AND updated_at<?`,
+		owner, minCursor, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	if n > 0 {
+		log.Printf("[prune] owner=%s deleted %d op_log rows (<=seq %d, older than %dd, active devices=%d)",
+			owner, n, minCursor, retainDays, active)
+	}
+	return n, nil
+}
+
 func (s *Store) getItem(owner, id string) (*itemRow, error) {
 	rows, err := s.db.Query(`
 		SELECT id, owner_uid, type, title, url, lan_url, wan_url, icon, group_id, pos,

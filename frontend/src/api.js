@@ -184,6 +184,9 @@ export const api = {
       throw e
     }
   },
+  // 变更历史统计 / 清理（手工触发；服务端有"活跃设备游标 + 保留天数"双重保险）
+  changesStats: (days) => req('/api/changes/stats' + (days ? '?days=' + days : '')),
+  pruneChanges: (days) => req('/api/changes/prune' + (days ? '?days=' + days : ''), { method: 'POST' }),
   // 配对码生成（公开接口，供插件/新设备配对）
   pairStart: () => req('/api/pair/start', { method: 'POST' }),
 }

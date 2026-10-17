@@ -97,6 +97,9 @@ func registerAPI(r *gin.Engine, cfg config, store *Store) {
 		{
 			auth.GET("/changes", handleChangesGet(store))
 			auth.POST("/changes", handleChangesPost(store))
+			// 变更历史统计与清理（手工触发；服务端有"活跃设备游标 + 保留天数"双重保险）
+			auth.GET("/changes/stats", handleChangesStats(store))
+			auth.POST("/changes/prune", handleChangesPrune(store))
 			auth.GET("/items", handleListItems(store))
 			auth.GET("/settings", handleSettingsGet(store))
 			auth.PUT("/settings", handleSettingsPut(store))

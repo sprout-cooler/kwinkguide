@@ -148,4 +148,28 @@ assert.equal(s.status, 200)
 assert.equal(s.data.rev, 2, 'if_rev 匹配应写入并返回新 rev')
 ok('⑦ 设置乐观锁：不匹配 409 + 现值，匹配则写入并回传新 rev')
 
+// ---- ⑧ 变更历史统计 / 清理的安全边界 ----
+let st = await jreq('/api/changes/stats', { headers: H })
+assert.equal(st.status, 200, '应能读取变更历史统计')
+assert.equal(typeof st.data.total, 'number')
+assert.equal(st.data.activeDevices, 1, '本轮配对的设备应算活跃')
+assert.equal(st.data.retainDays, 90, '默认保留 90 天')
+assert.equal(st.data.minCursor, pull.data.maxSeq, 'minCursor 应回写为刚拉取到的游标')
+// 刚产生的记录都是"当天"，远未到保留期 → 可清理数必须为 0
+assert.equal(st.data.prunable, 0, '未到保留期的记录不可清理')
+
+let pr = await jreq('/api/changes/prune?days=7', { method: 'POST', headers: H })
+assert.equal(pr.status, 200)
+assert.equal(pr.data.deleted, 0, '保留期内的记录一条都不该删')
+assert.equal(pr.data.retain_days, 7, 'days 参数应生效（下限 7 天）')
+
+// 保留天数传 1 应被抬到下限 7，绝不允许"一键删光"
+pr = await jreq('/api/changes/prune?days=1', { method: 'POST', headers: H })
+assert.equal(pr.data.retain_days, 7, 'days 小于下限应被兜底为 7')
+assert.equal(pr.data.deleted, 0)
+
+const after = await jreq('/api/changes?cursor=0&limit=200', { headers: H })
+assert.ok(after.data.changes.length >= del.seq, '清理不得影响未过保留期的历史')
+ok('⑧ 变更历史：统计正确、未过保留期不清理、days 有 7 天下限保护')
+
 console.log(`\n同步协议冒烟测试：${passed} 项全部通过`)

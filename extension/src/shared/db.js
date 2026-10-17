@@ -78,6 +78,10 @@ export async function allConflicts() {
 export async function conflictCount() {
   return (await allConflicts()).length
 }
+export async function clearConflict(id) {
+  const db = await open()
+  return req(txw(db, CONFLICTS), 'delete', id)
+}
 export async function clearConflicts() {
   const db = await open()
   return req(txw(db, CONFLICTS), 'clear')

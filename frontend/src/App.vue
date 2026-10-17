@@ -416,7 +416,18 @@ onBeforeUnmount(() => {
     <div class="main-area" ref="mainArea" @wheel.passive="onWheel">
       <header class="topbar">
         <div class="brand">
-          <div class="logo">K</div>
+          <!-- 火车标记（与应用图标同一意象；inline SVG 以便跟随主题缩放） -->
+          <div class="logo" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20">
+              <rect x="6" y="4" width="12" height="12.6" rx="2.8" fill="none" stroke="#fff" stroke-width="1.7" />
+              <rect x="7.5" y="6.4" width="9" height="4.4" rx="1.4" fill="#fff" />
+              <circle cx="9.2" cy="14" r="1.3" fill="#fff" />
+              <circle cx="14.8" cy="14" r="1.3" fill="#fff" />
+              <circle cx="9.2" cy="18.7" r="1.9" fill="#fff" />
+              <circle cx="14.8" cy="18.7" r="1.9" fill="#fff" />
+              <path d="M4.6 21.2h6.2M13.2 21.2h6.2" stroke="#fff" stroke-width="1.7" stroke-linecap="round" />
+            </svg>
+          </div>
           <span class="brand-name">{{ activeGroupName }}</span>
         </div>
 

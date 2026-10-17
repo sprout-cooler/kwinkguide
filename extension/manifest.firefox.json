@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "KwinkGuide 导航",
-  "version": "0.4.17",
+  "version": "0.4.18",
   "description": "KwinkGuide 新标签页：导航条目与飞牛 NAS 双向增量同步，离线可用。",
   "browser_specific_settings": {
     "gecko": {

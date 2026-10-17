@@ -5,7 +5,7 @@ import {
   pair, unpair, syncNow, getConfig, isConfigured,
   accountAuth, probeDevice, resolveDevice, recheckDevice,
   ensureOriginPermission, ensureDevicePermissions, hostOf, healthAt,
-  describeSyncResult, conflictCount,
+  describeSyncResult, conflictCount, listConflicts, resolveConflict, clearConflicts,
   loadMemorials, saveMemorials, getSetting, setSetting,
 } from '../shared/sync.js'
 
@@ -22,6 +22,7 @@ const paired = ref(false)
 const busy = ref(false)
 const syncing = ref(false)
 const conflicts = ref(0)
+const conflictList = ref([])
 const msg = ref('')
 const msgOk = ref(false)
 const pluginVersion = ref('')
@@ -58,6 +59,7 @@ async function load() {
   lastSync.value = c.lastSync
   paired.value = await isConfigured()
   conflicts.value = await conflictCount()
+  conflictList.value = await listConflicts()
   pluginVersion.value = chrome.runtime.getManifest().version
   // 组件配置（与 Web 端共用 settings）
   memorials.value = await loadMemorials()
@@ -208,6 +210,37 @@ async function doUnpair() {
   say('已清除', true)
 }
 
+// ---- 冲突副本处理：恢复本地版本 / 采用 NAS 版本 / 清空 ----
+async function resolveOne(id, keepLocal) {
+  busy.value = true
+  try {
+    const r = await resolveConflict(id, keepLocal)
+    await load()
+    if (r.action === 'local') {
+      say(`已恢复本地版本（将以 rev ${r.rev} + 1 重新提交），点「同步刷新」生效`, true)
+    } else {
+      say('已采用 NAS 版本', true)
+    }
+  } catch (e) {
+    say('❌ ' + (e.message || String(e)))
+  } finally {
+    busy.value = false
+  }
+}
+async function clearAllConflicts() {
+  if (!window.confirm('清空全部冲突副本？本地版本将不再保留。')) return
+  busy.value = true
+  try {
+    await clearConflicts()
+    await load()
+    say('已清空冲突副本', true)
+  } catch (e) {
+    say('❌ ' + (e.message || String(e)))
+  } finally {
+    busy.value = false
+  }
+}
+
 // ---- 组件配置（纪念日 / 今日资讯，与 Web 端共用 settings） ----
 function openNasLogin() {
   const base = (gwInput.value || '').trim() || 'http://' + '192.168.31.204:5666'
@@ -280,6 +313,33 @@ onMounted(load)
         </div>
       </div>
       <p v-if="msg" class="msg" :class="{ ok: msgOk }">{{ msg }}</p>
+    </section>
+
+    <!-- 冲突副本：服务端胜出，但本地版本必须可见、可恢复（不静默丢写） -->
+    <section v-if="paired && conflictList.length" class="card">
+      <div class="sec-title">冲突副本（{{ conflictList.length }}）</div>
+      <p class="dim">
+        同一条目被两端同时修改时，以 NAS 版本为准，你本地的改动已完整保存在这里。
+        可选择「恢复本地版本」（下次同步会重新提交）或「采用 NAS 版本」。
+      </p>
+      <div class="mem-list">
+        <div v-for="c in conflictList" :key="c.id" class="mem-row conflict-row">
+          <div class="conflict-main">
+            <span class="conflict-title">{{ c.local?.title || '（无标题）' }}</span>
+            <span class="mem-date">
+              本地「{{ c.local?.title || '—' }}」/ NAS「{{ c.server?.Title || c.server?.Title || '—' }}」
+            </span>
+            <span class="mem-date">{{ c.at ? new Date(c.at).toLocaleString() : '' }}</span>
+          </div>
+          <span class="conflict-ops">
+            <button class="mini-btn" :disabled="busy" @click="resolveOne(c.id, true)">恢复本地</button>
+            <button class="mini-btn" :disabled="busy" @click="resolveOne(c.id, false)">采用 NAS</button>
+          </span>
+        </div>
+      </div>
+      <div class="mem-add">
+        <button class="btn" :disabled="busy" @click="clearAllConflicts">全部清空</button>
+      </div>
     </section>
 
     <!-- 组件配置（与 Web 端共用 settings） -->
@@ -424,6 +484,15 @@ h1 { font-size: 20px; color: #1f2d3d; margin-bottom: 18px; }
 .mem-date { flex: 1; color: #6b7a90; font-size: 12px; text-align: right; }
 .mini-btn { font-size: 12px; color: #e5484d; }
 .mem-add { display: flex; gap: 8px; align-items: center; }
+/* 冲突副本行：左侧信息可换行，右侧操作按钮固定 */
+.conflict-row { align-items: flex-start; border: 1px solid rgba(229,72,77,.25); background: #fff8f8; }
+.conflict-main { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.conflict-title { font-weight: 600; color: #1f2d3d; }
+.conflict-main .mem-date { text-align: left; }
+.conflict-ops { display: flex; gap: 6px; flex-shrink: 0; }
+.conflict-ops .mini-btn { color: var(--accent, #2f6fed); background: #fff;
+  border: 1px solid rgba(15,40,80,.14); border-radius: 8px; padding: 4px 10px; }
+.conflict-ops .mini-btn:hover { border-color: #2f6fed; }
 .sp-input { padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(15,40,80,.14);
   outline: none; font-size: 13px; background: #fbfcfe; color: #1f2d3d; }
 .sp-input.icon { width: 52px; text-align: center; }
