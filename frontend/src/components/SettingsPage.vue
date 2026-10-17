@@ -11,8 +11,6 @@ import {
 
 const emit = defineEmits(['close', 'changed'])
 const props = defineProps({
-  newsEnabled: Boolean,
-  newsSource: String,
 })
 
 const serverVersion = ref('')
@@ -53,15 +51,12 @@ const groups = ref([])
 const theme = ref(currentTheme())
 
 const memorials = ref([])
-const newsEnabled = ref(props.newsEnabled)
-const newsSource = ref(props.newsSource || 'sina')
 const weatherEnabled = ref(false)
 const weatherCity = ref('北京')
 
 const engines = ref({ bing: '必应', baidu: '百度', google: '谷歌' })
 const customEngines = ref([]) // [{id,name,url}] url 含 %s 占位
 const newEngine = ref({ name: '', url: '' })
-const newsSources = { sina: '新浪滚动新闻', '36kr': '36氪快讯' }
 
 function say(text, ok = true) {
   msg.value = text
@@ -77,8 +72,6 @@ async function loadAll() {
   netMode.value = await getServerSetting('net.mode', 'auto')
   groups.value = await loadGroups()
   memorials.value = await loadMemorials()
-  newsEnabled.value = (await getServerSetting('news.enabled', props.newsEnabled ? '1' : '0')) === '1'
-  newsSource.value = await getServerSetting('news.source', props.newsSource || 'sina')
   weatherEnabled.value = (await getServerSetting('weather.enabled', '0')) === '1'
   weatherCity.value = await getServerSetting('weather.city', '北京')
   autoIcons.value = (await getServerSetting('icons.auto', '1')) === '1'
@@ -186,12 +179,6 @@ async function removeMemorial(id) {
   say('已删除')
 }
 
-async function saveNews() {
-  await setServerSetting('news.enabled', newsEnabled.value ? '1' : '0')
-  await setServerSetting('news.source', newsSource.value)
-  emit('changed')
-  say('资讯组件设置已保存')
-}
 async function saveWeather() {
   await setServerSetting('weather.enabled', weatherEnabled.value ? '1' : '0')
   await setServerSetting('weather.city', weatherCity.value || '北京')
@@ -501,25 +488,6 @@ function deviceSeen(iso) {
             </div>
           </div>
 
-          <div class="row">
-            <div class="row-info">
-              <div class="row-name">今日资讯</div>
-              <div class="row-desc">服务端定时抓取公开 RSS（30 分钟缓存），展示 6 条要闻</div>
-            </div>
-            <label class="switch">
-              <input type="checkbox" v-model="newsEnabled" @change="saveNews" />
-              <span class="slider"></span>
-            </label>
-          </div>
-          <div class="row" v-if="newsEnabled">
-            <div class="row-info">
-              <div class="row-name">资讯来源</div>
-              <div class="row-desc">公开 RSS 源，后续可扩展</div>
-            </div>
-            <select v-model="newsSource" class="sp-select" @change="saveNews">
-              <option v-for="(n, k) in newsSources" :key="k" :value="k">{{ n }}</option>
-            </select>
-          </div>
           <div class="row">
             <div class="row-info">
               <div class="row-name">天气</div>

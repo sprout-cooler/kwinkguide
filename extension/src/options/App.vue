@@ -29,8 +29,6 @@ const pluginVersion = ref('')
 const nasVersion = ref('')
 const memorials = ref([])
 const newMem = ref({ name: '', date: '', icon: '📌' })
-const widgetNews = ref(false)
-const widgetNewsSource = ref('sina')
 const weatherEnabled = ref(false)
 const weatherCity = ref('北京')
 const autoIcons = ref(true)
@@ -64,8 +62,6 @@ async function load() {
   pluginVersion.value = chrome.runtime.getManifest().version
   // 组件配置（与 Web 端共用 settings）
   memorials.value = await loadMemorials()
-  widgetNews.value = (await getSetting('news.enabled', '0')) === '1'
-  widgetNewsSource.value = await getSetting('news.source', 'sina')
   weatherEnabled.value = (await getSetting('weather.enabled', '0')) === '1'
   weatherCity.value = await getSetting('weather.city', '北京')
   autoIcons.value = (await getSetting('icons.auto', '1')) === '1'
@@ -294,7 +290,7 @@ async function clearAllConflicts() {
   }
 }
 
-// ---- 组件配置（纪念日 / 今日资讯，与 Web 端共用 settings） ----
+// ---- 组件配置（纪念日，与 Web 端共用 settings） ----
 function openNasLogin() {
   const base = (gwInput.value || '').trim() || 'http://' + '192.168.31.204:5666'
   window.open(base.replace(/\/+$/, '') + '/', '_blank')
@@ -316,11 +312,6 @@ async function removeMemorial(id) {
   memorials.value = memorials.value.filter((m) => m.id !== id)
   await saveMemorials(memorials.value)
   say('已删除', true)
-}
-async function saveWidgetNews() {
-  await setSetting('news.enabled', widgetNews.value ? '1' : '0')
-  await setSetting('news.source', widgetNewsSource.value)
-  say('资讯组件设置已保存', true)
 }
 async function saveNetMode() {
   await setSetting('net.mode', netMode.value)
@@ -432,7 +423,7 @@ onMounted(load)
     </section>
 
     <section v-if="paired" class="card">
-      <div class="sec-title">组件（纪念日 / 今日资讯）</div>
+      <div class="sec-title">组件（纪念日）</div>
       <div class="mem-list">
         <div v-for="m in memorials" :key="m.id" class="mem-row">
           <span>{{ m.icon }} {{ m.name }}</span>
@@ -454,21 +445,6 @@ onMounted(load)
           <input type="checkbox" v-model="autoIcons" @change="saveAutoIcons" />
           <span class="slider"></span>
         </label>
-      </div>
-      <div class="row" style="margin-top:10px">
-        <div class="row-info"><div class="row-name">今日资讯</div>
-          <div class="dim">服务端定时抓取公开 RSS（30 分钟缓存）</div></div>
-        <label class="switch">
-          <input type="checkbox" v-model="widgetNews" @change="saveWidgetNews" />
-          <span class="slider"></span>
-        </label>
-      </div>
-      <div v-if="widgetNews" class="row">
-        <div class="row-info"><div class="row-name">资讯来源</div></div>
-        <select v-model="widgetNewsSource" class="sp-select" @change="saveWidgetNews">
-          <option value="sina">新浪滚动新闻</option>
-          <option value="36kr">36氪快讯</option>
-        </select>
       </div>
       <div class="row">
         <div class="row-info"><div class="row-name">天气</div>

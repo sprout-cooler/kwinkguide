@@ -1,16 +1,14 @@
 <script setup>
-// 新标签页组件行：纪念日卡 + 今日资讯卡 + 天气卡 + 待办卡 + 笔记卡（与 Web 端同设计）
+// 新标签页组件行：纪念日卡 + 天气卡 + 待办卡 + 笔记卡 + 系统状态卡 + 热榜卡（与 Web 端同设计）
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import {
-  memorialDays, loadNews, loadWeather, getSetting, loadSystem, loadHot,
+  memorialDays, loadWeather, getSetting, loadSystem, loadHot,
   loadTodos, saveTodos, loadNotes, saveNotes,
 } from '../../shared/sync.js'
-import { fmtPercent, barWidth } from '../../shared/scrollPanels.js'
+import { fmtPercent, barWidth } from '../../shared/format.js'
 
 const props = defineProps({
   memorials: { type: Array, default: () => [] },
-  newsEnabled: { type: Boolean, default: false },
-  newsSource: { type: String, default: 'sina' },
   weatherEnabled: { type: Boolean, default: false },
   weatherCity: { type: String, default: '北京' },
 })
@@ -33,25 +31,6 @@ const memorialsView = computed(() => {
     .sort((a, b) => (a.kind === 'countdown' ? a.days : a.days + 100000) - (b.kind === 'countdown' ? b.days : b.days + 100000))
 })
 const heroMemorial = computed(() => memorialsView.value[0] || null)
-
-const news = ref([])
-const newsErr = ref('')
-const newsLoading = ref(false)
-let newsTimer = 0
-
-async function refreshNews() {
-  if (!props.newsEnabled) return
-  newsLoading.value = true
-  try {
-    const d = await loadNews(props.newsSource)
-    news.value = d.items || []
-    newsErr.value = ''
-  } catch (e) {
-    newsErr.value = e.message
-    news.value = []
-  }
-  newsLoading.value = false
-}
 
 // ---- 系统监控（2.4）：只读 /api/system（服务端 30s 后台采样缓存，零外网流量）----
 const sys = ref({ cpuPercent: 0, memPercent: 0, memUsedMb: 0, memTotalMb: 0, load1: 0, load5: 0, uptimeSec: 0, containers: { running: 0, total: 0 }, sampledAt: '' })
@@ -110,8 +89,6 @@ onMounted(() => {
   document.addEventListener('visibilitychange', onVisibility)
   loadHotData()
   hotTimer = setInterval(loadHotData, 30 * 60 * 1000)
-  refreshNews()
-  newsTimer = setInterval(refreshNews, 10 * 60 * 1000)
   loadWeatherData()
   weatherTimer = setInterval(loadWeatherData, 30 * 60 * 1000)
   refreshTodos()
@@ -122,7 +99,6 @@ function onVisibility() {
 }
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', onVisibility)
-  clearInterval(newsTimer)
   clearInterval(weatherTimer)
   if (noteSaveTimer) clearTimeout(noteSaveTimer)
   clearInterval(sysTimer)
@@ -203,20 +179,6 @@ function onNoteInput() {
       </div>
     </div>
 
-    <div v-if="newsEnabled" class="widget news">
-      <div class="w-head">
-        <span class="w-title">📰 今日资讯</span>
-        <button class="w-refresh" title="刷新" @click.stop="refreshNews">↻</button>
-      </div>
-      <div v-if="newsLoading && !news.length" class="n-loading">加载中…</div>
-      <div v-else-if="newsErr && !news.length" class="n-loading">资讯源暂不可用</div>
-      <ol class="n-list">
-        <li v-for="(n, i) in news.slice(0, 6)" :key="i">
-          <a :href="n.link" target="_blank" rel="noopener noreferrer">{{ n.title }}</a>
-        </li>
-      </ol>
-    </div>
-
     <!-- 天气 -->
     <div v-if="weatherEnabled" class="widget weather">
       <div class="w-head">
@@ -247,7 +209,7 @@ function onNoteInput() {
       <div class="t-add">
         <input v-model="newTodo" type="text" placeholder="添加待办，回车确认" @keydown.enter="addTodo" />
       </div>
-      <ul class="t-list" data-scroll-panel>
+      <ul class="t-list">
         <li v-for="t in todos" :key="t.id" :class="{ done: t.done }">
           <label class="t-check"><input type="checkbox" :checked="t.done" @change="toggleTodo(t)" /></label>
           <span class="t-text">{{ t.text }}</span>
@@ -303,7 +265,7 @@ function onNoteInput() {
       </div>
       <div v-if="hotErr" class="t-empty">{{ hotErr }}</div>
       <div v-else-if="!hotItems.length" class="t-empty">暂无榜单数据</div>
-      <ol v-else class="hot-list" data-scroll-panel>
+      <ol v-else class="hot-list">
         <li v-for="h in hotItems" :key="h.rank">
           <a :href="h.url" target="_blank" rel="noopener">
             <span class="hot-rank" :class="{ top: h.rank <= 3 }">{{ h.rank }}</span>

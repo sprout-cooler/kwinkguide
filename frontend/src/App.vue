@@ -1,8 +1,7 @@
 <script setup>
-// 主页：侧栏分类（滚轮切换）+ 组件行（纪念日/今日资讯）+ 导航网格 + 设置中心
+// 主页：侧栏分类 + 组件行（纪念日/天气/待办/笔记/系统状态/热榜）+ 导航网格 + 设置中心
 import { ref, computed, reactive, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { api, ensureAuth, selfPair, clearAuth, getAuth, pushDelete, pushUpsert, apiUrl } from './api.js'
-import { installWheelRouter, canScrollRoot } from './scrollPanels.js'
 import { uuidV7 } from './uuid.js'
 import {
   loadGroups, saveGroups, loadMemorials,
@@ -24,8 +23,6 @@ const items = ref([])
 const groups = ref([])
 const activeGroup = ref('__all__')
 const memorials = ref([])
-const newsEnabled = ref(false)
-const newsSource = ref('sina')
 const weatherEnabled = ref(false)
 const weatherCity = ref('北京')
 const loading = ref(true)
@@ -155,8 +152,6 @@ async function doSync() {
 async function loadSettings() {
   groups.value = await loadGroups()
   memorials.value = await loadMemorials()
-  newsEnabled.value = (await getServerSetting('news.enabled', '0')) === '1'
-  newsSource.value = await getServerSetting('news.source', 'sina')
   weatherEnabled.value = (await getServerSetting('weather.enabled', '0')) === '1'
   weatherCity.value = await getServerSetting('weather.city', '北京')
   const savedEngine = await getServerSetting('search.engine', '')
@@ -217,29 +212,6 @@ async function handleGroupChange(e) {
     }
   } catch (err) {
     showToast('分类操作失败：' + err.message)
-  }
-}
-
-// ---- 全局滚轮：统一由 scrollPanels 路由，悬停位置不影响页面滚动 ----
-// 规则：指针下有内部滚动面板且该方向还能滚 → 面板滚（页面不响应）；
-// 否则页面接管：先滚页面，页面到边缘才切分类（节流 500ms）。
-let wheelLock = 0
-let uninstallWheel = null
-function onPageWheel(e) {
-  const el = mainArea.value
-  if (!el) return
-  // 页面自身还能滚 → 让页面滚，不切分类
-  if (canScrollRoot(el, e.deltaY)) return
-  const t = Date.now()
-  if (t - wheelLock < 500 || Math.abs(e.deltaY) < 25) return
-  wheelLock = t
-  const list = ['__all__', ...groups.value.map((g) => g.id)]
-  const idx = list.indexOf(activeGroup.value)
-  const next = e.deltaY > 0 ? Math.min(idx + 1, list.length - 1) : Math.max(idx - 1, 0)
-  if (next !== idx) {
-    activeGroup.value = list[next]
-    const g = next === 0 ? '全部' : groups.value[next - 1]?.name || ''
-    showToast(`已切换到「${g}」`)
   }
 }
 
@@ -404,9 +376,6 @@ function wsConnect() {
 
 onMounted(async () => {
   clockTimer = setInterval(() => (now.value = new Date()), 1000)
-  // 滚轮路由挂在页面容器上（捕获阶段），组件内外行为一致
-  await nextTick()
-  uninstallWheel = installWheelRouter(mainArea.value, { onFallback: onPageWheel })
   try {
     if (readOnly.value) {
       // 只读访客：不需要登录态，也不建立任何设备授权
@@ -431,7 +400,6 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   clearInterval(clockTimer)
   clearTimeout(wsTimer)
-  uninstallWheel?.()
   try { if (wsConn) wsConn.close() } catch { /* ignore */ }
 })
 </script>
@@ -495,8 +463,6 @@ onBeforeUnmount(() => {
         <template v-else>
           <WidgetRow
             :memorials="memorials"
-            :news-enabled="newsEnabled"
-            :news-source="newsSource"
             :weather-enabled="weatherEnabled"
             :weather-city="weatherCity"
             @open-settings="readOnly ? null : (showSettings = true)"
@@ -558,8 +524,6 @@ onBeforeUnmount(() => {
     <DockerPanel v-if="showDocker" @close="showDocker = false" @changed="onDockerChanged" />
     <SettingsPage
       v-if="showSettings"
-      :news-enabled="newsEnabled"
-      :news-source="newsSource"
       @close="showSettings = false"
       @changed="onSettingsChanged"
     />

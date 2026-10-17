@@ -192,6 +192,30 @@ try {
     }
   }
 
+  // ── 下线功能确已移除 ──
+  const removed = await page.evaluate(() => ({
+    newsCard: !!document.querySelector('.widget.news'),
+    newsText: document.body.innerText.includes('今日资讯'),
+    wheelHandler: !!window.__kgWheelInstalled,
+  }))
+  if (removed.newsCard || removed.newsText) {
+    console.error('❌ 今日资讯组件仍存在：', removed)
+    process.exit(1)
+  }
+  ok('今日资讯组件已下线（页面无该卡片、无相关文案）')
+
+  // 滚轮切分类已下线：滚轮不应再改变当前分类
+  const beforeGroup = await page.evaluate(() => document.querySelector('.side-item.active')?.textContent?.trim() || '')
+  await page.mouse.move(400, 400)
+  await page.mouse.wheel(0, 900)
+  await page.waitForTimeout(700)
+  const afterGroup = await page.evaluate(() => document.querySelector('.side-item.active')?.textContent?.trim() || '')
+  if (beforeGroup && afterGroup !== beforeGroup) {
+    console.error('❌ 滚轮仍在切换分类：', beforeGroup, '→', afterGroup)
+    process.exit(1)
+  }
+  ok(`滚轮切分类已下线（滚动后分类仍为「${beforeGroup || '（无侧栏）'}」）`)
+
   // 留一张真实截图（浅色 + 深色各一张），便于人工核对卡片边界
   await page.screenshot({ path: 'releases/e2e-newtab-light.png', fullPage: false })
   await page.emulateMedia({ colorScheme: 'dark' })
