@@ -5,6 +5,7 @@ import {
   pair, unpair, syncNow, getConfig, isConfigured,
   accountAuth, probeDevice, resolveDevice, recheckDevice,
   ensureOriginPermission, ensureDevicePermissions, hostOf, healthAt,
+  describeSyncResult, conflictCount,
   loadMemorials, saveMemorials, getSetting, setSetting,
 } from '../shared/sync.js'
 
@@ -19,6 +20,8 @@ const cursor = ref(0)
 const lastSync = ref('')
 const paired = ref(false)
 const busy = ref(false)
+const syncing = ref(false)
+const conflicts = ref(0)
 const msg = ref('')
 const msgOk = ref(false)
 const pluginVersion = ref('')
@@ -54,6 +57,7 @@ async function load() {
   cursor.value = c.cursor
   lastSync.value = c.lastSync
   paired.value = await isConfigured()
+  conflicts.value = await conflictCount()
   pluginVersion.value = chrome.runtime.getManifest().version
   // 组件配置（与 Web 端共用 settings）
   memorials.value = await loadMemorials()
@@ -86,6 +90,8 @@ async function doAccountAuth() {
     await load()
     if (r.picked) {
       say(`② 令牌已获取 → ③ 已连通 ${r.picked}（${howText(r.via)}）`, true)
+      // 换了令牌/地址：让后台立刻用新配置重连实时通道（旧连接带着旧 token）
+      chrome.runtime.sendMessage({ type: 'kw-realtime-start' }).catch(() => {})
       await syncNow()
       await load()
       say(`✅ 授权成功（${r.username || '已登录'}），数据已同步`, true)
@@ -124,10 +130,10 @@ async function doPair() {
     const name = (deviceName.value || '').trim() || '浏览器插件'
     await pair(o, c, name)
     say('配对成功，正在首次同步…', true)
-    await syncNow()
+    const r = await syncNow()
     await load()
     code.value = ''
-    say('配对完成，数据已同步', true)
+    say(describeSyncResult(r), !!r.ok)
   } catch (e) {
     say('❌ ' + (e.message || String(e)))
   }
@@ -153,6 +159,7 @@ async function doRecheck() {
     }
     if (res.picked) {
       await chrome.storage.local.set({ nasOrigin: res.picked })
+      chrome.runtime.sendMessage({ type: 'kw-realtime-start' }).catch(() => {})
       await load()
       const how = {
         direct: '沿用已存地址', 'gateway-hint': '经网关拿到服务端真实端口',
@@ -178,18 +185,20 @@ function openHealth() {
   window.open(base + '/api/health', '_blank')
 }
 
+// ---- 手动同步刷新（与 Web 端按钮同一套措辞/状态）----
+// syncNow 内部单飞：连点不会发起第二次请求；超时/失败统一走 describeSyncResult 文案。
 async function doSync() {
-  busy.value = true
+  if (syncing.value) return // 防重复点击（单飞已兜底，这里提前拦截避免状态抖动）
+  syncing.value = true
   try {
     const r = await syncNow()
     await load()
-    const p = r.push && r.push.error ? `推送失败(${r.push.error})` : `推送 ${r.push?.pushed ?? 0} 条`
-    const l = r.pull && r.pull.error ? `拉取失败(${r.pull.error})` : `拉取 ${r.pull?.applied ?? 0} 条`
-    say(`${p}，${l}`, !r.push?.error && !r.pull?.error)
+    say(describeSyncResult(r), !!r.ok)
   } catch (e) {
     say('❌ ' + (e.message || String(e)))
+  } finally {
+    syncing.value = false
   }
-  busy.value = false
 }
 
 async function doUnpair() {
@@ -254,8 +263,9 @@ onMounted(load)
       <div class="kv"><span>NAS 服务版本</span><b class="mono">{{ nasVersion ? 'v' + nasVersion : '—' }}</b></div>
       <div class="kv"><span>同步游标</span><b class="mono">{{ cursor }}</b></div>
       <div class="kv"><span>上次同步</span><b>{{ lastSync ? new Date(lastSync).toLocaleString() : '—' }}</b></div>
+      <div class="kv" v-if="conflicts"><span>冲突副本</span><b class="mono">{{ conflicts }} 条（已保留本地版本，以 NAS 为准）</b></div>
       <div class="row-btns">
-        <button class="btn primary" :disabled="busy" @click="doSync">{{ busy ? '同步中…' : '立即同步' }}</button>
+        <button class="btn primary" :disabled="syncing || busy" @click="doSync">{{ syncing ? '同步中…' : '同步刷新' }}</button>
         <button class="btn" :disabled="busy" @click="doRecheck">{{ busy ? '解析中…' : '重新解析直连地址' }}</button>
         <button class="btn" @click="openHealth">health 校验</button>
         <button class="btn" @click="doUnpair">清除本机授权</button>

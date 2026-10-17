@@ -1,0 +1,151 @@
+// 同步协议冒烟测试（本地起服务后运行）：
+//   node scripts/sync_smoke_test.mjs [baseUrl]
+//
+// 覆盖 2026-10-17 审计修复的关键语义，防止回归：
+//   ① 推送回传权威 rev（客户端据此校准，避免之后每次推送都误判 conflict）
+//   ② (id, rev) 幂等去重 → ignored 且 rev 仍为服务端真值
+//   ③ 过期 rev 推送 → conflict + 服务端版本副本
+//   ④ 删除为 tombstone，增量里 upsert 携带 deleted 态（防"复活"）
+//   ⑤ maxSeq 广播 + 游标超前可被客户端识别（服务端数据回滚场景）
+//   ⑥ 设置乐观锁 if_rev：不匹配 409 + 服务端现值，匹配则成功
+//
+// 依赖：先以 dev 模式跑起来，例如
+//   DEVICE_PORT=39232 DEV_PORT=8099 DATA_DIR=<tmp> SOCKET_PATH= ./kg.exe
+import { strict as assert } from 'node:assert'
+
+const BASE = (process.argv[2] || 'http://127.0.0.1:8099').replace(/\/+$/, '')
+let passed = 0
+const fail = (msg, extra) => { console.error('❌', msg, extra ?? ''); process.exitCode = 1 }
+const ok = (msg) => { passed++; console.log('✅', msg) }
+
+async function jreq(path, opts = {}) {
+  const res = await fetch(BASE + path, {
+    ...opts,
+    headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+  })
+  const text = await res.text()
+  let data = null
+  try { data = JSON.parse(text) } catch { /* keep null */ }
+  if (data === null) {
+    console.error('  ↳ 非 JSON 响应', res.status, path, text.slice(0, 200))
+  }
+  return { status: res.status, data, text }
+}
+
+// ---- 配对拿令牌（Web/插件同一通道）----
+const start = await jreq('/api/pair/start', { method: 'POST' })
+assert.equal(start.status, 200, 'pair/start 应成功')
+const pair = await jreq('/api/pair', {
+  method: 'POST',
+  body: JSON.stringify({ code: start.data.code, name: 'smoke' }),
+})
+assert.equal(pair.status, 200, 'pair 兑换应成功')
+const TOKEN = pair.data.token
+const H = { Authorization: 'Bearer ' + TOKEN }
+ok(`配对成功 device=${pair.data.device_id.slice(0, 8)}…`)
+
+// 每轮用全新 id：脚本可对同一个服务反复跑（不必清库）
+const ID = 'smoke-' + Date.now().toString(36)
+const item = (extra = {}) => ({
+  ID: ID, Type: 'link', Title: '冒烟条目', URL: 'http://example.com',
+  LanURL: '', WanURL: '', Icon: '', GroupID: '', Pos: 1, ContainerID: '', Payload: '{}', ...extra,
+})
+
+// ---- ① 首次推送：applied + 回传 rev ----
+let r = await jreq('/api/changes', {
+  method: 'POST', headers: H,
+  body: JSON.stringify({ changes: [{ id: ID, op: 'upsert', rev: 1, updated_at: new Date().toISOString(), origin: 'smoke', item: item() }] }),
+})
+assert.equal(r.status, 200)
+assert.equal(r.data.results[0].status, 'applied')
+assert.equal(r.data.results[0].rev, 1, '首次推送 rev 应为 1')
+ok('① 推送 applied，服务端回传 rev=1')
+
+// ---- ② 网络重试：同 id + 同 rev + 同内容 → 幂等 ignored，且仍回传真值 rev ----
+r = await jreq('/api/changes', {
+  method: 'POST', headers: H,
+  body: JSON.stringify({ changes: [{ id: ID, op: 'upsert', rev: 1, updated_at: new Date().toISOString(), origin: 'smoke', item: item() }] }),
+})
+assert.equal(r.data.results[0].status, 'ignored', '同 (id,rev,内容) 应幂等忽略')
+assert.equal(r.data.results[0].rev, 1, 'ignored 也要回传权威 rev')
+ok('② 重复提交幂等 ignored（不产生重复 op_log），rev 仍为 1')
+
+// ---- ③ 服务端抬升后的 rev：客户端必须能采用 ----
+r = await jreq('/api/changes', {
+  method: 'POST', headers: H,
+  body: JSON.stringify({ changes: [{ id: ID, op: 'upsert', rev: 5, updated_at: new Date().toISOString(), origin: 'smoke', item: item({ Title: '版本5' }) }] }),
+})
+assert.equal(r.data.results[0].status, 'applied')
+assert.equal(r.data.results[0].rev, 5, 'rev=5 应被采用')
+ok('③ 推送 rev=5 被采用，服务端回传 rev=5')
+
+// ---- ③b 客户端版本号回退（重装插件/换设备）后重推同号 rev ----
+// 必须是 conflict 而不是 ignored：否则这次编辑会被静默丢弃（用户"改了却没反应"）
+r = await jreq('/api/changes', {
+  method: 'POST', headers: H,
+  body: JSON.stringify({ changes: [{ id: ID, op: 'upsert', rev: 5, updated_at: new Date().toISOString(), origin: 'other-dev', item: item({ Title: '同号不同来源' }) }] }),
+})
+assert.equal(r.data.results[0].status, 'conflict', '同 rev 但来源不同不应被当成重试忽略')
+assert.equal(r.data.results[0].rev, 5)
+ok('③b 同 rev 的不同来源推送判 conflict（不再被 (id,rev) 去重静默吞掉）')
+
+// ---- ④ 过期 rev → conflict + 服务端版本副本 ----
+r = await jreq('/api/changes', {
+  method: 'POST', headers: H,
+  body: JSON.stringify({ changes: [{ id: ID, op: 'upsert', rev: 3, updated_at: new Date().toISOString(), origin: 'smoke', item: item({ Title: '过期版本' }) }] }),
+})
+assert.equal(r.data.results[0].status, 'conflict', '过期 rev 应判冲突')
+assert.equal(r.data.results[0].rev, 5, '冲突结果应回传服务端当前 rev')
+assert.ok(r.data.results[0].conflict && r.data.results[0].conflict.Title === '版本5', '冲突应带回服务端版本副本')
+ok('④ 过期推送判 conflict，并带回服务端版本副本（rev=5）')
+
+// ---- ⑤ 删除 → tombstone；增量 upsert 必须携带 deleted ----
+r = await jreq('/api/changes', {
+  method: 'POST', headers: H,
+  body: JSON.stringify({ changes: [{ id: ID, op: 'delete', rev: 6, updated_at: new Date().toISOString(), origin: 'smoke' }] }),
+})
+assert.equal(r.data.results[0].status, 'applied')
+assert.equal(r.data.results[0].rev, 6)
+
+// 同一 rev 换操作类型（delete 已占用 rev=6，再来 upsert rev=6）→ conflict，不是 ignored
+r = await jreq('/api/changes', {
+  method: 'POST', headers: H,
+  body: JSON.stringify({ changes: [{ id: ID, op: 'upsert', rev: 6, updated_at: new Date().toISOString(), origin: 'smoke', item: item({ Title: '复活尝试' }) }] }),
+})
+assert.equal(r.data.results[0].status, 'conflict', 'delete/upsert 同 rev 相冲应判冲突（不得静默吞掉）')
+assert.equal(r.data.results[0].conflict.Deleted, 1, '冲突副本应带出服务端删除态')
+ok('⑤b 同 rev 的 upsert 与 delete 相冲 → conflict（客户端据此以服务端为准）')
+
+const pull = await jreq('/api/changes?cursor=0&limit=200', { headers: H })
+assert.equal(pull.status, 200)
+const del = pull.data.changes.find((c) => c.op === 'delete' && c.id === ID)
+assert.ok(del, '增量里应有 delete')
+const ups = pull.data.changes.find((c) => c.op === 'upsert' && c.id === ID)
+assert.ok(ups && ups.item, '增量里应有 upsert 且携带完整条目')
+// change.item 走 Go 字段名（与插件/Web 客户端读取的字段名一致，见 db.go itemRow 的 json tag）
+assert.equal(ups.item.Deleted, 1, '该 id 当前是 tombstone，upsert 的 item.Deleted 必须为 1（防客户端复活）')
+assert.ok(typeof pull.data.maxSeq === 'number' && pull.data.maxSeq >= del.seq, '响应应带 maxSeq')
+ok('⑤ 删除为 tombstone；增量 upsert 携带 Deleted=1；响应带 maxSeq')
+
+// ---- ⑥ 游标超前：服务端数据回滚场景可被识别 ----
+const ahead = await jreq(`/api/changes?cursor=${pull.data.maxSeq + 100}&limit=200`, { headers: H })
+assert.equal(ahead.data.changes.length, 0, '超前后不应有增量')
+assert.equal(ahead.data.hasMore, false)
+assert.ok(ahead.data.maxSeq < pull.data.maxSeq + 100, 'maxSeq 小于游标 → 客户端可识别回滚并重置')
+ok('⑥ 游标超前时返回空增量 + maxSeq < cursor（客户端据此重置补拉）')
+
+// ---- ⑦ 设置乐观锁 ----
+let s = await jreq('/api/settings?key=smoke.key', { headers: H })
+assert.equal(s.data.rev, 0, '不存在的设置 rev=0')
+s = await jreq('/api/settings', { method: 'PUT', headers: H, body: JSON.stringify({ key: 'smoke.key', value: 'v1' }) })
+assert.equal(s.status, 200)
+assert.equal(s.data.rev, 1, '首次写入 rev=1')
+s = await jreq('/api/settings', { method: 'PUT', headers: H, body: JSON.stringify({ key: 'smoke.key', value: 'v2', if_rev: 99 }) })
+assert.equal(s.status, 409, 'if_rev 不匹配应 409')
+assert.equal(s.data.current.value, 'v1', '409 应带回服务端现值')
+s = await jreq('/api/settings', { method: 'PUT', headers: H, body: JSON.stringify({ key: 'smoke.key', value: 'v2', if_rev: 1 }) })
+assert.equal(s.status, 200)
+assert.equal(s.data.rev, 2, 'if_rev 匹配应写入并返回新 rev')
+ok('⑦ 设置乐观锁：不匹配 409 + 现值，匹配则写入并回传新 rev')
+
+console.log(`\n同步协议冒烟测试：${passed} 项全部通过`)

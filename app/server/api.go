@@ -4,6 +4,7 @@ package main
 // 路由全部位于 gatewayPrefix 之下（main.go 已做前缀归一化），因此这里无需关心 /app/kwinkguide。
 
 import (
+	"errors"
 	"net"
 	"net/http"
 	"strconv"
@@ -106,14 +107,21 @@ func handleChangesGet(store *Store) gin.HandlerFunc {
 				limit = n
 			}
 		}
-		changes, next, hasMore, err := store.GetChanges(owner, cursor, limit)
+		changes, next, hasMore, maxSeq, err := store.GetChanges(owner, cursor, limit)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
+		// 设备游标埋点：tombstone 回收的依据（所有设备都同步过才可清理）
+		if deviceID, _ := c.Get("device_id"); deviceID != nil {
+			if id, ok := deviceID.(string); ok {
+				store.TouchDeviceCursor(id, next)
+			}
+		}
 		c.JSON(http.StatusOK, gin.H{
 			"changes":    changes,
 			"nextCursor": next,
+			"maxSeq":     maxSeq,
 			"serverTime": time.Now().UTC().Format(time.RFC3339Nano),
 			"hasMore":    hasMore,
 		})
@@ -145,6 +153,12 @@ func handleChangesPost(store *Store) gin.HandlerFunc {
 
 // ---- 设置 ----
 
+type settingBody struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+	IfRev int    `json:"if_rev,omitempty"` // 乐观并发校验：>0 时必须等于当前版本，否则 409
+}
+
 func handleSettingsGet(store *Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		owner := ownerOf(c)
@@ -153,18 +167,13 @@ func handleSettingsGet(store *Store) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "key required"})
 			return
 		}
-		v, err := store.GetSetting(owner, key)
+		v, rev, err := store.GetSetting(owner, key)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"key": key, "value": v})
+		c.JSON(http.StatusOK, gin.H{"key": key, "value": v, "rev": rev})
 	}
-}
-
-type settingBody struct {
-	Key   string `json:"key"`
-	Value string `json:"value"`
 }
 
 func handleSettingsPut(store *Store) gin.HandlerFunc {
@@ -175,11 +184,24 @@ func handleSettingsPut(store *Store) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "key required"})
 			return
 		}
-		if err := store.SetSetting(owner, body.Key, body.Value); err != nil {
+		newRev, err := store.SetSetting(owner, body.Key, body.Value, body.IfRev)
+		if errors.Is(err, ErrSettingConflict) {
+			// 并发改同一设置：回 409 + 服务端现值，客户端重读后自行决定（不静默覆盖）
+			cur, curRev, _ := store.GetSetting(owner, body.Key)
+			c.JSON(http.StatusConflict, gin.H{
+				"error":   "setting_conflict",
+				"message": "该设置已被其他端修改，请基于最新值重试",
+				"current": gin.H{"value": cur, "rev": curRev},
+			})
+			return
+		}
+		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"ok": true})
+		// 实时广播：设置也是同步数据（分类/纪念日/壁纸等），Web 改完插件要立刻知道
+		hub.publish(owner, gin.H{"type": "change", "scope": "settings", "key": body.Key})
+		c.JSON(http.StatusOK, gin.H{"ok": true, "rev": newRev})
 	}
 }
 
@@ -197,7 +219,10 @@ func handleListItems(store *Store) gin.HandlerFunc {
 		for _, it := range items {
 			out = append(out, MarshalItem(it))
 		}
-		c.JSON(http.StatusOK, gin.H{"items": out})
+		// max_seq 供客户端在"全量加载后"初始化增量游标：之后只拉更新的变更，
+		// 不必每次刷新都重放整个 op_log（Web 端增量同步的起点）。
+		maxSeq, _ := store.MaxSeq()
+		c.JSON(http.StatusOK, gin.H{"items": out, "max_seq": maxSeq})
 	}
 }
 
@@ -229,6 +254,8 @@ func handleContainerAdopt(store *Store, sock string) gin.HandlerFunc {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
+		// 服务端自身写库也要广播：否则插件要等下一次轮询才知道容器被收录
+		hub.publish(owner, gin.H{"type": "change", "scope": "items", "id": itemID})
 		c.JSON(http.StatusOK, gin.H{"id": itemID, "status": "adopted", "url": url})
 	}
 }

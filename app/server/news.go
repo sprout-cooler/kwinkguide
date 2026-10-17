@@ -95,7 +95,7 @@ func handleNews(store *Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		source := c.Query("source")
 		if source == "" {
-			if v, _ := store.GetSetting(ownerOf(c), "news.source"); v != "" {
+			if v, _, _ := store.GetSetting(ownerOf(c), "news.source"); v != "" {
 				source = v
 			} else {
 				source = "sina"

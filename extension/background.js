@@ -35,11 +35,18 @@ chrome.alarms.onAlarm.addListener((a) => {
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || !msg.type) return false
 
-  if (msg.type === 'sync') {
+  if (msg.type === 'sync' || msg.type === 'kw-sync-refresh') {
     syncNow()
       .then((r) => sendResponse({ ok: true, result: r }))
       .catch((e) => sendResponse({ ok: false, error: String(e && e.message || e) }))
     return true // 异步 sendResponse
+  }
+
+  // 授权/重新解析成功后重启实时通道：换令牌、换直连地址后旧连接要立刻作废重连
+  if (msg.type === 'kw-realtime-start') {
+    try { startRealtime() } catch { /* ignore */ }
+    sendResponse({ ok: true })
+    return true
   }
 
   if (msg.type === 'kw-groups') {

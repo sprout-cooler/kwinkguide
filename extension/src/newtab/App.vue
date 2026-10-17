@@ -4,6 +4,7 @@ import { ref, computed, reactive, onMounted, onBeforeUnmount } from 'vue'
 import * as db from '../shared/db.js'
 import {
   localUpsert, localDelete, syncNow, getConfig, isConfigured,
+  describeSyncResult,
   loadGroups, loadMemorials, getSetting,
 } from '../shared/sync.js'
 import Sidebar from './components/Sidebar.vue'
@@ -18,6 +19,7 @@ const newsSource = ref('sina')
 const weatherEnabled = ref(false)
 const weatherCity = ref('北京')
 const unpaired = ref(false)
+const syncing = ref(false)
 const toast = ref('')
 const editing = ref(null)
 const brokenIcons = reactive(new Set())
@@ -176,6 +178,25 @@ async function save() {
 }
 function openOptions() { chrome.runtime.openOptionsPage() }
 
+// ---- 手动同步刷新（与 Web 端/插件设置页同一套措辞与状态）----
+// syncNow 内部单飞：连点/与后台轮询并发都不会发起第二次请求；12s 超时后报错可重试。
+async function doSync() {
+  if (syncing.value) return
+  if (!(await isConfigured())) { showToast('尚未连接 NAS，请先在扩展设置里授权'); return }
+  syncing.value = true
+  try {
+    const r = await syncNow()
+    await Promise.all([loadItems(), loadSettings()])
+    const c = await getConfig()
+    lastSync.value = c.lastSync
+    showToast(describeSyncResult(r))
+  } catch (e) {
+    showToast('同步失败：' + (e.message || String(e)))
+  } finally {
+    syncing.value = false
+  }
+}
+
 function hue(str) {
   let h = 0
   for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) >>> 0
@@ -219,6 +240,7 @@ onBeforeUnmount(() => clearInterval(clockTimer))
             <div class="clock-time">{{ timeText }}</div>
             <div class="clock-date">{{ dateText }}</div>
           </div>
+          <button class="ghost-btn" :disabled="syncing" @click="doSync">{{ syncing ? '同步中…' : '同步刷新' }}</button>
           <button class="ghost-btn" @click="openOptions">设置</button>
         </div>
       </header>

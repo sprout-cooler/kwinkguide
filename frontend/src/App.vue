@@ -12,6 +12,11 @@ import WidgetRow from './components/WidgetRow.vue'
 import SettingsPage from './components/SettingsPage.vue'
 import ItemModal from './components/ItemModal.vue'
 import DockerPanel from './components/DockerPanel.vue'
+import {
+  pullChanges, syncRefresh, describeSyncResult,
+  setChangeApplier, initCursorFrom,
+} from './sync.js'
+import { setConflictRefresh } from './api.js'
 
 // ---- 状态 ----
 const items = ref([])
@@ -23,6 +28,7 @@ const newsSource = ref('sina')
 const weatherEnabled = ref(false)
 const weatherCity = ref('北京')
 const loading = ref(true)
+const syncing = ref(false)
 const toast = ref('')
 const editing = ref(null)
 const showDocker = ref(false)
@@ -70,6 +76,62 @@ function showToast(msg) {
 async function loadItems() {
   const data = await api.items()
   items.value = data.items || []
+  // 全量加载后把增量游标推到服务端当前 seq：之后只拉更新的变更，不重放整个 op_log
+  initCursorFrom(data.max_seq)
+}
+
+// ---- 增量同步：把一条 op_log change 应用到本地列表（含 tombstone）----
+// ⚠️ 字段名有两套，别混：change.item 走 Go 字段名（ID/LanURL/Deleted…），
+//    /api/items 全量走 MarshalItem 的小写蛇形（id/lan_url/deleted…）。
+// ⚠️ 必须按 Deleted 判定 tombstone：该 id 当前已删除时要从列表移除，
+//    否则已删除的条目会在 Web 端"复活"，用户还能拿陈旧 rev 把它写回服务端。
+function applyChange(c) {
+  const idx = items.value.findIndex((i) => i.id === c.id)
+  if (c.op === 'delete') {
+    if (idx >= 0) items.value.splice(idx, 1)
+    return
+  }
+  const it = c.item
+  if (!it) return
+  if (it.Deleted) {
+    if (idx >= 0) items.value.splice(idx, 1)
+    return
+  }
+  let payload = it.Payload
+  if (typeof payload === 'string') {
+    try { payload = JSON.parse(payload) } catch { payload = {} }
+  }
+  const row = {
+    id: it.ID, type: it.Type || 'link', title: it.Title || '', url: it.URL || '',
+    lan_url: it.LanURL || '', wan_url: it.WanURL || '', icon: it.Icon || '',
+    group_id: it.GroupID || '', pos: it.Pos || 0, container_id: it.ContainerID || '',
+    payload: payload || {}, rev: it.Rev || c.rev || 0, updated_at: it.UpdatedAt || c.updated_at || '',
+    origin: it.Origin || '',
+  }
+  if (idx >= 0) items.value[idx] = row
+  else items.value.push(row)
+}
+setChangeApplier(applyChange)
+
+// 推送撞冲突时：先拉一次增量，再把该 id 的最新条目交还给 api.js 重试
+setConflictRefresh(async (id) => {
+  await pullChanges()
+  return items.value.find((i) => i.id === id)
+})
+
+// ---- 手动「同步刷新」（与插件端同一套措辞/状态）----
+async function doSync() {
+  if (syncing.value) return // 防重复点击
+  syncing.value = true
+  try {
+    const r = await syncRefresh()
+    await loadSettings().catch(() => {})
+    showToast(describeSyncResult(r))
+  } catch (e) {
+    showToast('同步失败：' + (e.message || String(e)))
+  } finally {
+    syncing.value = false
+  }
 }
 async function loadSettings() {
   groups.value = await loadGroups()
@@ -304,8 +366,13 @@ function wsConnect() {
   wsConn.onmessage = (e) => {
     try {
       const d = JSON.parse(e.data)
+      // 服务端广播"有变更"（条目推送 / 设置写入 / 容器收录）：按游标拉增量，
+      // 不重载整页。⚠️ 早期版本这里调用未定义的 syncNow()，ReferenceError 被
+      // catch 静默吞掉 → Web 端实时通道等于不存在。
       if (d && d.type === 'change') {
-        syncNow().then(() => Promise.all([loadItems(), loadSettings()])).catch(() => {})
+        pullChanges()
+          .then(() => loadSettings().catch(() => {}))
+          .catch(() => {})
       }
     } catch { /* ignore */ }
   }
@@ -320,6 +387,9 @@ onMounted(async () => {
     auth.value = getAuth()
     api.health().then((h) => { if (h && h.version) appVersion.value = h.version }).catch(() => {})
     await Promise.all([loadItems(), loadSettings()])
+    // 实时通道：必须在 ensureAuth 之后启动（wsUrl 需要设备令牌）。
+    // ⚠️ 早期版本漏了这行调用 → Web 端 WS 从未连接，服务端广播永远送不到。
+    wsConnect()
   } catch (e) {
     showToast('初始化失败：' + e.message)
   } finally {
@@ -369,6 +439,7 @@ onBeforeUnmount(() => {
             <div class="clock-time">{{ timeText }}</div>
             <div class="clock-date">{{ dateText }}</div>
           </div>
+          <button class="ghost-btn" :disabled="syncing" @click="doSync">{{ syncing ? '同步中…' : '同步刷新' }}</button>
           <button class="ghost-btn" @click="showDocker = true">容器</button>
           <button class="ghost-btn" @click="showSettings = true">设置</button>
         </div>

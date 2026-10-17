@@ -77,17 +77,17 @@ func sourceMiddleware(source string) gin.HandlerFunc {
 func registerAPI(r *gin.Engine, cfg config, store *Store) {
 	api := r.Group("/api")
 	{
-			api.GET("/health", func(c *gin.Context) {
-				c.JSON(http.StatusOK, gin.H{
-					"status":  "ok",
-					"service": serviceName,
-					"version": appVersion(),
-					// 实际绑定的设备直连端口（换埠后为真实值）：插件据此自愈，
-					// 不必假设固定端口，也不必全端口扫描。
-					"device_port":  actualDevicePort(),
-					"device_base":  deviceBase(c.Request.Host, actualDevicePort()),
-				})
+		api.GET("/health", func(c *gin.Context) {
+			c.JSON(http.StatusOK, gin.H{
+				"status":  "ok",
+				"service": serviceName,
+				"version": appVersion(),
+				// 实际绑定的设备直连端口（换埠后为真实值）：插件据此自愈，
+				// 不必假设固定端口，也不必全端口扫描。
+				"device_port": actualDevicePort(),
+				"device_base": deviceBase(c.Request.Host, actualDevicePort()),
 			})
+		})
 		// 公开：配对流程不需要令牌（设备端口上也可用，供插件直连引导）
 		api.POST("/pair/start", handlePairStart(store))
 		api.POST("/pair", handlePairRedeem(store))
@@ -259,6 +259,10 @@ func main() {
 	store := newStore(db)
 
 	gin.SetMode(gin.ReleaseMode)
+
+	// 启动配置快照：前缀/端口/目录一旦配错，从容器日志一眼可辨（真机排障常用）
+	log.Printf("config: gateway_prefix=%q socket=%q device_port=%q data=%q static=%q docker_sock=%q",
+		cfg.GatewayPrefix, cfg.SocketPath, cfg.DevicePort, cfg.DataDir, cfg.StaticDir, cfg.DockerSock)
 
 	// 网关引擎（unix socket / dev TCP）：Web UI + 授权 + 全量 API
 	gwEngine := buildGatewayEngine(cfg, store)

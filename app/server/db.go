@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -28,25 +29,30 @@ import (
 const ownerLocal = "local"
 
 // itemRow 映射 items 表一行。
+//
+// ⚠️ JSON tag 是**线上协议的一部分**，不要随手改成小写：
+// 变更增量里的 change.item 用的是 Go 字段名（ID / LanURL / Deleted …），
+// 两端客户端（插件 shared/sync.js、Web src/sync.js）都按这套名字读；
+// 而全量接口 /api/items 走 MarshalItem 的小写蛇形。两套形状各司其职，改一处必须改两处。
 type itemRow struct {
-	ID            string
-	OwnerUID      string
-	Type          string
-	Title         string
-	URL           string
-	LanURL        string
-	WanURL        string
-	Icon          string
-	GroupID       string
-	Pos           int
-	ContainerID   string
-	Payload       string
-	Deleted       int
-	Rev           int
-	UpdatedAt     string
-	FieldUpdated  string
-	Origin        string
-	ContentHash   string
+	ID           string `json:"ID"`
+	OwnerUID     string `json:"OwnerUID"`
+	Type         string `json:"Type"`
+	Title        string `json:"Title"`
+	URL          string `json:"URL"`
+	LanURL       string `json:"LanURL"`
+	WanURL       string `json:"WanURL"`
+	Icon         string `json:"Icon"`
+	GroupID      string `json:"GroupID"`
+	Pos          int    `json:"Pos"`
+	ContainerID  string `json:"ContainerID"`
+	Payload      string `json:"Payload"`
+	Deleted      int    `json:"Deleted"`
+	Rev          int    `json:"Rev"`
+	UpdatedAt    string `json:"UpdatedAt"`
+	FieldUpdated string `json:"FieldUpdated"`
+	Origin       string `json:"Origin"`
+	ContentHash  string `json:"ContentHash"`
 }
 
 // change 是增量同步的最小单元（op_log 一行 + 必要时携带完整 item）。
@@ -104,6 +110,8 @@ CREATE TABLE IF NOT EXISTS op_log (
 );
 CREATE INDEX IF NOT EXISTS idx_oplog_seq ON op_log(seq);
 CREATE INDEX IF NOT EXISTS idx_oplog_id  ON op_log(id, rev);
+-- 按 owner + seq 的增量拉取索引（游标推进时避免全表扫 seq）
+CREATE INDEX IF NOT EXISTS idx_oplog_owner_seq ON op_log(owner_uid, seq);
 
 CREATE TABLE IF NOT EXISTS settings (
   owner_uid   TEXT NOT NULL,
@@ -183,15 +191,17 @@ func (s *Store) upsertItem(tx *sql.Tx, owner, id, typ, title, url, lanURL, wanUR
 		newRev = curRev + 1
 	}
 	_, err := tx.Exec(`
-		INSERT INTO items (id, owner_uid, type, title, url, lan_url, wan_url, icon, group_id, pos, container_id, payload, deleted, rev, updated_at, origin)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?)
+		INSERT INTO items (id, owner_uid, type, title, url, lan_url, wan_url, icon, group_id, pos, container_id, payload, deleted, rev, updated_at, origin, content_hash)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET
 			owner_uid=excluded.owner_uid, type=excluded.type, title=excluded.title,
 			url=excluded.url, lan_url=excluded.lan_url, wan_url=excluded.wan_url,
 			icon=excluded.icon, group_id=excluded.group_id, pos=excluded.pos,
 			container_id=excluded.container_id, payload=excluded.payload,
-			deleted=0, rev=excluded.rev, updated_at=excluded.updated_at, origin=excluded.origin
-	`, id, owner, typ, title, url, lanURL, wanURL, icon, groupID, pos, containerID, payload, newRev, updatedAt, origin)
+			deleted=0, rev=excluded.rev, updated_at=excluded.updated_at, origin=excluded.origin,
+			content_hash=excluded.content_hash
+	`, id, owner, typ, title, url, lanURL, wanURL, icon, groupID, pos, containerID, payload, newRev, updatedAt, origin,
+		itemContentHash(typ, title, url, lanURL, wanURL, icon, groupID, pos, containerID))
 	if err != nil {
 		return 0, err
 	}
@@ -202,8 +212,8 @@ func (s *Store) upsertItem(tx *sql.Tx, owner, id, typ, title, url, lanURL, wanUR
 	return newRev, nil
 }
 
-// softDelete 软删一条条目并追加 op_log。
-func (s *Store) softDelete(tx *sql.Tx, owner, id string, rev int, updatedAt, origin string) error {
+// softDelete 软删一条条目并追加 op_log，返回最终 rev。
+func (s *Store) softDelete(tx *sql.Tx, owner, id string, rev int, updatedAt, origin string) (int, error) {
 	if updatedAt == "" {
 		updatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	}
@@ -215,41 +225,50 @@ func (s *Store) softDelete(tx *sql.Tx, owner, id string, rev int, updatedAt, ori
 	}
 	if _, err := tx.Exec("UPDATE items SET deleted=1, rev=?, updated_at=?, origin=? WHERE id=? AND owner_uid=?",
 		newRev, updatedAt, origin, id, owner); err != nil {
-		return err
+		return 0, err
 	}
-	_, err := tx.Exec("INSERT INTO op_log (id, op, rev, updated_at, origin, owner_uid) VALUES (?, 'delete', ?, ?, ?, ?)",
-		id, newRev, updatedAt, origin, owner)
-	return err
+	if _, err := tx.Exec("INSERT INTO op_log (id, op, rev, updated_at, origin, owner_uid) VALUES (?, 'delete', ?, ?, ?, ?)",
+		id, newRev, updatedAt, origin, owner); err != nil {
+		return 0, err
+	}
+	return newRev, nil
 }
 
-// alreadyApplied 用 (id, rev) 去重，避免重试产生重复 op_log。
-func (s *Store) alreadyApplied(tx *sql.Tx, id string, rev int) (bool, error) {
-	var n int
-	err := tx.QueryRow("SELECT COUNT(*) FROM op_log WHERE id=? AND rev=?", id, rev).Scan(&n)
-	return n > 0, err
+// MaxSeq 返回 op_log 当前最大 seq（全局单调，用于客户端初始化/校准游标）。
+// 客户端发现自己的 cursor 大于它 → 说明服务端数据被重建/回滚，必须重置游标补拉。
+func (s *Store) MaxSeq() (int64, error) {
+	var n int64
+	err := s.db.QueryRow("SELECT COALESCE(MAX(seq),0) FROM op_log").Scan(&n)
+	return n, err
 }
 
 // GetChanges 按 seq 游标拉取增量（核心同步读取路径）。
-func (s *Store) GetChanges(owner string, cursor int64, limit int) ([]change, int64, bool, error) {
+// 响应附带 max_seq：客户端据此判断"游标是否超前于服务端"（数据重建场景）。
+func (s *Store) GetChanges(owner string, cursor int64, limit int) ([]change, int64, bool, int64, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
+	}
+	maxSeq, err := s.MaxSeq()
+	if err != nil {
+		return nil, cursor, false, 0, err
 	}
 	rows, err := s.db.Query(`
 		SELECT seq, id, op, rev, updated_at, origin, owner_uid
 		FROM op_log WHERE owner_uid=? AND seq>? ORDER BY seq ASC LIMIT ?`,
 		owner, cursor, limit+1)
 	if err != nil {
-		return nil, cursor, false, err
+		return nil, cursor, false, maxSeq, err
 	}
 	defer rows.Close()
 
-	var out []change
+	// 始终初始化为空切片：无增量时序列化成 [] 而不是 null（客户端可以直接 for...of）
+	out := make([]change, 0, limit)
 	next := cursor
 	hasMore := false
 	for rows.Next() {
 		c := change{}
 		if err := rows.Scan(&c.Seq, &c.ID, &c.Op, &c.Rev, &c.UpdatedAt, &c.Origin, &c.OwnerUID); err != nil {
-			return nil, cursor, false, err
+			return nil, cursor, false, maxSeq, err
 		}
 		if len(out) == limit {
 			hasMore = true
@@ -258,14 +277,23 @@ func (s *Store) GetChanges(owner string, cursor int64, limit int) ([]change, int
 		if c.Op == "upsert" {
 			it, err := s.getItem(owner, c.ID)
 			if err != nil {
-				return nil, cursor, false, err
+				return nil, cursor, false, maxSeq, err
 			}
 			c.Item = it
 		}
 		out = append(out, c)
 		next = c.Seq
 	}
-	return out, next, hasMore, nil
+	return out, next, hasMore, maxSeq, nil
+}
+
+// TouchDeviceCursor 记录某设备已同步到的 seq（tombstone 回收的依据：所有设备都过了才可清）。
+func (s *Store) TouchDeviceCursor(deviceID string, cursor int64) {
+	if deviceID == "" || cursor <= 0 {
+		return
+	}
+	_, _ = s.db.Exec("UPDATE devices SET min_cursor=?, last_seen=? WHERE device_id=?",
+		cursor, time.Now().UTC().Format(time.RFC3339), deviceID)
 }
 
 func (s *Store) getItem(owner, id string) (*itemRow, error) {
@@ -284,14 +312,52 @@ func (s *Store) getItem(owner, id string) (*itemRow, error) {
 }
 
 // PushResult 描述单条提交的结果。
+// Rev 是服务端最终采用的版本号（权威值）：客户端必须用它更新本地记账，
+// 否则本地 rev 与服务端漂移 → 之后每次推送都误判 conflict（表现为"改了却同步不上"）。
 type PushResult struct {
-	ID        string `json:"id"`
-	Status    string `json:"status"` // applied / conflict / ignored
-	Conflict  *itemRow `json:"conflict,omitempty"`
+	ID       string   `json:"id"`
+	Status   string   `json:"status"` // applied / conflict / ignored
+	Rev      int      `json:"rev"`
+	Conflict *itemRow `json:"conflict,omitempty"`
+}
+
+// currentRev 读取某条目当前 rev（不存在返回 0）。
+func (s *Store) currentRev(tx *sql.Tx, owner, id string) int {
+	rev, _, _, _ := s.itemState(tx, owner, id)
+	return rev
+}
+
+// itemContentHash 条目内容哈希（幂等判定用：同 rev 且内容一致 = 真正的网络重试）。
+// 只覆盖用户可见字段；删除态不参与（删除是单独一类操作）。
+func itemContentHash(typ, title, url, lanURL, wanURL, icon, groupID string, pos int, containerID string) string {
+	raw := strings.Join([]string{typ, title, url, lanURL, wanURL, icon, groupID, strconv.Itoa(pos), containerID}, "\x00")
+	return sha256Hex(raw)
+}
+
+// itemState 读取条目的 (rev, deleted, content_hash, 是否存在)——
+// 判定推送是"网络重试"还是"过期/撞版本写入"的关键。
+func (s *Store) itemState(tx *sql.Tx, owner, id string) (rev int, deleted int, hash string, exists bool) {
+	err := tx.QueryRow("SELECT rev, deleted, content_hash FROM items WHERE id=? AND owner_uid=?", id, owner).
+		Scan(&rev, &deleted, &hash)
+	if err != nil {
+		return 0, 0, "", false
+	}
+	return rev, deleted, hash, true
 }
 
 // PushChanges 应用客户端提交的增量（核心同步写入路径）。
-// 顺序固定：PULL→MERGE→PUSH 的 PUSH 段；冲突按字段级 LWW 判定，冲突副本保留。
+// 顺序固定：PULL→MERGE→PUSH 的 PUSH 段；冲突按 LWW 判定，冲突副本保留。
+// 每条结果都回传服务端最终 rev，客户端据此校准本地版本号。
+//
+// 幂等判定基于「条目当前状态」而不是 op_log 历史：
+//
+//	rev <  cur → 过期写入 → conflict（带回服务端副本）
+//	rev == cur → 同类型操作视为网络重试 → ignored；不同类型（upsert/delete 相冲）→ conflict
+//	rev >  cur → 正常写入 → applied（newRev = rev，与客户端记账一致）
+//
+// ⚠️ 旧实现用 "op_log 里是否已有 (id,rev)" 判幂等，会把「很早以前的同号 rev」也当重试忽略：
+//
+//	客户端版本号一旦回退（重装插件 / 换设备 / 页面重载丢失 rev），新编辑会被静默丢弃。
 func (s *Store) PushChanges(owner string, incoming []change) ([]PushResult, error) {
 	results := make([]PushResult, 0, len(incoming))
 	for _, c := range incoming {
@@ -300,49 +366,42 @@ func (s *Store) PushChanges(owner string, incoming []change) ([]PushResult, erro
 		if err != nil {
 			return nil, err
 		}
-		applied, aerr := s.alreadyApplied(tx, c.ID, c.Rev)
-		if aerr != nil {
-			tx.Rollback()
-			return nil, aerr
-		}
-		if applied {
-			res.Status = "ignored"
+		curRev, deleted, curHash, exists := s.itemState(tx, owner, c.ID)
+
+		// 幂等 / 过期 / 撞版本 判定
+		if exists && c.Rev <= curRev {
+			retryLike := false
+			if c.Rev == curRev {
+				if c.Op == "delete" {
+					retryLike = deleted == 1
+				} else if in := c.Item; in != nil && deleted == 0 {
+					// 同 rev 且内容一致 → 真正的网络重试；
+					// 同 rev 但内容不同 → 两端撞版本，必须判 conflict（不能静默丢写）
+					retryLike = itemContentHash(in.Type, in.Title, in.URL, in.LanURL, in.WanURL,
+						in.Icon, in.GroupID, in.Pos, in.ContainerID) == curHash
+				}
+			}
+			if retryLike {
+				res.Status, res.Rev = "ignored", curRev
+			} else {
+				res.Status, res.Rev = "conflict", curRev
+				if it, e := s.getItem(owner, c.ID); e == nil {
+					res.Conflict = it
+				}
+			}
 			tx.Commit()
 			results = append(results, res)
 			continue
 		}
 
-		// 取当前服务端 rev 作为冲突判定基线
-		var curRev int
-		_ = tx.QueryRow("SELECT rev FROM items WHERE id=? AND owner_uid=?", c.ID, owner).Scan(&curRev)
-
 		if c.Op == "delete" {
-			// 若服务端已被别人改过（rev 更大），本次删除视为过期 → 冲突（保留数据）
-			if curRev > c.Rev {
-				res.Status = "conflict"
-				if it, e := s.getItem(owner, c.ID); e == nil {
-					res.Conflict = it
-				}
-				tx.Commit()
-				results = append(results, res)
-				continue
-			}
-			if err := s.softDelete(tx, owner, c.ID, c.Rev, c.UpdatedAt, c.Origin); err != nil {
+			newRev, derr := s.softDelete(tx, owner, c.ID, c.Rev, c.UpdatedAt, c.Origin)
+			if derr != nil {
 				tx.Rollback()
-				return nil, err
+				return nil, derr
 			}
-			res.Status = "applied"
+			res.Status, res.Rev = "applied", newRev
 		} else { // upsert
-			if curRev > c.Rev {
-				// 服务端有更新版本，本次写入被 LWW 压过 → 冲突副本保留
-				res.Status = "conflict"
-				if it, e := s.getItem(owner, c.ID); e == nil {
-					res.Conflict = it
-				}
-				tx.Commit()
-				results = append(results, res)
-				continue
-			}
 			it := c.Item
 			if it == nil {
 				it = &itemRow{ID: c.ID, OwnerUID: owner, Type: "link", Payload: "{}"}
@@ -353,12 +412,13 @@ func (s *Store) PushChanges(owner string, incoming []change) ([]PushResult, erro
 			if it.Payload == "" {
 				it.Payload = "{}"
 			}
-			if _, err := s.upsertItem(tx, owner, it.ID, it.Type, it.Title, it.URL, it.LanURL, it.WanURL,
-				it.Icon, it.GroupID, it.Pos, it.ContainerID, it.Payload, c.Origin, c.Rev, c.UpdatedAt); err != nil {
+			newRev, uerr := s.upsertItem(tx, owner, it.ID, it.Type, it.Title, it.URL, it.LanURL, it.WanURL,
+				it.Icon, it.GroupID, it.Pos, it.ContainerID, it.Payload, c.Origin, c.Rev, c.UpdatedAt)
+			if uerr != nil {
 				tx.Rollback()
-				return nil, err
+				return nil, uerr
 			}
-			res.Status = "applied"
+			res.Status, res.Rev = "applied", newRev
 		}
 		if err := tx.Commit(); err != nil {
 			return nil, err
@@ -448,25 +508,53 @@ func (s *Store) DeviceOwner(token string) (deviceAuth, bool) {
 
 // ---- 设置 ----
 
-func (s *Store) GetSetting(owner, key string) (string, error) {
+func (s *Store) GetSetting(owner, key string) (string, int, error) {
 	var v string
-	err := s.db.QueryRow("SELECT value FROM settings WHERE owner_uid=? AND key=?", owner, key).Scan(&v)
+	var rev int
+	err := s.db.QueryRow("SELECT value, rev FROM settings WHERE owner_uid=? AND key=?", owner, key).Scan(&v, &rev)
 	if err == sql.ErrNoRows {
-		return "", nil
+		return "", 0, nil
 	}
-	return v, err
+	return v, rev, err
 }
 
-func (s *Store) SetSetting(owner, key, value string) error {
-	now := time.Now().UTC().Format(time.RFC3339)
+// SettingRev 读取某设置当前版本号（不存在返回 0）。
+func (s *Store) SettingRev(owner, key string) (int, error) {
 	var rev int
-	_ = s.db.QueryRow("SELECT rev FROM settings WHERE owner_uid=? AND key=?", owner, key).Scan(&rev)
+	err := s.db.QueryRow("SELECT rev FROM settings WHERE owner_uid=? AND key=?", owner, key).Scan(&rev)
+	if err == sql.ErrNoRows {
+		return 0, nil
+	}
+	return rev, err
+}
+
+// SetSetting 写入设置，返回写入后的版本号。
+// ifRev > 0 时做乐观并发校验：与当前版本不一致返回 ErrSettingConflict（调用方回 409）。
+var ErrSettingConflict = errors.New("setting rev mismatch")
+
+func (s *Store) SetSetting(owner, key, value string, ifRev int) (int, error) {
+	now := time.Now().UTC().Format(time.RFC3339)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var rev int
+	_ = tx.QueryRow("SELECT rev FROM settings WHERE owner_uid=? AND key=?", owner, key).Scan(&rev)
+	if ifRev > 0 && rev > 0 && rev != ifRev {
+		return rev, ErrSettingConflict
+	}
 	newRev := rev + 1
-	_, err := s.db.Exec(`
+	if _, err := tx.Exec(`
 		INSERT INTO settings (owner_uid, key, value, rev, updated_at) VALUES (?,?,?,?,?)
 		ON CONFLICT(owner_uid, key) DO UPDATE SET value=excluded.value, rev=?, updated_at=excluded.updated_at`,
-		owner, key, value, newRev, now, newRev)
-	return err
+		owner, key, value, newRev, now, newRev); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return newRev, nil
 }
 
 // ---- Docker 关联 ----
@@ -533,6 +621,11 @@ func (s *Store) ListItems(owner string) ([]*itemRow, error) {
 	}
 	return out, nil
 }
+
+// MarshalItem 条目直出（Web UI 全量 / 增量 upsert 共用）。
+// ⚠️ 必须带 deleted：客户端对 upsert 一律按"存活"落库，若该 id 当前已是 tombstone
+// （同一页增量里 upsert 在前、delete 在后，或客户端只应用到一半），不下发删除态
+// 就会把已删除的条目在客户端"复活"。
 func MarshalItem(it *itemRow) map[string]interface{} {
 	if it == nil {
 		return nil
@@ -557,6 +650,7 @@ func MarshalItem(it *itemRow) map[string]interface{} {
 		"rev":          it.Rev,
 		"updated_at":   it.UpdatedAt,
 		"origin":       it.Origin,
+		"deleted":      it.Deleted,
 	}
 }
 

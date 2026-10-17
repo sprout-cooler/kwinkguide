@@ -10,6 +10,8 @@ import * as db from './db.js'
 
 export const GATEWAY_PREFIX = '/app/kwinkguide'
 export const DEFAULT_DEVICE_PORT = 39232
+// 单次请求超时：手动同步/轮询共用。超时即失败并提示，不无限等待。
+export const SYNC_TIMEOUT_MS = 12000
 export function nowISO() { return new Date().toISOString() }
 
 export async function getConfig() {
@@ -346,7 +348,23 @@ async function reqOnce(base, path, opts) {
   const headers = { ...(opts.headers || {}) }
   if (auth && auth.token) headers.Authorization = 'Bearer ' + auth.token
   if (opts.body) headers['Content-Type'] = 'application/json'
-  const res = await fetch(base.replace(/\/+$/, '') + path, { ...opts, headers })
+  // 统一请求超时：NAS IP 可达但服务挂起时，不能让同步永远 pending（卡住按钮/SW 回调）
+  const timeout = opts.timeout || SYNC_TIMEOUT_MS
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), timeout)
+  let res
+  try {
+    res = await fetch(base.replace(/\/+$/, '') + path, { ...opts, headers, signal: ctrl.signal })
+  } catch (e) {
+    if (e && e.name === 'AbortError') {
+      const err = new Error(`请求超时（${Math.round(timeout / 1000)}s 内 NAS 无响应）`)
+      err.code = 'TIMEOUT'
+      throw err
+    }
+    throw e
+  } finally {
+    clearTimeout(timer)
+  }
   const text = await res.text()
   let data = null
   try { data = JSON.parse(text) } catch { data = null }
@@ -437,6 +455,7 @@ export async function pullNow() {
   if (!auth) return { skipped: 'unpaired' }
   let { cursor } = await getConfig()
   let applied = 0
+  let resetDone = false
   for (let i = 0; i < 50; i++) {
     const d = await req(`/api/changes?cursor=${cursor}&limit=200`)
     for (const c of d.changes || []) {
@@ -444,30 +463,46 @@ export async function pullNow() {
       if (local && local.dirty) continue // 本地未推送变更优先，随后 pushDirty 处理
       if (c.op === 'upsert' && c.item) {
         const it = c.item
+        // 服务端下发的 item 可能已是 tombstone（同一页里 upsert 在前、delete 在后，
+        // 或上一次同步中断在半路）：必须按 Deleted 落库，否则已删除的条目会在本地复活
         await db.putItem({
           id: it.ID, type: it.Type || 'link', title: it.Title || '', url: it.URL || '',
           lan_url: it.LanURL || '', wan_url: it.WanURL || '', icon: it.Icon || '',
           group_id: it.GroupID || '', pos: it.Pos || 0, container_id: it.ContainerID || '',
-          rev: it.Rev || 0, updated_at: it.UpdatedAt || '', deleted: 0, dirty: 0,
+          rev: it.Rev || c.rev || 0, updated_at: it.UpdatedAt || c.updated_at || '',
+          deleted: it.Deleted ? 1 : 0, dirty: 0,
         })
       } else if (c.op === 'delete') {
-        await db.putItem({ id: c.id, deleted: 1, rev: c.rev || 0, dirty: 0 })
+        await db.putItem({ id: c.id, deleted: 1, rev: c.rev || 0, updated_at: c.updated_at || '', dirty: 0 })
       }
       applied++
     }
     cursor = d.nextCursor
     await chrome.storage.local.set({ cursor })
-    if (!d.hasMore) break
+    if (!d.hasMore) {
+      // 服务端 op_log 被重建/回滚（数据库重置、导入旧备份）→ 游标超前，
+      // 若不校准，之后所有增量都拉不到，表现为"NAS 改了插件没反应"。重置补拉一次。
+      if (!resetDone && typeof d.maxSeq === 'number' && d.maxSeq > 0 && d.maxSeq < cursor) {
+        console.log('[kwinkguide:pull] 服务端数据已回滚(maxSeq=%s < cursor=%s)，重置游标补拉', d.maxSeq, cursor)
+        cursor = 0
+        resetDone = true
+        await chrome.storage.local.set({ cursor })
+        continue
+      }
+      break
+    }
   }
   return { applied }
 }
 
 // ---- 推送：把本地脏行（离线写入/本地修改）推给服务端 ----
+// 服务端对每条结果回传权威 rev：客户端必须采用，否则本地版本号与服务端漂移，
+// 之后每次推送都误判 conflict（表现为"改了却同步不上"）。
 export async function pushDirty() {
   const { auth } = await getConfig()
   if (!auth) return { skipped: 'unpaired' }
   const rows = await db.dirtyRows()
-  if (!rows.length) return { pushed: 0 }
+  if (!rows.length) return { pushed: 0, conflicts: 0, total: 0 }
   const changes = rows.map((it) => {
     const rev = (it.rev || 0) + 1
     if (it.deleted) {
@@ -485,29 +520,83 @@ export async function pushDirty() {
   })
   const { results } = await req('/api/changes', { method: 'POST', body: JSON.stringify({ changes }) })
   let pushed = 0
+  let conflicts = 0
   ;(results || []).forEach((r, i) => {
     const row = rows[i]
+    if (!row) return // 服务端少返回了结果：保守起见保留 dirty，下轮重推
+    const serverRev = typeof r.rev === 'number' && r.rev > 0 ? r.rev : null
     if (r.status === 'applied' || r.status === 'ignored') {
-      db.clearDirty(row.id, (row.rev || 0) + 1)
+      // ignored = 幂等命中（网络重试），同样算成功；rev 采用服务端真值
+      db.clearDirty(row.id, serverRev != null ? serverRev : (row.rev || 0) + 1)
       pushed++
     } else if (r.status === 'conflict') {
-      // 基础版策略：冲突放弃本地、以服务端为准（clearDirty 后下一轮 pull 覆盖）
-      db.clearDirty(row.id)
+      // 冲突：服务端版本胜出，但本地版本必须留证——永不静默丢弃用户的写
+      db.putConflict({ id: row.id, local: row, server: r.conflict || null, at: nowISO() })
+      db.clearDirty(row.id, serverRev != null ? serverRev : (row.rev || 0))
+      conflicts++
     }
   })
-  return { pushed, conflicts: (results || []).filter((r) => r.status === 'conflict').length }
+  return { pushed, conflicts, total: rows.length }
 }
 
-// ---- 完整同步：先推脏行，再拉增量 ----
-export async function syncNow() {
-  let push
-  try { push = await pushDirty() } catch (e) { push = { error: String(e && e.message || e) } }
-  let pull
-  try { pull = await pullNow() } catch (e) { pull = { error: String(e && e.message || e) } }
-  const lastSync = nowISO()
-  await chrome.storage.local.set({ lastSync })
-  return { push, pull, lastSync }
+// ---- 完整同步：先拉增量，再推本地脏行 ----
+// ⚠️ 顺序必须是 PULL → PUSH（开发说明 §5 / skill §4）：先推会把"本地旧 rev 的编辑"
+// 抢先撞上服务端新版本 → 直接 conflict → 本地编辑被丢弃。先拉可让推送基于最新服务端版本竞争。
+// ⚠️ 单飞（single-flight）：同步进行中再次调用复用同一个 Promise——
+//  alarms 轮询、WS 变更广播、本地写入、用户点按钮可能同时触发，并发同步会放大冲突与流量。
+let syncFlight = null
+
+export function syncNow() {
+  if (syncFlight) return syncFlight
+  syncFlight = (async () => {
+    const started = Date.now()
+    let pull = null
+    let push = null
+    let fatal = ''
+    try {
+      pull = await pullNow()
+    } catch (e) {
+      fatal = e && e.message ? e.message : String(e)
+    }
+    if (!fatal) {
+      try {
+        push = await pushDirty()
+      } catch (e) {
+        fatal = e && e.message ? e.message : String(e)
+      }
+    }
+    const lastSync = nowISO()
+    await chrome.storage.local.set({ lastSync })
+    return {
+      ok: !fatal,
+      error: fatal,
+      push: push || { error: fatal },
+      pull: pull || { error: fatal },
+      conflicts: (push && push.conflicts) || 0,
+      ms: Date.now() - started,
+      lastSync,
+    }
+  })()
+  const p = syncFlight
+  return p.finally(() => {
+    if (syncFlight === p) syncFlight = null
+  })
 }
+
+// 同步结果的统一文案：插件（设置页/新标签页）与 Web 端共用同一套措辞，保证两端体验一致。
+export function describeSyncResult(r) {
+  if (!r) return '同步失败：无结果'
+  if (!r.ok) return '同步失败：' + (r.error || '未知错误')
+  const pulled = (r.pull && !r.pull.error && r.pull.applied) || 0
+  const pushed = (r.push && !r.push.error && r.push.pushed) || 0
+  if (!pulled && !pushed) return '已是最新（无变更）'
+  let msg = `已同步：拉取 ${pulled} 条 · 推送 ${pushed} 条`
+  if (r.conflicts) msg += `（${r.conflicts} 条冲突已保留副本，以 NAS 为准）`
+  return msg
+}
+
+// 冲突副本数量（设置页展示"本地版本已保留 N 份"，证明没有静默丢写）
+export async function conflictCount() { return db.conflictCount() }
 
 // ---- 设置（跨端同步，与 Web 端共用 settings 表） ----
 export async function getSetting(key, fallback = '') {
@@ -518,11 +607,26 @@ export async function getSetting(key, fallback = '') {
     return fallback
   }
 }
+// 设置写入带乐观并发校验：先读当前 rev，再带 if_rev 提交。
+// 两端同时改同一设置（分类/纪念日/壁纸…）时，后写方会拿到 409 + 服务端现值，
+// 基于最新值重试一次——把"静默覆盖"变成"可见的一次重试"。
 export async function setSetting(key, value) {
-  return req(`/api/settings?key=${encodeURIComponent(key)}`, {
+  const q = `?key=${encodeURIComponent(key)}`
+  const put = (rev) => req(`/api/settings${q}`, {
     method: 'PUT',
-    body: JSON.stringify({ key, value }),
+    body: JSON.stringify({ key, value, if_rev: rev }),
   })
+  const cur = await req(`/api/settings${q}`)
+  try {
+    return await put(cur.rev || 0)
+  } catch (e) {
+    if (e && e.status === 409) {
+      console.warn('[kwinkguide:settings] %s 已被其他端修改，基于最新值重试', key)
+      const latest = await req(`/api/settings${q}`)
+      return await put(latest.rev || 0)
+    }
+    throw e
+  }
 }
 
 // ---- 分类（nav.groups: [{id,name,icon}]）----
