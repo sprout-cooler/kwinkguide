@@ -9,6 +9,7 @@ package main
 //  2. **缓存**：30s 一次。导航页可能同时开多个端，30s 足够新鲜又不会把 /proc 读爆。
 
 import (
+	"math"
 	"net/http"
 	"os"
 	"strconv"
@@ -133,7 +134,9 @@ func clampPct(v float64) float64 {
 	if v > 100 {
 		return 100
 	}
-	return v
+	// 收敛到 1 位小数：CPU 用两次 /proc/stat 相减会得到 22.78350515463997 这类长小数，
+	// 直传给前端既无意义又会把卡片撑破（前端也做了同样收敛，双保险）。
+	return math.Round(v*10) / 10
 }
 
 // readCPUStat 解析 /proc/stat 的 cpu 汇总行。

@@ -4,6 +4,7 @@
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { api } from '../api.js'
 import { memorialDays, loadTodos, saveTodos, loadNotes, saveNotes } from '../settings.js'
+import { fmtPercent, barWidth } from '../scrollPanels.js'
 
 const props = defineProps({
   memorials: { type: Array, default: () => [] },
@@ -106,6 +107,8 @@ const uptimeText = computed(() => {
 onMounted(() => {
   loadSys()
   sysTimer = setInterval(loadSys, 30000)
+  // 标签页从后台回到前台时立刻重取，避免长期挂机后卡片显示的还是半分钟前的值
+  document.addEventListener('visibilitychange', onVisibility)
   loadHotData()
   hotTimer = setInterval(loadHotData, 30 * 60 * 1000)
   loadNews()
@@ -115,7 +118,11 @@ onMounted(() => {
   refreshTodos()
   refreshNotes()
 })
+function onVisibility() {
+  if (document.visibilityState === 'visible') loadSys()
+}
 onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', onVisibility)
   clearInterval(newsTimer)
   clearInterval(weatherTimer)
   if (noteSaveTimer) clearTimeout(noteSaveTimer)
@@ -243,7 +250,7 @@ function onNoteInput() {
       <div class="t-add">
         <input v-model="newTodo" type="text" placeholder="添加待办，回车确认" @keydown.enter="addTodo" />
       </div>
-      <ul class="t-list">
+      <ul class="t-list" data-scroll-panel>
         <li v-for="t in todos" :key="t.id" :class="{ done: t.done }">
           <label class="t-check"><input type="checkbox" :checked="t.done" @change="toggleTodo(t)" /></label>
           <span class="t-text">{{ t.text }}</span>
@@ -269,14 +276,14 @@ function onNoteInput() {
       <div v-if="sysErr" class="t-empty">{{ sysErr }}</div>
       <div v-else class="s-grid">
         <div class="s-cell">
-          <div class="s-val">{{ sys.cpuPercent }}%</div>
+          <div class="s-val">{{ fmtPercent(sys.cpuPercent) }}</div>
           <div class="s-label">CPU</div>
-          <div class="s-bar"><i :style="{ width: sys.cpuPercent + '%' }"></i></div>
+          <div class="s-bar"><i :style="{ width: barWidth(sys.cpuPercent) }"></i></div>
         </div>
         <div class="s-cell">
-          <div class="s-val">{{ sys.memPercent }}%</div>
+          <div class="s-val">{{ fmtPercent(sys.memPercent) }}</div>
           <div class="s-label">内存 {{ sys.memUsedMb }}/{{ sys.memTotalMb }} MB</div>
-          <div class="s-bar"><i :style="{ width: sys.memPercent + '%' }"></i></div>
+          <div class="s-bar"><i :style="{ width: barWidth(sys.memPercent) }"></i></div>
         </div>
         <div class="s-cell">
           <div class="s-val">{{ sys.load1 }}</div>
@@ -298,7 +305,7 @@ function onNoteInput() {
       </div>
       <div v-if="hotErr" class="t-empty">{{ hotErr }}</div>
       <div v-else-if="!hotItems.length" class="t-empty">暂无榜单数据</div>
-      <ol v-else class="hot-list">
+      <ol v-else class="hot-list" data-scroll-panel>
         <li v-for="h in hotItems" :key="h.rank">
           <a :href="h.url" target="_blank" rel="noopener">
             <span class="hot-rank" :class="{ top: h.rank <= 3 }">{{ h.rank }}</span>
@@ -400,12 +407,17 @@ function onNoteInput() {
 .n-area:focus { border-color: var(--accent); }
 
 /* 系统监控 */
-.s-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; margin-top: 4px; }
+/* ⚠️ 必须用 minmax(0,1fr)：默认 1fr 的最小尺寸是 min-content，
+   长数字（如未格式化的 22.78350515463997）会把列撑破并压到相邻列上，出现文字重叠。 */
+.s-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; margin-top: 4px; }
 .s-cell { min-width: 0; }
-.s-val { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.2; }
-.s-label { font-size: 11.5px; color: var(--text-dim); margin-top: 2px; }
+.s-val { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.2;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.s-label { font-size: 11.5px; color: var(--text-dim); margin-top: 2px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .s-bar { height: 4px; border-radius: 3px; background: var(--tile-icon-bg, rgba(120,140,180,.18)); margin-top: 6px; overflow: hidden; }
 .s-bar i { display: block; height: 100%; background: var(--accent); border-radius: 3px; transition: width .4s ease; }
+.s-bar > i { max-width: 100%; }
 .s-uptime { font-size: 11.5px; color: var(--text-dim); margin-top: 10px; }
 
 /* 热榜 */

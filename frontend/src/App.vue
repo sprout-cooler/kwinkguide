@@ -1,7 +1,8 @@
 <script setup>
 // 主页：侧栏分类（滚轮切换）+ 组件行（纪念日/今日资讯）+ 导航网格 + 设置中心
-import { ref, computed, reactive, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, reactive, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { api, ensureAuth, selfPair, clearAuth, getAuth, pushDelete, pushUpsert, apiUrl } from './api.js'
+import { installWheelRouter, canScrollRoot } from './scrollPanels.js'
 import { uuidV7 } from './uuid.js'
 import {
   loadGroups, saveGroups, loadMemorials,
@@ -219,15 +220,16 @@ async function handleGroupChange(e) {
   }
 }
 
-// ---- 滚轮切换分类（内容不可滚或已到边缘才切换，节流 500ms） ----
+// ---- 全局滚轮：统一由 scrollPanels 路由，悬停位置不影响页面滚动 ----
+// 规则：指针下有内部滚动面板且该方向还能滚 → 面板滚（页面不响应）；
+// 否则页面接管：先滚页面，页面到边缘才切分类（节流 500ms）。
 let wheelLock = 0
-function onWheel(e) {
+let uninstallWheel = null
+function onPageWheel(e) {
   const el = mainArea.value
   if (!el) return
-  const canScroll = el.scrollHeight > el.clientHeight + 4
-  if (canScroll && !((e.deltaY > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 4) || (e.deltaY < 0 && el.scrollTop <= 4))) {
-    return
-  }
+  // 页面自身还能滚 → 让页面滚，不切分类
+  if (canScrollRoot(el, e.deltaY)) return
   const t = Date.now()
   if (t - wheelLock < 500 || Math.abs(e.deltaY) < 25) return
   wheelLock = t
@@ -402,6 +404,9 @@ function wsConnect() {
 
 onMounted(async () => {
   clockTimer = setInterval(() => (now.value = new Date()), 1000)
+  // 滚轮路由挂在页面容器上（捕获阶段），组件内外行为一致
+  await nextTick()
+  uninstallWheel = installWheelRouter(mainArea.value, { onFallback: onPageWheel })
   try {
     if (readOnly.value) {
       // 只读访客：不需要登录态，也不建立任何设备授权
@@ -426,6 +431,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   clearInterval(clockTimer)
   clearTimeout(wsTimer)
+  uninstallWheel?.()
   try { if (wsConn) wsConn.close() } catch { /* ignore */ }
 })
 </script>
@@ -440,7 +446,7 @@ onBeforeUnmount(() => {
       @change="handleGroupChange"
     />
 
-    <div class="main-area" ref="mainArea" @wheel.passive="onWheel">
+    <div class="main-area" ref="mainArea">
       <header class="topbar">
         <div class="brand">
           <!-- 火车标记（与应用图标同一意象；inline SVG 以便跟随主题缩放） -->

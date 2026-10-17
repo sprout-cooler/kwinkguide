@@ -101,3 +101,7 @@ fcb743a437e6a384195c335721a5a0b0ab212f36c39ba39d8743c504e81db3da  kwinkguide_0.5
 3e96a61d92a30d04b6e8e6aa32a3d939e1017dc423f7d3a74d2bd1f44ea90b42  kwinkguide-ext-0.4.22-edge.zip  version=0.4.22 date=2026-10-17 18:21:21 git=f9b3ca6
 c08ceff60bcb23b387a218f3675fa91b1b9cdf645e898687f581983c84d6144d  kwinkguide-ext-0.4.22-firefox.zip  version=0.4.22 date=2026-10-17 18:21:21 git=f9b3ca6
 7dd02222bd48a3c82f21f1ee28e38583a52c0660b68aebbc83d5cddd68d7dd1a  kwinkguide_0.5.24_x86_20261017.fpk  version=0.5.24 date=2026-10-17 18:22:45 git=f9b3ca6
+0413ecc2e0f0e5fc95b9af75dcccbef6af75438abbcf28ada0d6a17506ad201f  kwinkguide-ext-0.4.23-chrome.zip  version=0.4.23 date=2026-10-17 19:21:02 git=ac89f82
+0413ecc2e0f0e5fc95b9af75dcccbef6af75438abbcf28ada0d6a17506ad201f  kwinkguide-ext-0.4.23-edge.zip  version=0.4.23 date=2026-10-17 19:21:02 git=ac89f82
+d12148688b47fbba40d2621838bc6c4479d7da5fa218b120e770e47936445356  kwinkguide-ext-0.4.23-firefox.zip  version=0.4.23 date=2026-10-17 19:21:02 git=ac89f82
+947ce81a754dea2ed261dc582670ac34d1355871484595483ab57bd41f370e8f  kwinkguide_0.5.25_x86_20261017.fpk  version=0.5.25 date=2026-10-17 19:22:22 git=ac89f82

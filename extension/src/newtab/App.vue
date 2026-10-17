@@ -7,6 +7,7 @@ import {
   describeSyncResult, apiBase,
   loadGroups, loadMemorials, getSetting,
 } from '../shared/sync.js'
+import { installWheelRouter, canScrollRoot } from '../shared/scrollPanels.js'
 import Sidebar from './components/Sidebar.vue'
 import WidgetRow from './components/WidgetRow.vue'
 
@@ -89,13 +90,15 @@ function onGroupsChange(e) {
   if (e.reloadItems) loadItems()
 }
 
-// ---- 滚轮切换分类（内容到边缘才切换，500ms 节流） ----
+// ---- 全局滚轮：统一由 scrollPanels 路由，悬停位置不影响页面滚动 ----
+// 规则：指针下有内部滚动面板且该方向还能滚 → 面板滚（页面不响应）；
+// 否则页面接管：先滚页面，页面到边缘才切分类（节流 500ms）。
 let wheelLock = 0
-function onWheel(e) {
+let uninstallWheel = null
+function onPageWheel(e) {
   const el = mainArea.value
   if (!el) return
-  const canScroll = el.scrollHeight > el.clientHeight + 4
-  if (canScroll && !((e.deltaY > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 4) || (e.deltaY < 0 && el.scrollTop <= 4))) return
+  if (canScrollRoot(el, e.deltaY)) return
   const t = Date.now()
   if (t - wheelLock < 500 || Math.abs(e.deltaY) < 25) return
   wheelLock = t
@@ -215,6 +218,8 @@ function initial(t) { return (t || '?').trim().slice(0, 1).toUpperCase() }
 
 onMounted(async () => {
   clockTimer = setInterval(() => (now.value = new Date()), 1000)
+  await nextTick()
+  uninstallWheel = installWheelRouter(mainArea.value, { onFallback: onPageWheel })
   await loadItems()
   const c = await getConfig()
   lastSync.value = c.lastSync
@@ -225,14 +230,14 @@ onMounted(async () => {
   await syncNow().catch(() => {})
   await Promise.all([loadItems(), loadSettings()])
 })
-onBeforeUnmount(() => clearInterval(clockTimer))
+onBeforeUnmount(() => { clearInterval(clockTimer); uninstallWheel?.() })
 </script>
 
 <template>
   <div class="page" :style="pageStyle">
     <Sidebar :groups="groups" :active="activeGroup" @select="activeGroup = $event" @change="onGroupsChange" />
 
-    <div class="main-area" ref="mainArea" @wheel.passive="onWheel">
+    <div class="main-area" ref="mainArea">
       <header class="topbar">
         <div class="brand">
           <!-- 火车标记（与应用图标同一意象） -->
