@@ -4,8 +4,10 @@ display_name=KwinkGuide 导航
 desc=个人导航页 + Docker 容器自动识别 + 多端数据同步（NAS 权威副本）
 maintainer=sprout-cooler
 distributor=sprout-cooler
-maintainer_url=https://gitee.com/cool_fashion_palace_2514978304/kwink-guide
-distributor_url=https://gitee.com/cool_fashion_palace_2514978304/kwink-guide
+; 对外身份字段：应用中心上架审核会实际抓取这三个地址，不可留占位符
+; 仓库地址见 开发说明.md §0「关于与仓库地址」
+maintainer_url=https://blog.kwink.cn
+distributor_url=https://blog.kwink.cn
 source=thirdparty
 
 ; 容器镜像多架构由 Dockerfile 决定，宿主仅 x86；用户 2026-10-15 决定不做 arm/ARM
