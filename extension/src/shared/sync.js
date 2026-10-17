@@ -602,6 +602,15 @@ export function describeSyncResult(r) {
   return msg
 }
 
+// 热榜聚合（2.5）：只读服务端 30min 缓存；失败静默返回 null
+export async function loadHot() {
+  try {
+    return await req('/api/hot')
+  } catch {
+    return null
+  }
+}
+
 // 系统监控（2.4）：只读服务端 30s 后台采样缓存；失败静默返回 null（组件显示"暂时读不到"）
 export async function loadSystem() {
   try {
@@ -609,6 +618,17 @@ export async function loadSystem() {
   } catch {
     return null
   }
+}
+
+// mergeItem 字段级冲突合并：take 指定哪些字段用本地值，其余取服务端值。
+// 服务端以 rev+1 写入，返回权威 rev，本地直接采用即可（不会再撞 conflict）。
+export async function mergeItem(id, local, server, take) {
+  const { results } = await req(`/api/items/${encodeURIComponent(id)}/merge`, {
+    method: 'POST',
+    body: JSON.stringify({ local, server, take }),
+  })
+  if (!results || !results.rev) throw new Error('合并失败：服务端未返回版本号')
+  return results
 }
 
 // 冲突副本数量（设置页展示"本地版本已保留 N 份"，证明没有静默丢写）

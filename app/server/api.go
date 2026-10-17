@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -203,11 +204,18 @@ func handleImportBookmarks(store *Store) gin.HandlerFunc {
 
 // ---- 变更历史统计 / 清理（手工触发，避免误删）----
 
-// retainDaysOf 解析保留天数；**下限 7 天**（防手滑写 days=1 把历史一次删光）。
-// 这里的返回值同时用于响应回显，因此下限必须在入口就兜住。
-func retainDaysOf(c *gin.Context) int {
+// 变更历史回收策略（settings 键，可跨端配置；query 可临时覆盖一次）
+//   oplog.retainDays —— 保留天数，下限 7（防手滑把历史一次删光）
+//   oplog.autoPrune  —— 是否由后台定时器自动清理（默认关）
+//   oplog.pruneHour  —— 自动清理时刻（0–23 本地小时，默认 4点）
+func retainDaysOf(c *gin.Context, store *Store, owner string) int {
 	d := 90
-	if v := c.Query("days"); v != "" {
+	if raw, _, err := store.GetSetting(owner, "oplog.retainDays"); err == nil && raw != "" {
+		if n, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil && n > 0 {
+			d = n
+		}
+	}
+	if v := c.Query("days"); v != "" { // 临时覆盖
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
 			d = n
 		}
@@ -218,20 +226,41 @@ func retainDaysOf(c *gin.Context) int {
 	return d
 }
 
+func intSetting(store *Store, owner, key string, def int) int {
+	raw, _, err := store.GetSetting(owner, key)
+	if err != nil || strings.TrimSpace(raw) == "" {
+		return def
+	}
+	if n, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil {
+		return n
+	}
+	return def
+}
+
 func handleChangesStats(store *Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		st, err := store.ChangeStats(ownerOf(c), retainDaysOf(c))
+		st, err := store.ChangeStats(ownerOf(c), retainDaysOf(c, store, ownerOf(c)))
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
-		c.JSON(http.StatusOK, st)
+		owner := ownerOf(c)
+		c.JSON(http.StatusOK, gin.H{
+			"total":         st.Total,
+			"prunable":      st.Prunable,
+			"minCursor":     st.MinCursor,
+			"activeDevices": st.ActiveDevices,
+			"retainDays":    st.RetainDays,
+			"maxSeq":        st.MaxSeq,
+			"autoPrune":     intSetting(store, owner, "oplog.autoPrune", 0) == 1,
+			"pruneHour":     intSetting(store, owner, "oplog.pruneHour", 4),
+		})
 	}
 }
 
 func handleChangesPrune(store *Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		days := retainDaysOf(c)
+		days := retainDaysOf(c, store, ownerOf(c))
 		deleted, err := store.PruneChanges(ownerOf(c), days)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})

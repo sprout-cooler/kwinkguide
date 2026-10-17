@@ -203,11 +203,89 @@ onMounted(() => {
   api.health().then((h) => { if (h && h.version) serverVersion.value = h.version }).catch(() => {})
   api.whoami().then((d) => { whoami.value = d || {} }).catch(() => {})
   loadDevices()
+  loadShares()
+  loadOwners()
   loadChangeStats()
+  loadPrunePolicy()
   loadAll()
 })
+
+// ---- 多用户归属总览（2.7 管理界面）----
+const owners = ref([])
+const isAdmin = ref(false)
+async function loadOwners() {
+  try {
+    const d = await api.owners()
+    owners.value = d.owners || []
+    isAdmin.value = !!d.admin
+  } catch { owners.value = [] }
+}
+
+// ---- 访客只读分享（P2-6）----
+const shareList = ref([])
+const shareLabel = ref('')
+const shareTTL = ref(30)
+const sharing = ref(false)
+function shareLink(token) {
+  return location.origin + location.pathname + '?share=' + token
+}
+async function loadShares() {
+  try {
+    const d = await api.shares()
+    shareList.value = d.shares || []
+  } catch { shareList.value = [] }
+}
+async function createShare() {
+  sharing.value = true
+  try {
+    await api.createShare(shareLabel.value.trim(), Number(shareTTL.value))
+    shareLabel.value = ''
+    await loadShares()
+    say('分享链接已生成', true)
+  } catch (e) {
+    say('生成失败：' + e.message, false)
+  } finally {
+    sharing.value = false
+  }
+}
+async function copyShare(token) {
+  const url = shareLink(token)
+  try {
+    await navigator.clipboard.writeText(url)
+    say('已复制到剪贴板', true)
+  } catch {
+    window.prompt('复制下面的链接：', url)
+  }
+}
+async function revokeShare(sh) {
+  if (!window.confirm(`撤销「${sh.label || '未命名分享'}」？该链接将立即失效。`)) return
+  try {
+    await api.revokeShare(sh.token)
+    await loadShares()
+    say('已撤销', true)
+  } catch (e) {
+    say('撤销失败：' + e.message, false)
+  }
+}
+
 const changeStats = ref({})
 const pruning = ref(false)
+// 回收策略（服务端 settings，可跨端配置；保留期下限 7 天由服务端兜底）
+const retainDays = ref(90)
+const autoPrune = ref(false)
+const pruneHour = ref(4)
+async function loadPrunePolicy() {
+  retainDays.value = Number(await getServerSetting('oplog.retainDays', '90')) || 90
+  autoPrune.value = (await getServerSetting('oplog.autoPrune', '0')) === '1'
+  pruneHour.value = Number(await getServerSetting('oplog.pruneHour', '4')) || 0
+}
+async function savePrunePolicy() {
+  await setServerSetting('oplog.retainDays', String(Math.max(7, retainDays.value | 0)))
+  await setServerSetting('oplog.autoPrune', autoPrune.value ? '1' : '0')
+  await setServerSetting('oplog.pruneHour', String(pruneHour.value | 0))
+  await loadChangeStats()
+  say('回收策略已保存', true)
+}
 // 书签导入：先选文件（不自动上传），确认后再执行导入/预览，避免误传大文件
 const importInput = ref(null)
 const importFile = ref(null)
@@ -515,6 +593,61 @@ function deviceSeen(iso) {
             <button class="btn" @click="loadDevices">刷新列表</button>
           </div>
 
+          <!-- 多用户归属总览（2.7）：家庭成员各登录各的飞牛账号 = 各一套导航 -->
+          <div class="row col">
+            <div class="row-info">
+              <div class="row-name">数据归属{{ isAdmin ? '（全部用户）' : '' }}</div>
+              <div class="row-desc">
+                家庭成员各自登录自己的飞牛账号即各有一套导航，互不干扰；浏览器插件用同一个账号授权即可与网页互通。
+                这里只显示**统计**，不提供跨用户查看/修改内容的能力——数据归属是同步模型的底线。
+              </div>
+            </div>
+            <div class="dev-list">
+              <div v-for="o in owners" :key="o.owner" class="dev-row">
+                <span class="dev-name">{{ o.username || o.owner }}
+                  <span v-if="o.isSelf" class="dev-cur">本机账号</span>
+                </span>
+                <span class="dev-meta">{{ o.items }} 条导航 · {{ o.devices }} 台设备 · {{ o.shares }} 条分享</span>
+              </div>
+              <div v-if="!owners.length" class="dim">暂无数据</div>
+            </div>
+            <button class="btn" @click="loadOwners">刷新</button>
+          </div>
+
+          <!-- 访客只读分享（P2-6）：令牌即凭证，可设有效期、可随时撤销 -->
+          <div class="row col">
+            <div class="row-info">
+              <div class="row-name">只读分享链接</div>
+              <div class="row-desc">
+                生成一条只读链接，发给家人/同事在任意浏览器打开即可查看导航（不能编辑、不含你的账号信息）。
+                令牌 256 位随机、不可枚举；到期或撤销后立即失效。⚠️ 链接本身就是凭证，请只发给可信的人。
+              </div>
+            </div>
+            <div class="mem-add">
+              <input v-model="shareLabel" class="sp-input" type="text" placeholder="备注（可选，如：给爸妈）" />
+              <select v-model="shareTTL" class="sp-select">
+                <option :value="1">1 天</option>
+                <option :value="7">7 天</option>
+                <option :value="30">30 天</option>
+                <option :value="365">1 年</option>
+                <option :value="0">永久</option>
+              </select>
+              <button class="btn primary" :disabled="sharing" @click="createShare">{{ sharing ? '生成中…' : '生成链接' }}</button>
+            </div>
+            <div v-if="shareList.length" class="dev-list">
+              <div v-for="sh in shareList" :key="sh.token" class="dev-row">
+                <span class="dev-name">
+                  {{ sh.label || '未命名分享' }}
+                  <span v-if="sh.revoked" class="dev-cur">已撤销</span>
+                  <span v-else-if="sh.expired" class="dev-cur">已过期</span>
+                </span>
+                <span class="dev-meta">{{ shareLink(sh.token) }}</span>
+                <button class="mini-btn" @click="copyShare(sh.token)">复制</button>
+                <button v-if="!sh.revoked" class="mini-btn" @click="revokeShare(sh)">撤销</button>
+              </div>
+            </div>
+          </div>
+
           <!-- 书签导入：从 Chrome/Edge 导出的 .html 或 WeTab 等 .json 一次导入，文件夹自动并入分类 -->
           <div class="row col">
             <div class="row-info">
@@ -547,6 +680,22 @@ function deviceSeen(iso) {
             <div v-if="changeStats.activeDevices === 0" class="dim">
               暂无可依据的活跃设备（最近 7 天内无设备同步），为安全起见不提供清理。
             </div>
+            <div class="mem-add">
+              <label class="sp-label">保留天数</label>
+              <input v-model.number="retainDays" class="sp-input num" type="number" min="7" max="3650" />
+              <label class="switch">
+                <input type="checkbox" v-model="autoPrune" />
+                <span class="slider"></span>
+              </label>
+              <span class="dim">每日定时自动清理</span>
+              <select v-model.number="pruneHour" class="sp-select" :disabled="!autoPrune">
+                <option v-for="h in 24" :key="h" :value="h - 1">{{ String(h - 1).padStart(2, '0') }}:00</option>
+              </select>
+            </div>
+            <div class="dim">
+              ⚠️ 自动清理默认关闭。开启后每天 {{ String(pruneHour).padStart(2, '0') }}:00 清理超过
+              {{ Math.max(7, retainDays | 0) }} 天、且所有活跃设备都已同步过的历史记录；不可撤销。
+            </div>
             <div class="row-btns">
               <button class="btn" @click="loadChangeStats">刷新统计</button>
               <button
@@ -554,6 +703,7 @@ function deviceSeen(iso) {
                 :disabled="pruning || !changeStats.prunable"
                 @click="pruneChanges"
               >{{ pruning ? '清理中…' : '清理可回收的历史' }}</button>
+              <button class="btn" @click="savePrunePolicy">保存回收策略</button>
             </div>
           </div>
         </section>
@@ -639,6 +789,8 @@ function deviceSeen(iso) {
 .btn.danger:hover:not(:disabled) { background: var(--danger, #e5484d); color: #fff; }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
 .row-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.sp-label { font-size: 13px; color: var(--text-dim); white-space: nowrap; }
+.sp-input.num { width: 90px; }
 .switch { position: relative; width: 44px; height: 24px; flex-shrink: 0; }
 .switch input { opacity: 0; width: 0; height: 0; }
 .slider { position: absolute; inset: 0; border-radius: 999px; background: var(--border-strong);

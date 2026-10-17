@@ -5,7 +5,7 @@ import {
   pair, unpair, syncNow, getConfig, isConfigured,
   accountAuth, probeDevice, resolveDevice, recheckDevice,
   ensureOriginPermission, ensureDevicePermissions, hostOf, healthAt,
-  describeSyncResult, conflictCount, listConflicts, resolveConflict, clearConflicts,
+  describeSyncResult, conflictCount, listConflicts, resolveConflict, clearConflicts, mergeItem,
   loadMemorials, saveMemorials, getSetting, setSetting,
 } from '../shared/sync.js'
 
@@ -212,6 +212,57 @@ async function doUnpair() {
   say('已清除', true)
 }
 
+// ---- 冲突字段级合并：逐字段选本地或 NAS ----
+// 只展示"两侧都有差异且有值"的字段，避免一屏七八行没变化的内容。
+const mergeOpen = ref('')
+const mergeTake = ref({})
+const mergeFields = [
+  { k: 'title', n: '标题' }, { k: 'url', n: '主地址' }, { k: 'lan_url', n: '内网' },
+  { k: 'wan_url', n: '外网' }, { k: 'icon', n: '图标' }, { k: 'group_id', n: '分类' },
+]
+function fieldVal(rec, key) {
+  if (!rec) return ''
+  const map = { title: 'title', url: 'url', lan_url: 'lan_url', wan_url: 'wan_url', icon: 'icon', group_id: 'group_id' }
+  return String(rec[map[key]] ?? '')
+}
+function shortOf(key, rec) {
+  const v = fieldVal(rec, key)
+  if (!v) return '（空）'
+  return v.length > 18 ? v.slice(0, 18) + '…' : v
+}
+function openMerge(c) {
+  mergeOpen.value = c.id
+  mergeTake.value = {}
+  // 默认：与服务端不同的字段取本地，其余取 NAS（最小惊讶原则）
+  for (const f of mergeFields) {
+    const l = fieldVal(c.local, f.k)
+    const s = fieldVal(c.server, f.k)
+    mergeTake.value[f.k] = !!l && l !== s
+  }
+}
+function setTake(id, key, val) {
+  mergeTake.value = { ...mergeTake.value, [key]: val }
+}
+async function doMerge(c) {
+  busy.value = true
+  try {
+    const local = {}
+    const server = {}
+    for (const f of mergeFields) {
+      local[f.k] = fieldVal(c.local, f.k)
+      server[f.k] = fieldVal(c.server, f.k)
+    }
+    const r = await mergeItem(c.id, local, server, mergeTake.value)
+    await load()
+    mergeOpen.value = ''
+    say(`已按字段合并（服务端 rev ${r.rev}），点「同步刷新」让各端对齐`, true)
+  } catch (e) {
+    say('❌ ' + (e.message || String(e)))
+  } finally {
+    busy.value = false
+  }
+}
+
 // ---- 冲突副本处理：恢复本地版本 / 采用 NAS 版本 / 清空 ----
 async function resolveOne(id, keepLocal) {
   busy.value = true
@@ -338,9 +389,27 @@ onMounted(load)
             <span class="mem-date">{{ c.at ? new Date(c.at).toLocaleString() : '' }}</span>
           </div>
           <span class="conflict-ops">
+            <button class="mini-btn" :disabled="busy" @click="openMerge(c)">逐字段合并</button>
             <button class="mini-btn" :disabled="busy" @click="resolveOne(c.id, true)">恢复本地</button>
             <button class="mini-btn" :disabled="busy" @click="resolveOne(c.id, false)">采用 NAS</button>
           </span>
+          <div v-if="mergeOpen === c.id" class="merge-box">
+            <div v-for="f in mergeFields" :key="f.k" class="merge-row">
+              <span class="merge-label">{{ f.n }}</span>
+              <label class="merge-opt">
+                <input type="radio" :name="'m' + c.id" :checked="mergeTake[f.k]" @change="setTake(c.id, f.k, true)" />
+                本地：{{ shortOf(f.k, c.local) }}
+              </label>
+              <label class="merge-opt">
+                <input type="radio" :name="'m' + c.id" :checked="!mergeTake[f.k]" @change="setTake(c.id, f.k, false)" />
+                NAS：{{ shortOf(f.k, c.server) }}
+              </label>
+            </div>
+            <div class="conflict-ops">
+              <button class="btn" @click="mergeOpen = ''">取消</button>
+              <button class="btn" :disabled="busy" @click="doMerge(c)">应用合并</button>
+            </div>
+          </div>
         </div>
       </div>
       <div class="mem-add">
@@ -507,6 +576,12 @@ h1 { font-size: 20px; color: #1f2d3d; margin-bottom: 18px; }
 .conflict-ops .mini-btn { color: var(--accent, #2f6fed); background: #fff;
   border: 1px solid rgba(15,40,80,.14); border-radius: 8px; padding: 4px 10px; }
 .conflict-ops .mini-btn:hover { border-color: #2f6fed; }
+/* 字段级合并面板 */
+.merge-box { flex-basis: 100%; margin-top: 8px; padding: 10px; border-radius: 10px;
+  background: #fff; border: 1px dashed rgba(15,40,80,.18); }
+.merge-row { display: flex; align-items: center; gap: 10px; padding: 4px 0; font-size: 12.5px; flex-wrap: wrap; }
+.merge-label { width: 52px; color: var(--text-dim); flex-shrink: 0; }
+.merge-opt { display: flex; align-items: center; gap: 4px; color: var(--text); cursor: pointer; }
 .sp-input { padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(15,40,80,.14);
   outline: none; font-size: 13px; background: #fbfcfe; color: #1f2d3d; }
 .sp-input.icon { width: 52px; text-align: center; }

@@ -72,6 +72,28 @@ async function loadSys() {
     sysErr.value = '暂时读不到系统状态'
   }
 }
+// ---- 热榜聚合（2.5）：只读服务端 30min 缓存，客户端绝不自行抓源 ----
+const hotItems = ref([])
+const hotErr = ref('')
+const hotAge = ref('')
+const hotEnabled = ref(true)
+const hotSource = ref('百度热搜')
+let hotTimer = 0
+async function loadHotData() {
+  try {
+    const d = await api.hot()
+    if (!d || d.empty) { hotErr.value = '暂时取不到榜单数据'; hotItems.value = []; return }
+    const src = d.sources?.[0]
+    hotItems.value = (src?.items || []).slice(0, 15)
+    hotSource.value = src?.name || '热榜'
+    hotErr.value = ''
+    const m = Math.round((d.ageSec || 0) / 60)
+    hotAge.value = m <= 0 ? '刚刚更新' : `${m} 分钟前更新`
+  } catch {
+    hotErr.value = '暂时取不到榜单数据'
+  }
+}
+
 const uptimeText = computed(() => {
   const s = sys.value.uptimeSec || 0
   const d = Math.floor(s / 86400)
@@ -84,6 +106,8 @@ const uptimeText = computed(() => {
 onMounted(() => {
   loadSys()
   sysTimer = setInterval(loadSys, 30000)
+  loadHotData()
+  hotTimer = setInterval(loadHotData, 30 * 60 * 1000)
   loadNews()
   newsTimer = setInterval(loadNews, 10 * 60 * 1000) // 10 分钟刷新（服务端另有 30min 缓存）
   loadWeather()
@@ -96,6 +120,7 @@ onBeforeUnmount(() => {
   clearInterval(weatherTimer)
   if (noteSaveTimer) clearTimeout(noteSaveTimer)
   clearInterval(sysTimer)
+  clearInterval(hotTimer)
 })
 
 // ---- 天气 ----
@@ -265,6 +290,24 @@ function onNoteInput() {
       <div v-if="sys.uptimeSec" class="s-uptime">已运行 {{ uptimeText }}</div>
     </div>
     </div>
+    <!-- 热榜（2.5）：服务端 30min 缓存聚合，客户端只读缓存不再抓源 -->
+    <div v-if="hotEnabled" class="widget hot">
+      <div class="w-head">
+        <span class="w-title">🔥 热榜</span>
+        <span class="w-more">{{ hotAge }}</span>
+      </div>
+      <div v-if="hotErr" class="t-empty">{{ hotErr }}</div>
+      <div v-else-if="!hotItems.length" class="t-empty">暂无榜单数据</div>
+      <ol v-else class="hot-list">
+        <li v-for="h in hotItems" :key="h.rank">
+          <a :href="h.url" target="_blank" rel="noopener">
+            <span class="hot-rank" :class="{ top: h.rank <= 3 }">{{ h.rank }}</span>
+            <span class="hot-title">{{ h.title }}</span>
+            <span v-if="h.hot" class="hot-score">{{ h.hot }}</span>
+          </a>
+        </li>
+      </ol>
+    </div>
   </div>
 </template>
 
@@ -364,4 +407,16 @@ function onNoteInput() {
 .s-bar { height: 4px; border-radius: 3px; background: var(--tile-icon-bg, rgba(120,140,180,.18)); margin-top: 6px; overflow: hidden; }
 .s-bar i { display: block; height: 100%; background: var(--accent); border-radius: 3px; transition: width .4s ease; }
 .s-uptime { font-size: 11.5px; color: var(--text-dim); margin-top: 10px; }
+
+/* 热榜 */
+.hot-list { list-style: none; margin: 6px 0 0; padding: 0; max-height: 230px; overflow-y: auto; }
+.hot-list li { border-bottom: 1px dashed var(--row-border); }
+.hot-list li:last-child { border-bottom: none; }
+.hot-list a { display: flex; align-items: center; gap: 9px; padding: 6px 0; color: var(--text); text-decoration: none; font-size: 13px; }
+.hot-list a:hover .hot-title { color: var(--accent); }
+.hot-rank { flex-shrink: 0; width: 19px; height: 19px; border-radius: 5px; background: var(--tile-icon-bg, rgba(120,140,180,.18));
+  color: var(--text-dim); font-size: 11px; display: flex; align-items: center; justify-content: center; font-weight: 700; }
+.hot-rank.top { background: #e5484d; color: #fff; }
+.hot-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hot-score { flex-shrink: 0; font-size: 11.5px; color: var(--text-dim); }
 </style>

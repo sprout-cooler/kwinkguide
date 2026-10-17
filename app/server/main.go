@@ -93,6 +93,8 @@ func registerAPI(r *gin.Engine, cfg config, store *Store) {
 		api.POST("/pair", handlePairRedeem(store))
 		// 公开只读（favicon）：<img> 标签无法带 Bearer 头；限制见 favicon.go 的安全边界
 		api.GET("/favicon", handleFavicon(cfg))
+		// 公开只读（分享数据）：令牌即凭证，只返回导航内容，不含任何身份信息
+		api.GET("/share/:token", handleShareData(store))
 		// 需鉴权：令牌绑定设备 + 归属用户
 		auth := api.Group("")
 		auth.Use(authMiddleware(store))
@@ -105,9 +107,16 @@ func registerAPI(r *gin.Engine, cfg config, store *Store) {
 			auth.GET("/changes/stats", handleChangesStats(store))
 			auth.POST("/changes/prune", handleChangesPrune(store))
 			auth.GET("/items", handleListItems(store))
+			// 冲突字段级合并：以服务端 rev+1 写入，天然满足同步协议
+			auth.POST("/items/:id/merge", handleMergeItem(store))
 			auth.GET("/settings", handleSettingsGet(store))
 			auth.PUT("/settings", handleSettingsPut(store))
 			auth.GET("/system", handleSystem())
+			auth.GET("/hot", handleHot())
+			// 访客只读分享：创建/列表/撤销需鉴权；数据读取公开（令牌即凭证）
+			auth.GET("/shares", handleShareList(store))
+			auth.POST("/shares", handleShareCreate(store))
+			auth.DELETE("/shares/:token", handleShareRevoke(store))
 			// 系统监控：只读后台采样缓存（30s 一轮）
 			auth.GET("/containers", listContainersHandler(cfg.DockerSock, store))
 			// adopt 与 start/stop/restart 共用 :action 参数段（gin 不支持同级静态+参数段）
@@ -133,6 +142,8 @@ func buildGatewayEngine(cfg config, store *Store) *gin.Engine {
 	// 设备管理（P2-1，仅网关：Web 设置页使用）
 	r.GET("/api/devices", handleDevicesList(store))
 	r.DELETE("/api/devices/:id", handleDeviceRevoke(store))
+	// 多用户归属总览（P3-2.7，仅网关；仅统计，不提供跨用户数据操作）
+	r.GET("/api/owners", handleListOwners(store))
 	// WebSocket 实时通道（双引擎均注册）
 	r.GET("/api/ws", handleWS(store))
 
@@ -279,6 +290,12 @@ func main() {
 
 	// 系统监控后台采样（30s 一轮，接口只读缓存——绝不在请求路径里等采样）
 	startSystemSampler(cfg.DockerSock)
+	// 热榜聚合：30 分钟抓一次，禁止"每次访问都抓源"
+	startHotFetcher()
+	// 分享表（访客只读链接）
+	store.initShares()
+	// 变更历史定时清理（默认关闭，由 settings oplog.autoPrune 显式开启）
+	startPruneTimer(store)
 
 	// 设备直连引擎（TCP）：Bearer-only，插件通道
 	servers := []*http.Server{gwServer}

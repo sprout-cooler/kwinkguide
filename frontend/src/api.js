@@ -165,6 +165,14 @@ export const api = {
   push: (changes) => req('/api/changes', { method: 'POST', body: JSON.stringify({ changes }) }),
   containers: () => req('/api/containers'),
   system: () => req('/api/system'),
+  // 多用户归属总览（仅统计；非管理员只看自己）
+  owners: () => req('/api/owners'),
+  hot: () => req('/api/hot'),
+  // 访客只读分享（创建/列表/撤销需鉴权；shareData 公开，令牌即凭证）
+  shares: () => req('/api/shares'),
+  createShare: (label, ttlDays) => req('/api/shares', { method: 'POST', body: JSON.stringify({ label, ttl_days: ttlDays }) }),
+  revokeShare: (token) => req('/api/shares/' + encodeURIComponent(token), { method: 'DELETE' }),
+  shareData: (token) => req('/api/share/' + encodeURIComponent(token)),
   adopt: (id) => req(`/api/containers/${encodeURIComponent(id)}/adopt`, { method: 'POST' }),
   news: (source) => req('/api/news' + (source ? '?source=' + encodeURIComponent(source) : '')),
   weather: (city) => req('/api/weather?city=' + encodeURIComponent(city || '北京')),

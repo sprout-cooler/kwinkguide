@@ -771,3 +771,25 @@ func (s *Store) ClaimLegacyData(uid string) {
 	}
 	log.Printf("[claim] legacy single-tenant data migrated to uid=%s", uid)
 }
+
+// ---- 定时清理：找出开启了自动清理的 owner ----
+
+// ownersWithAutoPrune 返回开启了自动清理的 owner 列表。
+// ⚠️ 默认关闭（oplog.autoPrune 缺省即不清理）——自动删历史不可逆，必须用户显式开启。
+func (s *Store) ownersWithAutoPrune() []struct {
+	owner string
+} {
+	out := []struct{ owner string }{}
+	rows, err := s.db.Query(`SELECT DISTINCT owner_uid FROM settings WHERE key='oplog.autoPrune' AND value='1'`)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var o string
+		if rows.Scan(&o) == nil {
+			out = append(out, struct{ owner string }{owner: o})
+		}
+	}
+	return out
+}

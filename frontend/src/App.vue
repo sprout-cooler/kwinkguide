@@ -29,6 +29,10 @@ const weatherEnabled = ref(false)
 const weatherCity = ref('北京')
 const loading = ref(true)
 const syncing = ref(false)
+// 访客只读分享（P2-6）：链接带 ?share=<token> 时进入只读视图——不配对、不写库、不给任何写入口
+const shareToken = ref(new URLSearchParams(location.search).get('share') || '')
+const shareLabel = ref('')
+const readOnly = computed(() => !!shareToken.value)
 // favicon 自动抓取（icons.auto）：条目没填图标时由 NAS 代理抓取并缓存；抓不到会静默回退字母头像
 const autoIcons = ref(true)
 function iconSrc(it) {
@@ -81,6 +85,13 @@ function showToast(msg) {
 
 // ---- 数据加载 ----
 async function loadItems() {
+  if (readOnly.value) {
+    const d = await api.shareData(shareToken.value)
+    items.value = d.items || []
+    groups.value = d.groups || []
+    shareLabel.value = d.label || ''
+    return
+  }
   const data = await api.items()
   items.value = data.items || []
   // 全量加载后把增量游标推到服务端当前 seq：之后只拉更新的变更，不重放整个 op_log
@@ -232,6 +243,7 @@ function onWheel(e) {
 
 // ---- 数据操作 ----
 async function removeItem(it) {
+  if (readOnly.value) { showToast('只读分享链接不可修改'); return }
   if (!window.confirm(`删除「${it.title}」？`)) return
   try {
     await pushDelete(it.id, (it.rev || 0) + 1)
@@ -391,6 +403,13 @@ function wsConnect() {
 onMounted(async () => {
   clockTimer = setInterval(() => (now.value = new Date()), 1000)
   try {
+    if (readOnly.value) {
+      // 只读访客：不需要登录态，也不建立任何设备授权
+      await loadItems()
+      loading.value = false
+      document.title = (shareLabel.value ? shareLabel.value + ' · ' : '') + 'KwinkGuide（只读分享）'
+      return
+    }
     await ensureAuth()
     auth.value = getAuth()
     api.health().then((h) => { if (h && h.version) appVersion.value = h.version }).catch(() => {})
@@ -458,9 +477,10 @@ onBeforeUnmount(() => {
             <div class="clock-time">{{ timeText }}</div>
             <div class="clock-date">{{ dateText }}</div>
           </div>
-          <button class="ghost-btn" :disabled="syncing" @click="doSync">{{ syncing ? '同步中…' : '同步刷新' }}</button>
-          <button class="ghost-btn" @click="showDocker = true">容器</button>
-          <button class="ghost-btn" @click="showSettings = true">设置</button>
+          <button v-if="!readOnly" class="ghost-btn" :disabled="syncing" @click="doSync">{{ syncing ? '同步中…' : '同步刷新' }}</button>
+          <button v-if="!readOnly" class="ghost-btn" @click="showDocker = true">容器</button>
+          <button v-if="!readOnly" class="ghost-btn" @click="showSettings = true">设置</button>
+          <span v-else class="ro-badge">只读分享</span>
         </div>
       </header>
 
@@ -473,7 +493,7 @@ onBeforeUnmount(() => {
             :news-source="newsSource"
             :weather-enabled="weatherEnabled"
             :weather-city="weatherCity"
-            @open-settings="showSettings = true"
+            @open-settings="readOnly ? null : (showSettings = true)"
           />
 
           <div v-if="visibleItems.length === 0" class="empty">
@@ -504,13 +524,13 @@ onBeforeUnmount(() => {
               </div>
               <div class="tile-title">{{ it.title || '未命名' }}</div>
               <span v-if="it.type === 'container'" class="badge">容器</span>
-              <div class="tile-ops">
+              <div v-if="!readOnly" class="tile-ops">
                 <button class="op" title="编辑" @click.stop="editing = it">编</button>
                 <button class="op op-danger" title="删除" @click.stop="removeItem(it)">删</button>
               </div>
             </div>
 
-            <div class="tile tile-add" @click="editing = {}">
+            <div v-if="!readOnly" class="tile tile-add" @click="editing = {}">
               <div class="tile-icon"><span class="plus">＋</span></div>
               <div class="tile-title dim">添加导航</div>
             </div>
@@ -691,5 +711,11 @@ onBeforeUnmount(() => {
   .search { max-width: none; }
   .content { padding: 12px 18px 50px; }
   .grid { grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 12px; }
+}
+
+/* 只读分享徽标 */
+.ro-badge {
+  align-self: center; font-size: 12px; color: #fff; padding: 4px 10px; border-radius: 999px;
+  background: linear-gradient(135deg, #3d7bff, #7a5cff); letter-spacing: .5px; cursor: default;
 }
 </style>

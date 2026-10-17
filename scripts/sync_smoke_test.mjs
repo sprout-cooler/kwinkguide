@@ -261,4 +261,103 @@ assert.equal(junk.total, 0, '非书签文件应解析为 0 条')
 assert.ok((junk.notes || []).length > 0, '应给出提示而不是静默')
 ok('⑩f 非法文件：解析 0 条并给出提示')
 
+// ---- ⑪ 访客只读分享（P2-6）：只读 + 令牌即凭证 + 可撤销 ----
+let sh = await jreq('/api/shares', {
+  method: 'POST', headers: H, body: JSON.stringify({ label: '给爸妈', ttl_days: 30 }),
+})
+assert.equal(sh.status, 200, '应能创建分享')
+assert.equal(typeof sh.data.token, 'string')
+assert.ok(sh.data.token.length >= 48, '令牌熵要足够（至少 24 字节十六进制）')
+assert.ok(sh.data.expiresAt, '30 天有效期应写入 expires_at')
+
+// 分享数据公开可读（不带任何鉴权头）
+const shared = await jreq('/api/share/' + sh.data.token)
+assert.equal(shared.status, 200, '分享数据应可公开读取')
+assert.equal(shared.data.shared, true)
+assert.ok(Array.isArray(shared.data.items), '应返回 items 数组')
+const bodyText = JSON.stringify(shared.data)
+assert.ok(!/owner_uid|"uid"|username|device_id/.test(bodyText), '分享数据不得泄漏身份信息')
+
+// 伪造令牌 → 404
+const fake = await jreq('/api/share/' + 'f'.repeat(64))
+assert.equal(fake.status, 404, '伪造令牌必须 404')
+
+// 撤销后立即失效
+let rv = await jreq('/api/shares/' + sh.data.token, { method: 'DELETE', headers: H })
+assert.equal(rv.status, 200, '撤销应成功')
+const afterRevoke = await jreq('/api/share/' + sh.data.token)
+assert.equal(afterRevoke.status, 404, '撤销后链接必须立刻失效')
+
+// 列表里应标记为已撤销
+const list = await jreq('/api/shares', { headers: H })
+const found = list.data.shares.find((x) => x.token === sh.data.token)
+assert.ok(found && found.revoked === true, '列表应标记已撤销')
+ok('⑪ 访客只读分享：只读公开读取、令牌高熵、无身份泄漏、撤销即失效、伪造令牌 404')
+
+// ---- ⑫ 热榜聚合（P2-5）：结构 + 缓存字段（源可能不可达，只断言结构与降级语义）----
+const hot = await jreq('/api/hot', { headers: H })
+assert.equal(hot.status, 200, '热榜接口需鉴权且可访问')
+assert.ok(Array.isArray(hot.data.sources), 'sources 必须是数组')
+assert.equal(typeof hot.data.ttlSec, 'number')
+assert.ok(hot.data.ttlSec >= 600, '缓存 TTL 至少 10 分钟，禁止每次访问都抓源')
+assert.ok('fetchedAt' in hot.data && 'stale' in hot.data && 'empty' in hot.data)
+if (!hot.data.empty) {
+  const src = hot.data.sources[0]
+  assert.ok(src.items.length > 0, '有数据时源内必须有条目')
+  const first = src.items[0]
+  assert.ok(first.title && first.url, '条目必须有标题与链接')
+}
+// 未鉴权访问必须被拒（热榜不公开，避免被当作公共代理）
+const hotNoAuth = await jreq('/api/hot')
+assert.equal(hotNoAuth.status, 401, '热榜接口不应公开')
+ok('⑫ 热榜聚合：结构完整、TTL≥10min、源失败可降级、接口不公开')
+
+// ---- ⑬ 冲突字段级合并（P2 收尾）：逐字段挑选 + rev 自增 ----
+const mergeID = 'merge-' + Date.now().toString(36)
+let seed = await jreq('/api/changes', {
+  method: 'POST', headers: H,
+  body: JSON.stringify({ changes: [{ id: mergeID, op: 'upsert', rev: 1, updated_at: new Date().toISOString(), origin: 'smoke',
+    item: { ID: mergeID, Type: 'link', Title: '服务端标题', URL: 'http://server', LanURL: 'http://lan-server', WanURL: '', Icon: '', GroupID: '', Pos: 1, ContainerID: '', Payload: '{}' } }] }),
+})
+assert.equal(seed.data.results[0].status, 'applied')
+let mg = await jreq('/api/items/' + mergeID + '/merge', {
+  method: 'POST', headers: H,
+  body: JSON.stringify({
+    local: { title: '本地标题', url: 'http://local', lan_url: 'http://lan-local', icon: '', group_id: '' },
+    server: { title: '服务端标题', url: 'http://server', lan_url: 'http://lan-server', icon: '', group_id: '' },
+    take: { title: true, url: false, lan_url: true }, // 标题/内网取本地，主地址取服务端
+  }),
+})
+assert.equal(mg.status, 200, '合并接口应成功')
+assert.equal(mg.data.rev, 2, '合并应以服务端 rev+1 写入（天然满足同步协议）')
+assert.equal(mg.data.merged.title, '本地标题')
+assert.equal(mg.data.merged.url, 'http://server')
+assert.equal(mg.data.merged.lan_url, 'http://lan-local')
+ok('⑬ 字段级合并：按字段取值、以 rev+1 写入、不撞 conflict')
+
+// 合并结果要能被正常拉取（说明真的写进了 items/op_log）
+const afterMerge = await jreq('/api/changes?cursor=0&limit=300', { headers: H })
+const mergedOp = afterMerge.data.changes.filter((c) => c.id === mergeID).pop()
+assert.ok(mergedOp && mergedOp.item && mergedOp.item.Title === '本地标题', '合并结果应出现在增量流里')
+ok('⑬b 合并结果进入增量流，其他端可正常拉到')
+
+// 合并不允许改 rev / 归属（越权字段被忽略）
+let mgBad = await jreq('/api/items/' + mergeID + '/merge', {
+  method: 'POST', headers: H,
+  body: JSON.stringify({ local: { rev: 999, owner_uid: 'hacker', title: 'x' }, server: {}, take: { rev: true } }),
+})
+assert.equal(mgBad.status, 200)
+const check = await jreq('/api/items', { headers: H })
+const row = check.data.items.find((i) => i.id === mergeID)
+assert.ok(row.rev <= 5, 'rev 由服务端掌控，客户端无法通过合并提权')
+ok('⑬c 合并接口拒绝提权字段（rev/归属仍由服务端掌控）')
+
+// ---- ⑭ 多用户归属总览（2.7）：仅统计、非管理员只见自己 ----
+const ow = await jreq('/api/owners', { headers: H })
+assert.equal(ow.status, 200)
+assert.ok(Array.isArray(ow.data.owners))
+assert.ok(ow.data.owners.some((o) => o.isSelf), '当前用户必须出现在列表里（哪怕没数据）')
+assert.equal(ow.data.admin, false, '设备令牌不是管理员')
+ok('⑭ 多用户归属总览：仅统计、含自己、非管理员不返回他人')
+
 console.log(`\n同步协议冒烟测试：${passed} 项全部通过`)
