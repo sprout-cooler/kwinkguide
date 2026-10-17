@@ -208,6 +208,43 @@ onMounted(() => {
 })
 const changeStats = ref({})
 const pruning = ref(false)
+// 书签导入：先选文件（不自动上传），确认后再执行导入/预览，避免误传大文件
+const importInput = ref(null)
+const importFile = ref(null)
+const importing = ref(false)
+const importResult = ref('')
+function pickImportFile() { importInput.value?.click() }
+function onImportPicked(e) {
+  importFile.value = e.target.files?.[0] || null
+  importResult.value = importFile.value ? `已选择：${importFile.value.name}` : ''
+}
+async function doImport(dryRun) {
+  if (!importFile.value) { say('请先选择书签文件', false); return }
+  importing.value = true
+  importResult.value = dryRun ? '正在解析…' : '正在导入…'
+  try {
+    const r = await api.importBookmarks(importFile.value, dryRun)
+    const parts = []
+    if (dryRun) parts.push(`可导入 ${r.total} 条`)
+    else parts.push(`导入 ${r.imported} 条`)
+    if (r.skipped) parts.push(`跳过重复 ${r.skipped} 条`)
+    if (r.groupsNew) parts.push(`新建分类 ${r.groupsNew} 个`)
+    if (r.truncated) parts.push('超过 2000 条已截断')
+    if (r.notes?.length) parts.push(r.notes.join('；'))
+    importResult.value = parts.join(' · ')
+    say(dryRun ? '解析完成（未写入）' : `导入完成：新增 ${r.imported} 条`, true)
+    if (!dryRun) {
+      importFile.value = null
+      if (importInput.value) importInput.value.value = ''
+      emit('changed')
+    }
+  } catch (e) {
+    importResult.value = '失败：' + e.message
+    say('导入失败：' + e.message, false)
+  } finally {
+    importing.value = false
+  }
+}
 async function loadChangeStats() {
   try {
     changeStats.value = await api.changesStats()
@@ -476,6 +513,24 @@ function deviceSeen(iso) {
               <div v-if="!devices.length" class="dim">暂无其他设备</div>
             </div>
             <button class="btn" @click="loadDevices">刷新列表</button>
+          </div>
+
+          <!-- 书签导入：从 Chrome/Edge 导出的 .html 或 WeTab 等 .json 一次导入，文件夹自动并入分类 -->
+          <div class="row col">
+            <div class="row-info">
+              <div class="row-name">书签导入</div>
+              <div class="row-desc">
+                支持 Chrome/Edge/Firefox 导出的书签 HTML（<code>书签管理器 → 导出书签</code>）与 WeTab 等导出的 JSON。
+                文件夹会并入分类；按网址判重，重复导入不会产生第二份。导入后各端点「同步刷新」即可看到。
+              </div>
+            </div>
+            <div class="mem-add">
+              <input ref="importInput" class="sp-input" type="file" accept=".html,.htm,.json,text/html,application/json" @change="onImportPicked" />
+              <button class="btn" :disabled="importing" @click="pickImportFile">{{ importing ? '导入中…' : '选择文件' }}</button>
+              <button class="btn" :disabled="importing || !importFile" @click="doImport(false)">导入</button>
+              <button class="btn" :disabled="importing || !importFile" @click="doImport(true)">仅预览</button>
+            </div>
+            <div v-if="importResult" class="dim">{{ importResult }}</div>
           </div>
 
           <!-- 存储与同步：变更历史（op_log）会随使用增长，手工清理可控 -->

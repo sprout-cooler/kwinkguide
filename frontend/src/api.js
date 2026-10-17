@@ -62,7 +62,9 @@ async function req(path, opts = {}, retried = false) {
   const auth = getAuth()
   const headers = { ...(opts.headers || {}) }
   if (auth?.token) headers.Authorization = 'Bearer ' + auth.token
-  if (opts.body) headers['Content-Type'] = 'application/json'
+  // FormData 必须让浏览器自己带 multipart boundary，手动设 JSON 头会导致服务端解析失败
+  const isForm = typeof FormData !== 'undefined' && opts.body instanceof FormData
+  if (opts.body && !isForm) headers['Content-Type'] = 'application/json'
   // 统一超时：NAS IP 可达但服务挂起时不能无限等待（同步刷新按钮要有明确结果）
   const timeout = opts.timeout || 12000
   const ctrl = new AbortController()
@@ -162,6 +164,7 @@ export const api = {
   changes: (cursor, limit) => changes(cursor, limit),
   push: (changes) => req('/api/changes', { method: 'POST', body: JSON.stringify({ changes }) }),
   containers: () => req('/api/containers'),
+  system: () => req('/api/system'),
   adopt: (id) => req(`/api/containers/${encodeURIComponent(id)}/adopt`, { method: 'POST' }),
   news: (source) => req('/api/news' + (source ? '?source=' + encodeURIComponent(source) : '')),
   weather: (city) => req('/api/weather?city=' + encodeURIComponent(city || '北京')),
@@ -189,6 +192,12 @@ export const api = {
       }
       throw e
     }
+  },
+  // 书签导入：multipart 上传（Chrome/Edge 书签 HTML、WeTab 等 JSON）；dryRun=true 只预览不落库
+  importBookmarks: (file, dryRun = false) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    return req('/api/import/bookmarks' + (dryRun ? '?dry_run=1' : ''), { method: 'POST', body: fd })
   },
   // 变更历史统计 / 清理（手工触发；服务端有"活跃设备游标 + 保留天数"双重保险）
   changesStats: (days) => req('/api/changes/stats' + (days ? '?days=' + days : '')),

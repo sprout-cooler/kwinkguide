@@ -2,7 +2,7 @@
 // 新标签页组件行：纪念日卡 + 今日资讯卡 + 天气卡 + 待办卡 + 笔记卡（与 Web 端同设计）
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import {
-  memorialDays, loadNews, loadWeather, getSetting,
+  memorialDays, loadNews, loadWeather, getSetting, loadSystem,
   loadTodos, saveTodos, loadNotes, saveNotes,
 } from '../../shared/sync.js'
 
@@ -52,7 +52,37 @@ async function refreshNews() {
   newsLoading.value = false
 }
 
+// ---- 系统监控（2.4）：只读 /api/system（服务端 30s 后台采样缓存，零外网流量）----
+const sys = ref({ cpuPercent: 0, memPercent: 0, memUsedMb: 0, memTotalMb: 0, load1: 0, load5: 0, uptimeSec: 0, containers: { running: 0, total: 0 }, sampledAt: '' })
+const sysErr = ref('')
+const sysAge = ref('')
+let sysTimer = 0
+
+async function loadSys() {
+  try {
+    const d = await loadSystem()
+    if (!d) { sysErr.value = '暂时读不到系统状态'; return }
+    if (!d.ok) { sysErr.value = '当前系统不支持采样（该功能需 Linux 环境）'; return }
+    sys.value = d
+    sysErr.value = ''
+    const ago = Math.max(0, Math.round((Date.now() - new Date(d.sampledAt).getTime()) / 1000))
+    sysAge.value = ago < 60 ? `${ago} 秒前` : `${Math.round(ago / 60)} 分钟前`
+  } catch (e) {
+    sysErr.value = '暂时读不到系统状态'
+  }
+}
+const uptimeText = computed(() => {
+  const s = sys.value.uptimeSec || 0
+  const d = Math.floor(s / 86400)
+  const h = Math.floor((s % 86400) / 3600)
+  if (d > 0) return `${d} 天 ${h} 小时`
+  const m = Math.floor((s % 3600) / 60)
+  return `${h} 小时 ${m} 分`
+})
+
 onMounted(() => {
+  loadSys()
+  sysTimer = setInterval(loadSys, 30000)
   refreshNews()
   newsTimer = setInterval(refreshNews, 10 * 60 * 1000)
   loadWeatherData()
@@ -64,6 +94,7 @@ onBeforeUnmount(() => {
   clearInterval(newsTimer)
   clearInterval(weatherTimer)
   if (noteSaveTimer) clearTimeout(noteSaveTimer)
+  clearInterval(sysTimer)
 })
 
 // ---- 天气 ----
@@ -201,6 +232,35 @@ function onNoteInput() {
         <span class="w-more">自动保存</span>
       </div>
       <textarea v-model="noteText" class="n-area" placeholder="随手记点什么…（1 秒后自动保存，跨端同步）" @input="onNoteInput"></textarea>
+    <!-- 系统监控（2.4）：读 NAS 本地采样缓存，零外网流量 -->
+    <div class="widget sysmon">
+      <div class="w-head">
+        <span class="w-title">🖥 系统状态</span>
+        <span class="w-more">{{ sysAge }}</span>
+      </div>
+      <div v-if="sysErr" class="t-empty">{{ sysErr }}</div>
+      <div v-else class="s-grid">
+        <div class="s-cell">
+          <div class="s-val">{{ sys.cpuPercent }}%</div>
+          <div class="s-label">CPU</div>
+          <div class="s-bar"><i :style="{ width: sys.cpuPercent + '%' }"></i></div>
+        </div>
+        <div class="s-cell">
+          <div class="s-val">{{ sys.memPercent }}%</div>
+          <div class="s-label">内存 {{ sys.memUsedMb }}/{{ sys.memTotalMb }} MB</div>
+          <div class="s-bar"><i :style="{ width: sys.memPercent + '%' }"></i></div>
+        </div>
+        <div class="s-cell">
+          <div class="s-val">{{ sys.load1 }}</div>
+          <div class="s-label">负载（5m {{ sys.load5 }}）</div>
+        </div>
+        <div class="s-cell">
+          <div class="s-val">{{ sys.containers.running }}/{{ sys.containers.total }}</div>
+          <div class="s-label">容器运行 / 总数</div>
+        </div>
+      </div>
+      <div v-if="sys.uptimeSec" class="s-uptime">已运行 {{ uptimeText }}</div>
+    </div>
     </div>
   </div>
 </template>
@@ -279,4 +339,13 @@ function onNoteInput() {
 }
 .n-list a:hover { color: var(--accent); }
 .n-loading { font-size: 12px; color: var(--text-dim); padding: 12px 0; }
+
+/* 系统监控 */
+.s-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; margin-top: 4px; }
+.s-cell { min-width: 0; }
+.s-val { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.s-label { font-size: 11.5px; color: var(--text-dim); margin-top: 2px; }
+.s-bar { height: 4px; border-radius: 3px; background: var(--tile-icon-bg, rgba(120,140,180,.18)); margin-top: 6px; overflow: hidden; }
+.s-bar i { display: block; height: 100%; background: var(--accent); border-radius: 3px; transition: width .4s ease; }
+.s-uptime { font-size: 11.5px; color: var(--text-dim); margin-top: 10px; }
 </style>

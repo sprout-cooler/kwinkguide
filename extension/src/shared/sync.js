@@ -602,6 +602,15 @@ export function describeSyncResult(r) {
   return msg
 }
 
+// 系统监控（2.4）：只读服务端 30s 后台采样缓存；失败静默返回 null（组件显示"暂时读不到"）
+export async function loadSystem() {
+  try {
+    return await req('/api/system')
+  } catch {
+    return null
+  }
+}
+
 // 冲突副本数量（设置页展示"本地版本已保留 N 份"，证明没有静默丢写）
 export async function conflictCount() { return db.conflictCount() }
 

@@ -189,4 +189,76 @@ const stillOK = await jreq('/api/health')
 assert.equal(stillOK.status, 200, 'favicon 失败不应影响其他接口')
 ok('⑨ favicon：非法协议/凭据一律 400，抓不到 404 且不影响其他接口')
 
+// ---- ⑩ 书签导入（Chrome Netscape HTML + 判重 + 预览）----
+const netscape = `<!DOCTYPE NETSCAPE-Bookmark-file-1>
+<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">
+<TITLE>Bookmarks</TITLE><H1>Bookmarks</H1>
+<DL><p>
+    <DT><H3 ADD_DATE="1" LAST_MODIFIED="1" PERSONAL_TOOLBAR_FOLDER="true">书签栏</H3>
+    <DL><p>
+        <DT><A HREF="https://github.com/" ADD_DATE="1">GitHub &amp; Co</A>
+        <DT><H3 ADD_DATE="2">开发</H3>
+        <DL><p>
+            <DT><A HREF="https://go.dev/" ADD_DATE="3">Go 官网</A>
+            <DT><A HREF="https://golang.org/#doc" ADD_DATE="4">文档</A>
+        </DL><p>
+    </DL><p>
+    <DT><H3>影音</H3>
+    <DL><p>
+        <DT><A HREF="http://nas.local:8096/">Jellyfin</A>
+    </DL><p>
+</DL><p>`
+
+async function postFile(path, filename, content, contentType = 'text/html') {
+  const fd = new FormData()
+  fd.append('file', new Blob([content], { type: contentType }), filename)
+  return fetch(BASE + path, { method: 'POST', headers: { Authorization: 'Bearer ' + TOKEN }, body: fd })
+}
+
+// 预览：只统计不落库（imported 字段的含义是"将导入多少"）
+const beforeItems = await jreq('/api/items', { headers: H })
+let pv = await (await postFile('/api/import/bookmarks?dry_run=1', 'b.html', netscape)).json()
+assert.equal(pv.dryRun, true)
+assert.equal(pv.total, 4, '应解析出 4 条书签（书签栏内的条目 + 嵌套两文件夹）')
+assert.equal(pv.imported, 4, '预览应给出"将导入 4 条"')
+const afterPreview = await jreq('/api/items', { headers: H })
+assert.equal(afterPreview.data.items.length, beforeItems.data.items.length,
+  '预览模式绝不能写入任何条目')
+ok('⑩a 书签导入预览：解析 4 条、可导入 4 条，且 items 表零变化')
+
+// 正式导入
+let imp = await (await postFile('/api/import/bookmarks', 'b.html', netscape)).json()
+assert.equal(imp.imported, 4, '应导入 4 条')
+assert.equal(imp.groupsNew, 2, '应新建「开发」「影音」两个分类（顶层「书签栏」不算分类）')
+ok('⑩b 正式导入：4 条入账 + 文件夹并入分类')
+
+// 重复导入同一份文件 → 全部判重跳过（不产生第二份）
+let again = await (await postFile('/api/import/bookmarks', 'b.html', netscape)).json()
+assert.equal(again.imported, 0, '重复导入不得新增')
+assert.equal(again.skipped, 4, '4 条都应判为重复')
+ok('⑩c 重复导入：全部判重跳过（幂等）')
+
+// URL 归一化：尾斜杠/大小写 host/fragment 变化也算重复
+let norm = await (await postFile('/api/import/bookmarks', 'b2.html',
+  netscape.replace('https://go.dev/', 'https://GO.dev/#install'))).json()
+assert.equal(norm.imported, 0, 'URL 归一化后应判为重复')
+ok('⑩d URL 归一化：host 大小写 / 尾斜杠 / fragment 不影响判重')
+
+// 条目确实落到 items 表且带上了分类与标题实体还原
+const itemsNow = await jreq('/api/items', { headers: H })
+const titles = itemsNow.data.items.map((i) => i.title)
+assert.ok(titles.includes('GitHub & Co'), '标题里的 HTML 实体应被还原')
+const goItem = itemsNow.data.items.find((i) => i.url === 'https://go.dev/')
+assert.ok(goItem && goItem.group_id, '导入条目应带上分类 group_id')
+const groupsRaw = await jreq('/api/settings?key=nav.groups', { headers: H })
+const groups = JSON.parse(groupsRaw.data.value || '[]')
+assert.ok(groups.some((g) => g.name === '开发'), 'nav.groups 应新增「开发」分类')
+ok('⑩e 落库校验：标题实体还原、group_id 正确、分类写入 nav.groups')
+
+// 非书签内容不应误导入
+const junk = await (await postFile('/api/import/bookmarks', 'x.txt', 'just some text')).json()
+assert.equal(junk.total, 0, '非书签文件应解析为 0 条')
+assert.ok((junk.notes || []).length > 0, '应给出提示而不是静默')
+ok('⑩f 非法文件：解析 0 条并给出提示')
+
 console.log(`\n同步协议冒烟测试：${passed} 项全部通过`)

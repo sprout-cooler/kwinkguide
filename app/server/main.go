@@ -100,11 +100,15 @@ func registerAPI(r *gin.Engine, cfg config, store *Store) {
 			auth.GET("/changes", handleChangesGet(store))
 			auth.POST("/changes", handleChangesPost(store))
 			// 变更历史统计与清理（手工触发；服务端有"活跃设备游标 + 保留天数"双重保险）
+			// 书签导入（Chrome/Edge 书签 HTML、WeTab 等 JSON）
+			auth.POST("/import/bookmarks", handleImportBookmarks(store))
 			auth.GET("/changes/stats", handleChangesStats(store))
 			auth.POST("/changes/prune", handleChangesPrune(store))
 			auth.GET("/items", handleListItems(store))
 			auth.GET("/settings", handleSettingsGet(store))
 			auth.PUT("/settings", handleSettingsPut(store))
+			auth.GET("/system", handleSystem())
+			// 系统监控：只读后台采样缓存（30s 一轮）
 			auth.GET("/containers", listContainersHandler(cfg.DockerSock, store))
 			// adopt 与 start/stop/restart 共用 :action 参数段（gin 不支持同级静态+参数段）
 			auth.POST("/containers/:id/:action", handleContainerAction(store, cfg.DockerSock))
@@ -272,6 +276,9 @@ func main() {
 	// 网关引擎（unix socket / dev TCP）：Web UI + 授权 + 全量 API
 	gwEngine := buildGatewayEngine(cfg, store)
 	gwServer := &http.Server{Handler: withPrefixStrip(gwEngine, cfg.GatewayPrefix)}
+
+	// 系统监控后台采样（30s 一轮，接口只读缓存——绝不在请求路径里等采样）
+	startSystemSampler(cfg.DockerSock)
 
 	// 设备直连引擎（TCP）：Bearer-only，插件通道
 	servers := []*http.Server{gwServer}

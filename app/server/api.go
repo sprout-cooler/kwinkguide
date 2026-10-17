@@ -5,6 +5,7 @@ package main
 
 import (
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"strconv"
@@ -136,6 +137,68 @@ func handleChangesGet(store *Store) gin.HandlerFunc {
 
 type pushBody struct {
 	Changes []change `json:"changes"`
+}
+
+// ---- 书签导入（P2-2）----
+
+// handleImportBookmarks POST /api/import/bookmarks
+// 形参二选一：multipart/form-data 的 file 字段，或直接 POST 原始文件字节（curl 方便）。
+// dry_run=1 时只解析不落库，用于"先看看会导入多少"。
+func handleImportBookmarks(store *Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		owner := ownerOf(c)
+		dryRun := c.Query("dry_run") == "1" || c.PostForm("dry_run") == "1"
+
+		var (
+			data     []byte
+			filename = c.Query("filename")
+		)
+		if fh, err := c.FormFile("file"); err == nil {
+			f, err := fh.Open()
+			if err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "无法读取上传文件"})
+				return
+			}
+			defer f.Close()
+			data, err = io.ReadAll(io.LimitReader(f, importMaxBytes+1))
+			if err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "读取文件失败"})
+				return
+			}
+			if filename == "" {
+				filename = fh.Filename
+			}
+		} else {
+			// 非 multipart：直接读原始请求体（curl -d @bookmarks.html 方便）
+			if b, err := io.ReadAll(io.LimitReader(c.Request.Body, importMaxBytes+1)); err == nil {
+				data = b
+			}
+		}
+		if len(data) == 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "未收到文件内容"})
+			return
+		}
+		if len(data) > importMaxBytes {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "文件超过 8MB"})
+			return
+		}
+
+		stats, err := store.ImportBookmarks(owner, data, filename, dryRun)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		if stats.Imported > 0 && !dryRun {
+			// 广播变更：其他设备与页面可立即增量拉到新条目
+			hub.publish(owner, gin.H{"type": "change", "scope": "items", "reason": "import"})
+		}
+		statsMap := map[string]any{
+			"total": stats.Total, "imported": stats.Imported, "skipped": stats.Skipped,
+			"groupsNew": stats.GroupsNew, "truncated": stats.Truncated, "notes": stats.Notes,
+			"dryRun": dryRun,
+		}
+		c.JSON(http.StatusOK, statsMap)
+	}
 }
 
 // ---- 变更历史统计 / 清理（手工触发，避免误删）----
