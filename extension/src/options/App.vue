@@ -3,7 +3,8 @@
 import { ref, onMounted } from 'vue'
 import {
   pair, unpair, syncNow, getConfig, isConfigured,
-  accountAuth, recheckDevice, probeDevice,
+  accountAuth, probeDevice, resolveDevice, recheckDevice,
+  ensureOriginPermission, ensureDevicePermissions, hostOf, healthAt,
   loadMemorials, saveMemorials, getSetting, setSetting,
 } from '../shared/sync.js'
 
@@ -34,6 +35,14 @@ function say(text, ok = false) {
   msg.value = text
   msgOk.value = ok
   setTimeout(() => { if (msg.value === text) msg.value = '' }, 8000)
+}
+
+// 直连地址是怎么找到的（排障时一眼看出走了哪条路）
+function howText(via) {
+  return {
+    direct: '直连可用', 'gateway-hint': '经网关拿到服务端真实端口',
+    scan: '端口扫描命中（服务端已自动换埠）', manual: '手动填写',
+  }[via] || via || '未知'
 }
 
 async function load() {
@@ -76,7 +85,7 @@ async function doAccountAuth() {
     const r = await accountAuth(gwInput.value, name)
     await load()
     if (r.picked) {
-      say(`② 令牌已获取 → ③ 已连通 ${r.picked}`, true)
+      say(`② 令牌已获取 → ③ 已连通 ${r.picked}（${howText(r.via)}）`, true)
       await syncNow()
       await load()
       say(`✅ 授权成功（${r.username || '已登录'}），数据已同步`, true)
@@ -125,31 +134,48 @@ async function doPair() {
   busy.value = false
 }
 
-// ---- 直连地址管理（授权成功但探测失败时手动补地址 + 重新检查） ----
+// ---- 直连地址管理：自动解析优先，手动补地址为兜底 ----
+// 三条路：① 已存地址 ② 问网关拿服务端真实端口 ③ 并发扫描候选端口
+// （服务端在端口被占用时会自动换埠，插件不该假设固定端口）
 async function doRecheck() {
   busy.value = true
   try {
     const manual = (manualOrigin.value || '').trim().replace(/\/+$/, '')
-    let finalOrigin = ''
+    let res = { picked: '', via: 'none', tried: [] }
     if (manual) {
-      // 手动地址先探测、采信可达的（不能直接视为连通）
-      finalOrigin = await probeDevice([manual])
+      const ok = await probeDevice([manual])   // 手动地址同样要先验证确系本服务
+      if (ok) res = { picked: ok, via: 'manual', tried: [manual] }
     }
-    if (!finalOrigin) finalOrigin = await recheckDevice()
-    if (finalOrigin) {
-      await chrome.storage.local.set({ nasOrigin: finalOrigin })
+    if (!res.picked) {
+      const c = await getConfig()
+      try { await ensureDevicePermissions(hostOf(c.gatewayBase) || hostOf(c.nasOrigin)) } catch { /* 缺权限也不阻断 */ }
+      res = await resolveDevice({ forceScan: true })
+    }
+    if (res.picked) {
+      await chrome.storage.local.set({ nasOrigin: res.picked })
       await load()
-      say(`✅ 已连通 ${finalOrigin}`, true)
+      const how = {
+        direct: '沿用已存地址', 'gateway-hint': '经网关拿到服务端真实端口',
+        scan: '端口扫描命中（服务端已自动换埠）', manual: '手动地址',
+      }[res.via] || res.via
+      say(`✅ 已连通 ${res.picked} — ${how}`, true)
       await syncNow()
       await load()
     } else {
       await load()
-      say('❌ 仍未连通。两条路都试过了：① 设备直连端口（升级 fpk 0.5.16 后服务端会自动换埠，无需手填）；② 点「登录 fnOS」在主浏览器登录后走网关。请先登录再重新检查')
+      say(`❌ 仍未连通。已试：${(res.tried || []).join(' ｜ ') || '无可用线索'}。请在浏览器打开 NAS 的 KwinkGuide 网页确认服务在运行，并在主浏览器登录 fnOS 后重试（网关通道会告诉我们真实端口）`, true)
     }
   } catch (e) {
     say('❌ ' + (e.message || String(e)))
   }
   busy.value = false
+}
+
+// 手动校验：直接在浏览器打开 health（出现含 service=kwinkguide 的 JSON 即端口通）
+function openHealth() {
+  const base = (origin.value || manualOrigin.value || gwInput.value || '').trim().replace(/\/+$/, '')
+  if (!base) { say('先填入 NAS 地址'); return }
+  window.open(base + '/api/health', '_blank')
 }
 
 async function doSync() {
@@ -230,6 +256,8 @@ onMounted(load)
       <div class="kv"><span>上次同步</span><b>{{ lastSync ? new Date(lastSync).toLocaleString() : '—' }}</b></div>
       <div class="row-btns">
         <button class="btn primary" :disabled="busy" @click="doSync">{{ busy ? '同步中…' : '立即同步' }}</button>
+        <button class="btn" :disabled="busy" @click="doRecheck">{{ busy ? '解析中…' : '重新解析直连地址' }}</button>
+        <button class="btn" @click="openHealth">health 校验</button>
         <button class="btn" @click="doUnpair">清除本机授权</button>
       </div>
       <!-- 直连地址优化（网关兜底已可用时作为可选项） -->
@@ -352,6 +380,8 @@ onMounted(load)
         · 新标签页数据保存在本机 IndexedDB，离线可用；改动以脏标记方式排队，联网后自动推送到 NAS。<br />
         · 后台每 5 分钟自动增量同步；打开新标签页、本地写入后也会即时同步。<br />
         · 同步走设备直连端口（Bearer 令牌），不依赖浏览器里的 fnOS 登录态。<br />
+        · 直连端口由服务端决定：若 fnOS 注入的端口被占用，服务端会自动换到下一个可用端口，
+          插件通过「问网关 / 端口扫描」自动找到它，无需手动填写地址。<br />
         · 冲突策略：以最新修订为准，被覆盖的一方在服务端保留冲突副本（基础版）。
       </p>
     </section>

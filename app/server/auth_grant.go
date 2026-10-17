@@ -60,7 +60,10 @@ func csrfCheck(c *gin.Context) bool {
 
 // handleGrantMint 「NAS 账号授权」设备令牌签发（仅网关引擎注册）。
 // 带完整请求日志：真机排障时从容器日志即可看到 mint 是否到达、参数是否齐全。
-func handleGrantMint(store *Store, devicePort string) gin.HandlerFunc {
+//
+// devicePortFn 必须传「按请求时求值」的函数而不是端口字符串：设备直连可能已换埠
+// （fnOS 注入端口被同机应用占用），此时正确端口只有绑定完成后才知道。
+func handleGrantMint(store *Store, devicePortFn func() string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		uid := c.GetHeader("X-Trim-Userid")
 		var body mintReq
@@ -100,14 +103,18 @@ func handleGrantMint(store *Store, devicePort string) gin.HandlerFunc {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
-		log.Printf("[grant/mint] OK device=%s owner=%s (fnos_uid=%s username=%s)", deviceId, owner, c.GetHeader("X-Trim-Userid"), c.GetHeader("X-Trim-Username"))
+		// device_base 直接给出完整直连基址：插件无需扫描端口，只验一次即可。
+		// 端口为实际绑定值（换埠后同步），不再是配置里的注入值。
+		port := devicePortFn()
+		log.Printf("[grant/mint] OK device=%s owner=%s (fnos_uid=%s username=%s) device_port=%s", deviceId, owner, c.GetHeader("X-Trim-Userid"), c.GetHeader("X-Trim-Username"), port)
 		c.JSON(http.StatusOK, gin.H{
 			"token":        token,
 			"device_id":    deviceId,
 			"device_name":  name,
 			"username":     c.GetHeader("X-Trim-Username"),
 			"is_admin":     c.GetHeader("X-Trim-Isadmin") == "true",
-			"device_port":  devicePort,
+			"device_port":  port,
+			"device_base":  deviceBase(c.Request.Host, port),
 			"redirect_uri": body.RedirectUri,
 			"state":        body.State,
 		})

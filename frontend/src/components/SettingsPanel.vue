@@ -52,6 +52,18 @@ function copyCode() {
           <b :class="health ? 'ok' : 'bad'">{{ health ? '正常（' + health.service + '）' : '不可达' }}</b>
         </div>
         <div class="kv"><span>导航条目</span><b>{{ itemCount }} 条</b></div>
+        <!-- 设备直连端口：显示服务端「实际绑定」的端口（被占用时会自动更换），
+             点击可在浏览器验证；插件通过网关 health 自动获取此地址 -->
+        <div v-if="health?.device_base" class="kv">
+          <span>设备直连地址</span>
+          <b class="mono">
+            <a :href="health.device_base + '/api/health'" target="_blank" rel="noopener">{{ health.device_base }}</a>
+          </b>
+        </div>
+        <div v-else class="kv"><span>设备直连端口</span><b class="bad">未启用</b></div>
+        <p v-if="health?.device_base" class="dim">
+          浏览器插件走此地址同步（端口由服务端自动选定，冲突时自动更换；点击可校验连通性）。
+        </p>
       </section>
 
       <section class="sec">

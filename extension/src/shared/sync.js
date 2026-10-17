@@ -32,35 +32,118 @@ export function normalizeGateway(raw) {
   return { origin, appBase }
 }
 
-// 网关地址 → 设备直连候选（host 相同、注入端口/39232 兜底）
+// 网关地址 → 设备直连候选（host 相同、指定端口/39232 兜底）
 export function deviceCandidates(gwOrigin, devicePort) {
-  const host = new URL(gwOrigin).hostname
+  const host = hostOf(gwOrigin)
+  if (!host) return []
   const list = []
   if (devicePort) list.push(`http://${host}:${devicePort}`)
   list.push(`http://${host}:${DEFAULT_DEVICE_PORT}`)
   return [...new Set(list)]
 }
 
-// 探测设备直连地址：/api/health 返回 JSON 且 status=ok 即可达。
-// 逐个记录失败原因（控制台可见）：真机排障时能区分"权限未授/端口不通/响应不对"。
+export function hostOf(raw) {
+  try { return new URL(String(raw || '')).hostname } catch { return '' }
+}
+export function portOf(raw) {
+  try { return new URL(String(raw || '')).port || '' } catch { return '' }
+}
+
+// ⚠️ 服务指纹：必须校验 service === 'kwinkguide' 才能采信一个地址。
+// 真机教训（2026-10-16）：39231 被同机 fnosvault 占用且同样提供 /api/health，
+// 旧版探测只判断 status === 'ok' → 插件认错服务：授权成功却推送0/拉取0、读不到版本。
+export const SERVICE_FINGERPRINT = 'kwinkguide'
+
+// 服务端换埠候选（与 app/server/main.go 的 devicePortFallbacks 保持一致）；
+// 39231 排在末尾：它可能是本应用注册的旧端口，也可能是别的 honeypot。
+export const DEVICE_PORT_RANGE = ['39232', '39233', '39234', '39235', '39236', '39237', '39238', '39239', '39240', '39231']
+
+// healthAt 取 /api/health 并校验服务指纹；不可达/不是本服务一律返回 null。
+// 逐个记录失败原因（控制台可见）：真机排障时能区分"端口不通/返回网页/是别的应用"。
+export async function healthAt(base, { timeout = 3000, credentials } = {}) {
+  const url = String(base || '').replace(/\/+$/, '') + '/api/health'
+  if (!base) return null
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), timeout)
+  try {
+    const res = await fetch(url, { signal: ctrl.signal, ...(credentials ? { credentials } : {}) })
+    const ct = res.headers.get('content-type') || ''
+    if (!res.ok) { console.log('[kwinkguide:probe] HTTP', res.status, base); return null }
+    if (!ct.includes('json')) { console.log('[kwinkguide:probe] 非 JSON（登录页？）', base, ct); return null }
+    const data = await res.json().catch(() => null)
+    if (!data || data.status !== 'ok') { console.log('[kwinkguide:probe] 响应不符合预期', base, data); return null }
+    if (data.service !== SERVICE_FINGERPRINT) {
+      console.log('[kwinkguide:probe] 非本服务（别的应用占了该端口）', base, data.service); return null
+    }
+    return data
+  } catch (e) {
+    console.log('[kwinkguide:probe] 不可达', base, e && e.message)
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+// 探测设备直连地址：逐个候选，返回第一个"确认是 KwinkGuide"的基址。
 export async function probeDevice(candidates) {
   for (const base of candidates) {
-    try {
-      const ctrl = new AbortController()
-      const timer = setTimeout(() => ctrl.abort(), 3000)
-      const res = await fetch(base + '/api/health', { signal: ctrl.signal })
-      clearTimeout(timer)
-      const ct = res.headers.get('content-type') || ''
-      if (!res.ok) { console.log('[kwinkguide:probe] HTTP', res.status, base); continue }
-      if (!ct.includes('json')) { console.log('[kwinkguide:probe] 非 JSON 响应', base, ct); continue }
-      const data = await res.json().catch(() => null)
-      if (data && data.status === 'ok') return base
-      console.log('[kwinkguide:probe] 响应不符合预期', base, data)
-    } catch (e) {
-      console.log('[kwinkguide:probe] 不可达', base, e && e.message)
-    }
+    if (await healthAt(base)) return base
   }
   return ''
+}
+
+// 端口扫描（并发、保序）：服务端可能已换到任何候选端口，逐一串行太慢。
+export async function scanDevicePorts(host, ports, timeout = 2500) {
+  const list = [...new Set(ports.filter(Boolean))]
+  const results = await Promise.all(list.map(async (p) => {
+    const base = `http://${host}:${p}`
+    return (await healthAt(base, { timeout })) ? base : ''
+  }))
+  return results.find(Boolean) || ''
+}
+
+/**
+ * 解析真实设备直连地址（自愈核心）。三级递进，成功即返回：
+ *   ① 已存直连地址仍然有效（快路径）
+ *   ② 问网关 /api/health：服务端会把「实际绑定的端口」写在 device_port / device_base 里
+ *      ——这是唯一可信的真值，比任何本地假设都准
+ *   ③ 按候选端口并发扫描（服务端自行换埠兜底后仍能找到）
+ * 插件不再假设固定端口，也不需要用户手填地址。
+ */
+export async function resolveDevice({ hints = [], forceScan = false, timeout = 2500 } = {}) {
+  const cfg = await getConfig()
+  const tried = []
+
+  if (cfg.nasOrigin && !forceScan) {
+    tried.push(cfg.nasOrigin)
+    const h = await healthAt(cfg.nasOrigin, { timeout })
+    if (h) return { picked: cfg.nasOrigin, via: 'direct', health: h, tried }
+  }
+
+  if (cfg.gatewayBase) {
+    tried.push(cfg.gatewayBase + ' (gateway)')
+    const gh = await healthAt(cfg.gatewayBase, { timeout: 4000, credentials: 'include' })
+    if (gh) {
+      const host = hostOf(gh.device_base || cfg.gatewayBase)
+      const cands = [gh.device_base, gh.device_port ? `http://${host}:${gh.device_port}` : ''].filter(Boolean)
+      for (const c of cands) {
+        tried.push(c)
+        if (await healthAt(c, { timeout })) return { picked: c, via: 'gateway-hint', health: gh, tried }
+      }
+    }
+  }
+
+  const host = hostOf(cfg.gatewayBase) || hostOf(cfg.nasOrigin)
+  if (host) {
+    const ports = [...hints, portOf(cfg.nasOrigin), portOf(cfg.auth?.device_base), cfg.auth?.device_port, ...DEVICE_PORT_RANGE]
+    tried.push(`scan ${host}:[${ports.filter(Boolean).join(',')}]`)
+    const picked = await scanDevicePorts(host, ports, timeout)
+    if (picked) {
+      const h = await healthAt(picked, { timeout })
+      return { picked, via: 'scan', health: h, tried }
+    }
+  }
+  return { picked: '', via: 'none', tried }
 }
 
 // 动态申请站点权限：Chrome 走 optional_host_permissions；
@@ -71,6 +154,20 @@ export async function ensureOriginPermission(origin) {
   const has = await api.permissions.contains({ origins: [u] })
   if (has) return true
   return api.permissions.request({ origins: [u] })
+}
+
+// 一次性申请某个 NAS 主机上「全部候选直连端口」的权限。
+// 必须在用户手势内调用：服务端可能换到任何候选端口，扫描时若缺临时权限会被浏览器直接拦掉。
+export async function ensureDevicePermissions(host) {
+  if (!host) return false
+  const api = globalThis.browser ?? chrome
+  const origins = [`http://${host}/*`, ...DEVICE_PORT_RANGE.map((p) => `http://${host}:${p}/*`)]
+  try {
+    return await api.permissions.request({ origins })
+  } catch (e) {
+    console.log('[kwinkguide:perm] 批量权限申请失败', e && e.message)
+    return false
+  }
 }
 
 // ---- 配对（方式二：Web 端 6 位配对码，设备端口直连兑换） ----
@@ -144,8 +241,10 @@ export async function accountAuth(gatewayInput, deviceName) {
   const idApi = identityApi()
   if (!idApi) throw new Error('当前浏览器不支持扩展授权窗口，请改用配对码方式')
 
-  // 1) 预申请权限：授权窗口返回后手势可能已失效，必须在 launchWebAuthFlow 之前
+  // 1) 预申请权限：授权窗口返回后手势可能已失效，必须在 launchWebAuthFlow 之前。
+  //    一次性覆盖全部候选直连端口——服务端换过端口时扫描不会被权限卡住。
   const candidates = deviceCandidates(gw.origin, DEFAULT_DEVICE_PORT)
+  try { await ensureDevicePermissions(hostOf(gw.origin)) } catch { /* 批量失败不阻断 */ }
   for (const base of [gw.origin, ...candidates]) {
     try { await ensureOriginPermission(base) } catch { /* 单个候选被拒不阻断，可手动补 */ }
   }
@@ -183,44 +282,56 @@ export async function accountAuth(gatewayInput, deviceName) {
   const token = resp.get('access_token') || ''
   if (!token || token === 'undefined') throw new Error('授权回调中没有设备令牌，请重试')
 
-  // 4) 令牌先落盘（只出现这一次）；地址探测失败也不清令牌
-  const devicePort = resp.get('device_port') || String(DEFAULT_DEVICE_PORT)
+  // 4) 令牌先落盘（只出现这一次）；地址解析失败也不清令牌
+  const devicePort = resp.get('device_port') || ''
+  const deviceBase = resp.get('device_base') || ''
   const auth = {
     device_id: resp.get('device_id') || '',
     token,
     username: resp.get('username') || '',
+    device_port: devicePort,
+    device_base: deviceBase,
   }
-  // 探测带重试：升级安装后容器重建镜像需 30–60s，此窗口内授权不应误报失败
-  let picked = ''
-  for (let attempt = 0; attempt < 3 && !picked; attempt++) {
+  // 先落盘（含网关地址）：后面「问网关真实端口」这一步要用到 gatewayBase
+  await chrome.storage.local.set({ gatewayBase: gw.appBase, auth, cursor: 0 })
+  // 5) 三级解析直连地址（带重试）：升级安装后容器重建镜像需 30–60s，
+  //    此窗口内授权不应误报失败
+  let res = null
+  for (let attempt = 0; attempt < 3 && !res?.picked; attempt++) {
     if (attempt > 0) {
-      console.log('[kwinkguide:auth] ④ 探测第', attempt + 1, '轮', candidates)
+      console.log('[kwinkguide:auth] ④ 第', attempt + 1, '轮解析直连地址', deviceBase || devicePort)
       await new Promise((r) => setTimeout(r, 3000))
     }
-    picked = await probeDevice(deviceCandidates(gw.origin, devicePort))
+    res = await resolveDevice({
+      hints: [portOf(deviceBase) || devicePort, String(DEFAULT_DEVICE_PORT)],
+      timeout: 3000,
+    })
   }
-  console.log('[kwinkguide:auth] ④ 探测结果', picked || '不可达')
-  await chrome.storage.local.set({
-    nasOrigin: picked || '',
-    gatewayBase: gw.appBase,
-    auth,
-    cursor: 0,
-  })
-  return { picked, candidates: deviceCandidates(gw.origin, devicePort), username: auth.username, viaGateway: !picked && !!gw.appBase }
+  const picked = res?.picked || ''
+  console.log('[kwinkguide:auth] ④ 解析结果', picked || '不可达', 'via=' + res?.via)
+  await chrome.storage.local.set({ nasOrigin: picked })
+  return {
+    picked,
+    via: res?.via || 'none',
+    tried: res?.tried || [],
+    candidates: deviceCandidates(gw.origin, devicePort),
+    username: auth.username,
+    viaGateway: !picked && !!gw.appBase,
+  }
 }
 
-// 授权后「重新检查」：重试设备直连候选，成功则补全 nasOrigin
+// 授权后「重新检查」（如按钮触发）：先把全部候选端口的权限补齐，再跑三级解析，
+// 成功则补全 nasOrigin。返回 {picked, via, tried} 便于 UI 说明到底走了哪条路。
 export async function recheckDevice() {
-  const { gatewayBase, auth } = await getConfig()
-  if (!auth) throw new Error('尚未授权或配对')
-  let gwOrigin = ''
-  if (gatewayBase) {
-    try { gwOrigin = new URL(gatewayBase).origin } catch { gwOrigin = '' }
+  const cfg = await getConfig()
+  if (!cfg.auth) throw new Error('尚未授权或配对')
+  const host = hostOf(cfg.gatewayBase) || hostOf(cfg.nasOrigin)
+  if (host) {
+    try { await ensureDevicePermissions(host) } catch { /* 缺权限也能走已授权端口 */ }
   }
-  const candidates = gwOrigin ? deviceCandidates(gwOrigin, DEFAULT_DEVICE_PORT) : []
-  const picked = await probeDevice(candidates)
-  if (picked) await chrome.storage.local.set({ nasOrigin: picked })
-  return picked
+  const r = await resolveDevice({ forceScan: true })
+  if (r.picked) await chrome.storage.local.set({ nasOrigin: r.picked })
+  return { picked: r.picked, via: r.via, tried: r.tried }
 }
 
 // ---- 请求封装（双入口，对齐 fnosvault nas-client）----
@@ -256,20 +367,26 @@ async function reqOnce(base, path, opts) {
   return data
 }
 
-async function req(path, opts = {}, retried = false) {
+async function req(path, opts = {}, retried = false, healed = false) {
   const { nasOrigin, gatewayBase, auth } = await getConfig()
   if (!nasOrigin && !gatewayBase) throw new Error('未连接 NAS（请完成账号授权或配对）')
   if (!auth || !auth.token) throw new Error('未连接 NAS（请完成账号授权或配对）')
 
   let primaryErr = null
+  let wrongService = false
   if (nasOrigin) {
     try {
       return await reqOnce(nasOrigin, path, opts)
     } catch (e) {
-      // 仅网络级失败/疑似登录页 HTML 才回退网关；明确的 HTTP 业务错误（401/400）不回退
+      // 仅网络级失败/疑似登录页 HTML 才继续尝试其它通道；明确的 HTTP 业务错误（401/400）不回退
       primaryErr = e
-      const fallbackable = e.code === 'BAD_RESPONSE' || /无法连接|Failed to fetch|NetworkError/i.test(String(e.message))
-      if (!fallbackable) throw e
+      const netFail = e.code === 'BAD_RESPONSE' || /无法连接|Failed to fetch|NetworkError/i.test(String(e.message))
+      // ⚠️ 401 也可能是"认错服务"：地址指向占用该端口的同机其它应用（真机：39231 上的 fnosvault），
+      // 它对我们的令牌一律 401。此时该换地址重试，而不是让用户去重新授权。
+      if (!netFail && e.status === 401) {
+        wrongService = !(await healthAt(nasOrigin, { timeout: 2000 }))
+      }
+      if (!netFail && !wrongService) throw e
     }
   }
   if (gatewayBase && !retried) {
@@ -280,10 +397,41 @@ async function req(path, opts = {}, retried = false) {
       if (!nasOrigin) throw e
     }
   }
+  // 两条路都不通：服务端很可能已经换过端口（升级后 fnOS 仍注入旧端口 → 自动换埠兜底）。
+  // 重新解析一次真实地址再重试——插件无需用户干预即可自愈。
+  if (!healed) {
+    const r = await resolveDevice({ forceScan: true }).catch(() => ({ picked: '' }))
+    if (r.picked) {
+      console.log('[kwinkguide:req] 已重新解析直连地址', nasOrigin || '(空)', '->', r.picked, 'via=' + r.via)
+      await chrome.storage.local.set({ nasOrigin: r.picked })
+      return req(path, opts, retried, true)
+    }
+    if (wrongService) {
+      throw new Error('直连地址指向的不是 KwinkGuide 服务（该端口被同机其它应用占用），且未找到可用端口；请在 NAS 端确认应用已启动')
+    }
+  }
   throw primaryErr || new Error('未连接 NAS')
 }
 
 // ---- 拉取：按 seq 游标增量应用到本地库 ----
+
+// 一次性迁移（v0.4.16 修复）：
+// 旧版 pullNow 读取的是 c.Item / c.Rev，而 Go 服务端 change 的 JSON 标签是
+// 小写 item / rev → 全部 upsert 被静默跳过、applied 恒为 0，但游标仍被保存推进，
+// 导致存量用户的数据被永久跳过。这里对「游标已推进但本地为空」的存量安装重置游标补拉。
+export async function migrateLegacyPullCursor() {
+  const { fixPullCaseV1 } = await chrome.storage.local.get(['fixPullCaseV1'])
+  if (fixPullCaseV1) return false
+  const { cursor = 0 } = await chrome.storage.local.get(['cursor'])
+  await chrome.storage.local.set({ fixPullCaseV1: true })
+  if (cursor > 0) {
+    await chrome.storage.local.set({ cursor: 0 })
+    console.log('[kwinkguide:migrate] 修复拉取字段名大小写：游标重置 0，将重新全量补拉')
+    return true
+  }
+  return false
+}
+
 export async function pullNow() {
   const { auth } = await getConfig()
   if (!auth) return { skipped: 'unpaired' }
@@ -294,8 +442,8 @@ export async function pullNow() {
     for (const c of d.changes || []) {
       const local = await db.getItem(c.id)
       if (local && local.dirty) continue // 本地未推送变更优先，随后 pushDirty 处理
-      if (c.op === 'upsert' && c.Item) {
-        const it = c.Item
+      if (c.op === 'upsert' && c.item) {
+        const it = c.item
         await db.putItem({
           id: it.ID, type: it.Type || 'link', title: it.Title || '', url: it.URL || '',
           lan_url: it.LanURL || '', wan_url: it.WanURL || '', icon: it.Icon || '',
@@ -303,7 +451,7 @@ export async function pullNow() {
           rev: it.Rev || 0, updated_at: it.UpdatedAt || '', deleted: 0, dirty: 0,
         })
       } else if (c.op === 'delete') {
-        await db.putItem({ id: c.id, deleted: 1, rev: c.Rev || 0, dirty: 0 })
+        await db.putItem({ id: c.id, deleted: 1, rev: c.rev || 0, dirty: 0 })
       }
       applied++
     }

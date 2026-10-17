@@ -21,6 +21,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -76,9 +77,17 @@ func sourceMiddleware(source string) gin.HandlerFunc {
 func registerAPI(r *gin.Engine, cfg config, store *Store) {
 	api := r.Group("/api")
 	{
-		api.GET("/health", func(c *gin.Context) {
-			c.JSON(http.StatusOK, gin.H{"status": "ok", "service": "kwinkguide", "version": appVersion()})
-		})
+			api.GET("/health", func(c *gin.Context) {
+				c.JSON(http.StatusOK, gin.H{
+					"status":  "ok",
+					"service": serviceName,
+					"version": appVersion(),
+					// 实际绑定的设备直连端口（换埠后为真实值）：插件据此自愈，
+					// 不必假设固定端口，也不必全端口扫描。
+					"device_port":  actualDevicePort(),
+					"device_base":  deviceBase(c.Request.Host, actualDevicePort()),
+				})
+			})
 		// 公开：配对流程不需要令牌（设备端口上也可用，供插件直连引导）
 		api.POST("/pair/start", handlePairStart(store))
 		api.POST("/pair", handlePairRedeem(store))
@@ -108,7 +117,9 @@ func buildGatewayEngine(cfg config, store *Store) *gin.Engine {
 	registerAPI(r, cfg, store)
 
 	// 网关专属：「NAS 账号授权登录」
-	r.POST("/api/ext/grant/mint", handleGrantMint(store, cfg.DevicePort))
+	// ⚠️ 端口必须按请求时求值传函数：换埠发生在端口绑定之后，此刻还没绑，
+	// 传值会把注入的旧端口（被占用那个）签给插件（真机 2026-10-16 事故根因之一）。
+	r.POST("/api/ext/grant/mint", handleGrantMint(store, actualDevicePort))
 	r.GET("/api/auth/whoami", handleWhoami())
 	// 设备管理（P2-1，仅网关：Web 设置页使用）
 	r.GET("/api/devices", handleDevicesList(store))
@@ -174,6 +185,67 @@ func withPrefixStrip(h http.Handler, prefix string) http.Handler {
 // 注入端口被占用时依次尝试；与 cmd/main 的候选列表保持一致。
 var devicePortFallbacks = []string{"39232", "39233", "39234", "39235", "39236", "39237", "39238", "39239", "39240"}
 
+// serviceName /api/health 的服务指纹。
+// ⚠️ 插件与任何探测都必须校验这个值：同机 fnosvault 占用了 39231 且也提供
+// /api/health，只看 status=ok 会把插件引到别人家服务上（表现为"推送0/拉取0"）。
+const serviceName = "kwinkguide"
+
+// devicePortActual 当前实际绑定的设备直连端口（原子读写）。
+// 必须为运行时值而非配置值：换埠发生在端口绑定之后，<｜hy_place▁holder▁no▁813｜>时配置里仍是注入的旧端口。
+var devicePortActual atomic.Value
+
+func setDevicePort(p string) { devicePortActual.Store(p) }
+
+// actualDevicePort 返回实际绑定的设备直连端口（未启用返回空串）。
+func actualDevicePort() string {
+	if v, ok := devicePortActual.Load().(string); ok {
+		return v
+	}
+	return ""
+}
+
+// devicePortFile 持久化的"上次成功端口"。
+// 目的：换埠后的端口能跨重启稳定复用——否则每次重启都可能漂到下一个端口，
+// 插件存的地址永远追不上（真机 2026-10-16 隐患）。
+const devicePortFile = "device_port"
+
+func readDevicePortFile(dir string) string {
+	b, err := os.ReadFile(filepath.Join(dir, devicePortFile))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+func writeDevicePortFile(dir, port string) error {
+	return os.WriteFile(filepath.Join(dir, devicePortFile), []byte(port+"\n"), 0o644)
+}
+
+// dedupeStrings 保序去重（候选端口列表可能重复：持久化端口恰好等于注入端口）。
+func dedupeStrings(in []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		if s == "" || seen[s] {
+			continue
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	return out
+}
+
+// deviceBase 由请求 Host + 实际端口拼出设备直连基址（Host 可能带网关端口，需剥离）。
+func deviceBase(host, port string) string {
+	if host == "" || port == "" {
+		return ""
+	}
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return "http://" + host + ":" + port
+}
+
 func main() {
 	cfg := loadConfig()
 	log.SetFlags(log.LstdFlags | log.Lmsgprefix)
@@ -225,12 +297,13 @@ func main() {
 	// ⚠️ 绑定失败只告警不退出：网关通道（Web UI/账号授权）不受影响，
 	//    插件直连降级不可用——不能因端口冲突拖死整个应用。
 	if dport := strings.TrimSpace(cfg.DevicePort); dport != "" && dport != "0" {
-		// 注入/传入端口可能不可用（fnOS 旧端口注册、被同机应用占用）。
-		// 按候选列表换埠绑定，并把实际端口写回 cfg——mint 返回真实端口，
-		// 插件授权后探测才不会扑空（真机事故：注入 39231 被 fnosvault 占用，
-		// mint 却返回 39231，插件探测 fnosvault 端口 + 空端口双双失败）。
+		// 候选顺序：① 上次实际绑定的端口（跨重启稳定，避免每次重启漂一个端口）
+		// ② 注入/传入端口 ③ 兜底列表。
+		candidates := dedupeStrings(append(
+			[]string{readDevicePortFile(cfg.DataDir), dport}, devicePortFallbacks...))
+
 		bound := ""
-		for _, cand := range append([]string{dport}, devicePortFallbacks...) {
+		for _, cand := range candidates {
 			if cand == "" || cand == "0" {
 				continue
 			}
@@ -241,20 +314,24 @@ func main() {
 			}
 			devServer := &http.Server{Handler: buildDeviceEngine(cfg, store)}
 			servers = append(servers, devServer)
+			setDevicePort(cand)
+			if err := writeDevicePortFile(cfg.DataDir, cand); err != nil {
+				log.Printf("WARN persist device port: %v", err)
+			}
 			log.Printf("device direct listening on tcp %s (bearer only)", cand)
 			go serve(devServer, ln)
 			bound = cand
 			break
 		}
 		if bound != "" && bound != dport {
-			cfg.DevicePort = bound
-			log.Printf("device direct port switched %s -> %s (mint will advertise %s)", dport, bound, bound)
+			log.Printf("device port switched: requested %s -> actual %s; mint/health advertise %s", dport, bound, bound)
 		}
 		if bound == "" {
-			log.Printf("WARN no device direct port available (tried %v); gateway still serving", append([]string{dport}, devicePortFallbacks...))
+			log.Printf("WARN no device direct port available (tried %v); gateway still serving", candidates)
 		}
 	} else {
 		log.Printf("device direct port disabled (DEVICE_PORT=%q)", cfg.DevicePort)
+		setDevicePort("")
 	}
 
 	quit := make(chan os.Signal, 1)

@@ -46,32 +46,21 @@ case "$1" in
     # 无变更时 Docker 层缓存命中，代价仅数秒。
     log_msg "compose up -d --build (${COMPOSE_FILE})"
     # 设备直连端口：manifest service_port 声明后由 fnOS 经 TRIM_SERVICE_PORT 注入。
-    # ⚠️ 注入值不可信：fnOS 的端口注册在首次安装时定型，升级不随 manifest 更新
-    # （真机 2026-10-16 事故：manifest 早已 39231→39232 避开 fnosvault，fnOS 仍注入
-    # 旧注册的 39231 → bind: address already in use → 直连全程不可用）。
-    # 因此把注入值仅当第一候选，逐个探测，选第一个可绑定的端口透传给容器。
-    port_free() {
-      local p="$1"
-      if command -v ss >/dev/null 2>&1; then
-        ! ss -ltn 2>/dev/null | grep -q ":${p} "
-      elif command -v netstat >/dev/null 2>&1; then
-        ! netstat -ltn 2>/dev/null | grep -q ":${p} "
-      else
-        return 0
-      fi
-    }
-    DEVICE_PORT=""
-    for CAND in "${TRIM_SERVICE_PORT:-}" 39232 39233 39234 39235 39236 39237 39238 39239 39240; do
-      [ -z "$CAND" ] && continue
-      if port_free "$CAND"; then DEVICE_PORT="$CAND"; break; fi
-    done
-    [ -z "$DEVICE_PORT" ] && DEVICE_PORT="${TRIM_SERVICE_PORT:-39232}"
+    #
+    # ⚠️ 注入值不可信，且脚本侧无法可靠判定占用（0.5.17 修正）：
+    #   1) fnOS 端口注册在首次安装时定型，升级不随 manifest 更新（真机 2026-10-16：
+    #      manifest 早已改成 39232 避开 fnosvault，fnOS 依旧注入旧注册的 39231）；
+    #   2) 曾用 ss/netstat 预探测端口，但 Trim 运行环境下这两个命令可能不存在，
+    #      缺失分支被写成"视为空闲" → 等于默认挑中被占用的那个端口（静默选错）。
+    #
+    # 结论：脚本只做透传，端口由服务端用「真实 bind」决定（唯一可信的真值），
+    # 结果持久化到 ${TRIM_PKGVAR}/device_port，下次启动优先复用——避免每次重启漂到下一个端口，
+    # 也避免插件存储的地址永远追不上服务端。
+    DEVICE_PORT="${TRIM_SERVICE_PORT:-39232}"
     export DEVICE_PORT
-    if [ "${TRIM_SERVICE_PORT:-}" != "$DEVICE_PORT" ]; then
-      log_msg "WARN injected TRIM_SERVICE_PORT=${TRIM_SERVICE_PORT:-none} unusable; device port: ${DEVICE_PORT}"
-    else
-      log_msg "device port: ${DEVICE_PORT}"
-    fi
+    LAST_PORT=""
+    [ -f "${TRIM_PKGVAR}/device_port" ] && LAST_PORT="$(head -n1 "${TRIM_PKGVAR}/device_port" 2>/dev/null | tr -d '[:space:]')"
+    log_msg "device port hint=${DEVICE_PORT} (injected=${TRIM_SERVICE_PORT:-none}, last=${LAST_PORT:-none}); 实际端口由服务端真实 bind 决定并持久化"
     compose up -d --build >> "$LOG_FILE" 2>&1
     ;;
   stop)

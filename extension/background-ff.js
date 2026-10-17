@@ -1,9 +1,14 @@
 // Firefox 构建入口：MV3 event page 不支持 ES Module，
 // 由 build.mjs 经 esbuild 打包为单文件 IIFE（内联 sync/db/uuid）。
-import { syncNow, localUpsert, loadGroups } from './src/shared/sync.js'
+import { syncNow, localUpsert, loadGroups, migrateLegacyPullCursor } from './src/shared/sync.js'
 import { startRealtime } from './src/shared/ws.js'
 
 const ALARM = 'kwinkguide-sync'
+
+// 一次性迁移：v0.4.16 修复拉取字段名大小写后，游标已被旧版推进的存量安装需重置补拉。
+migrateLegacyPullCursor()
+  .then((reset) => { if (reset) return syncNow().catch(() => {}) })
+  .catch(() => {})
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.alarms.create(ALARM, { periodInMinutes: 5 })

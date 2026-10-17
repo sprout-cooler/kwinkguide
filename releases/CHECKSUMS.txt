@@ -72,3 +72,8 @@ e7eb87a5a9795e04f77b4702f27af0cdca514f273cdadd57837b0cff5374e9e3  kwinkguide-ext
 82016d20040ac3c43e9ccc8d5e6c994d4894c6bdf08c3a046bd39b64149f8d6d  kwinkguide-ext-0.4.15-chrome.zip  version=0.4.15 date=2026-10-16 23:07:20 git=3c1e6f3 (端口换埠兜底+网关登录引导)
 82016d20040ac3c43e9ccc8d5e6c994d4894c6bdf08c3a046bd39b64149f8d6d  kwinkguide-ext-0.4.15-edge.zip  version=0.4.15 date=2026-10-16 23:07:21 git=3c1e6f3 (端口换埠兜底+网关登录引导)
 b3b4ff66f8dca46ccf4b8f9c781d63634d887ce1bb69ac3068f65f75bb95bb71  kwinkguide-ext-0.4.15-firefox.zip  version=0.4.15 date=2026-10-16 23:07:23 git=3c1e6f3 (端口换埠兜底+网关登录引导)
+4ca90e6155707c4b134b47a86da6792b266042c9e08f450d3ee7bf8a7adbcc8b  kwinkguide-ext-0.4.16-chrome.zip  version=0.4.16 date=2026-10-17 15:14:49 git=177c73c
+4ca90e6155707c4b134b47a86da6792b266042c9e08f450d3ee7bf8a7adbcc8b  kwinkguide-ext-0.4.16-edge.zip  version=0.4.16 date=2026-10-17 15:14:49 git=177c73c
+2436056ec986c1a4b655a6232404613e783d01f3473f7421043657262e86d025  kwinkguide-ext-0.4.16-firefox.zip  version=0.4.16 date=2026-10-17 15:14:49 git=177c73c
+e09875e5f485e3d956eb28fbfc10725384a4b562ce575fe74619f1e6790ca08b  kwinkguide_0.5.17_x86_20261017.fpk  version=0.5.17 date=2026-10-17 15:16:32 git=177c73c
+9627c1822dd5e996a466f8a6e9ef1c426aa9f0c8b62622c85b89fe104112756f  kwinkguide_0.5.18_x86_20261017.fpk  version=0.5.18 date=2026-10-17 15:20:45 git=177c73c

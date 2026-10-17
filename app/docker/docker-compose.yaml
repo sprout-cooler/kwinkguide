@@ -9,7 +9,7 @@ services:
     # ⚠️ image 标签带版本号：build.sh 每次构建把 manifest 版本烧入此处。
     # 升级 fpk 后新标签本地不存在 → 任何 compose up 都会强制重新构建镜像，
     # 杜绝"升级后仍跑旧镜像"（0.5.x 授权修复不生效的根因）。
-    image: kwinkguide:0.5.16
+    image: kwinkguide:0.5.18
     build:
       context: ..
       dockerfile: docker/Dockerfile
@@ -22,8 +22,10 @@ services:
       - DATA_DIR=/data
       - STATIC_DIR=/app/www
       - DOCKER_SOCK=/var/run/docker.sock
-      # 设备直连端口（浏览器插件 Bearer 通道）：由 cmd/main 从 TRIM_SERVICE_PORT 透传
-      - DEVICE_PORT=${DEVICE_PORT:-39231}
+      # 设备直连端口（浏览器插件 Bearer 通道）：由 cmd/main 从 TRIM_SERVICE_PORT 透传。
+      # 端口最终服务端用「真实 bind」决定：被占用会自动换到下一个候选，
+      # 实际端口持久化到 ${DATA_DIR}/device_port，并通过 /api/health 对外广播。
+      - DEVICE_PORT=${DEVICE_PORT:-39232}
     volumes:
       - ${TRIM_APPDEST}:/host
       - ${TRIM_PKGVAR}:/data
