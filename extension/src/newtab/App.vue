@@ -4,7 +4,7 @@ import { ref, computed, reactive, onMounted, onBeforeUnmount } from 'vue'
 import * as db from '../shared/db.js'
 import {
   localUpsert, localDelete, syncNow, getConfig, isConfigured,
-  describeSyncResult,
+  describeSyncResult, apiBase,
   loadGroups, loadMemorials, getSetting,
 } from '../shared/sync.js'
 import Sidebar from './components/Sidebar.vue'
@@ -21,6 +21,14 @@ const weatherCity = ref('北京')
 const unpaired = ref(false)
 const syncing = ref(false)
 const toast = ref('')
+// favicon 自动获取：条目没填图标时用 NAS 代理的地址；抓不到由 @error 回退色块字母
+const autoIcons = ref(true)
+const nasApiBase = ref('')
+function iconSrc(it) {
+  if (it.icon) return it.icon
+  if (!autoIcons.value || !nasApiBase.value || !it.url) return ''
+  return `${nasApiBase.value}/api/favicon?url=${encodeURIComponent(it.url)}`
+}
 const editing = ref(null)
 const brokenIcons = reactive(new Set())
 const mainArea = ref(null)
@@ -64,6 +72,7 @@ async function loadSettings() {
   weatherEnabled.value = (await getSetting('weather.enabled', '0')) === '1'
   weatherCity.value = await getSetting('weather.city', '北京')
   netMode.value = await getSetting('net.mode', 'auto')
+  autoIcons.value = (await getSetting('icons.auto', '1')) === '1'
   try {
     const raw = await getSetting('wallpaper', '')
     wallpaper.value = raw ? JSON.parse(raw) : null
@@ -209,6 +218,7 @@ onMounted(async () => {
   await loadItems()
   const c = await getConfig()
   lastSync.value = c.lastSync
+  nasApiBase.value = await apiBase()
   if (!(await isConfigured())) { unpaired.value = true; return }
   unpaired.value = false
   await loadSettings()
@@ -280,7 +290,7 @@ onBeforeUnmount(() => clearInterval(clockTimer))
         <div v-else-if="visibleItems.length || items.length" class="grid">
           <div v-for="it in visibleItems" :key="it.id" class="tile" :title="it.url" @click="openItem(it)">
             <div class="tile-icon">
-              <img v-if="it.icon && !brokenIcons.has(it.id)" :src="it.icon" alt="" @error="brokenIcons.add(it.id)" />
+              <img v-if="iconSrc(it) && !brokenIcons.has(it.id)" :src="iconSrc(it)" alt="" @error="brokenIcons.add(it.id)" />
               <span v-else class="tile-letter" :style="{ background: `hsl(${hue(it.title || it.id)} 68% 55%)` }">{{ initial(it.title) }}</span>
             </div>
             <div class="tile-title">{{ it.title || '未命名' }}</div>

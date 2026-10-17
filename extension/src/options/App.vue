@@ -33,6 +33,7 @@ const widgetNews = ref(false)
 const widgetNewsSource = ref('sina')
 const weatherEnabled = ref(false)
 const weatherCity = ref('北京')
+const autoIcons = ref(true)
 const netMode = ref('auto')
 
 function say(text, ok = false) {
@@ -67,6 +68,7 @@ async function load() {
   widgetNewsSource.value = await getSetting('news.source', 'sina')
   weatherEnabled.value = (await getSetting('weather.enabled', '0')) === '1'
   weatherCity.value = await getSetting('weather.city', '北京')
+  autoIcons.value = (await getSetting('icons.auto', '1')) === '1'
   netMode.value = await getSetting('net.mode', 'auto')
   // NAS 服务版本（/api/health 公开接口）：直连优先，网关兜底（需带 fnOS 会话 cookie）
   nasVersion.value = ''
@@ -278,6 +280,10 @@ async function saveWeather() {
   await setSetting('weather.city', weatherCity.value || '北京')
   say('天气组件设置已保存', true)
 }
+async function saveAutoIcons() {
+  await setSetting('icons.auto', autoIcons.value ? '1' : '0')
+  say(autoIcons.value ? '已开启站点图标自动获取' : '已关闭，仅使用已填图标', true)
+}
 
 onMounted(load)
 </script>
@@ -371,6 +377,14 @@ onMounted(load)
         <input v-model="newMem.name" class="sp-input" type="text" placeholder="名称（如：与酱结婚）" />
         <input v-model="newMem.date" class="sp-input" type="text" placeholder="MM-DD 或 YYYY-MM-DD" />
         <button class="btn" @click="addMemorial">添加</button>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <div class="row-info"><div class="row-name">站点图标自动获取</div>
+          <div class="dim">未填图标的条目用 NAS 抓取的 favicon（同站点只抓一次、全端共用）；抓不到回退首字母色块。关闭后不产生外网请求</div></div>
+        <label class="switch">
+          <input type="checkbox" v-model="autoIcons" @change="saveAutoIcons" />
+          <span class="slider"></span>
+        </label>
       </div>
       <div class="row" style="margin-top:10px">
         <div class="row-info"><div class="row-name">今日资讯</div>

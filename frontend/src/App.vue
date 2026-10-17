@@ -1,7 +1,7 @@
 <script setup>
 // 主页：侧栏分类（滚轮切换）+ 组件行（纪念日/今日资讯）+ 导航网格 + 设置中心
 import { ref, computed, reactive, onMounted, onBeforeUnmount } from 'vue'
-import { api, ensureAuth, selfPair, clearAuth, getAuth, pushDelete, pushUpsert } from './api.js'
+import { api, ensureAuth, selfPair, clearAuth, getAuth, pushDelete, pushUpsert, apiUrl } from './api.js'
 import { uuidV7 } from './uuid.js'
 import {
   loadGroups, saveGroups, loadMemorials,
@@ -29,6 +29,13 @@ const weatherEnabled = ref(false)
 const weatherCity = ref('北京')
 const loading = ref(true)
 const syncing = ref(false)
+// favicon 自动抓取（icons.auto）：条目没填图标时由 NAS 代理抓取并缓存；抓不到会静默回退字母头像
+const autoIcons = ref(true)
+function iconSrc(it) {
+  if (it.icon) return it.icon
+  if (!autoIcons.value || !it.url) return ''
+  return apiUrl('/api/favicon?url=' + encodeURIComponent(it.url))
+}
 const toast = ref('')
 const editing = ref(null)
 const showDocker = ref(false)
@@ -151,6 +158,7 @@ async function loadSettings() {
     customEngines.value = Array.isArray(list) ? list : []
   } catch { customEngines.value = [] }
   netMode.value = await getServerSetting('net.mode', 'auto')
+  autoIcons.value = (await getServerSetting('icons.auto', '1')) === '1'
   try {
     const raw = await getServerSetting('wallpaper', '')
     wallpaper.value = raw ? JSON.parse(raw) : null
@@ -483,8 +491,8 @@ onBeforeUnmount(() => {
             >
               <div class="tile-icon">
                 <img
-                  v-if="it.icon && !brokenIcons.has(it.id)"
-                  :src="it.icon"
+                  v-if="iconSrc(it) && !brokenIcons.has(it.id)"
+                  :src="iconSrc(it)"
                   alt=""
                   @error="brokenIcons.add(it.id)"
                 />

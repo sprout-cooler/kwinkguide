@@ -91,6 +91,8 @@ func registerAPI(r *gin.Engine, cfg config, store *Store) {
 		// 公开：配对流程不需要令牌（设备端口上也可用，供插件直连引导）
 		api.POST("/pair/start", handlePairStart(store))
 		api.POST("/pair", handlePairRedeem(store))
+		// 公开只读（favicon）：<img> 标签无法带 Bearer 头；限制见 favicon.go 的安全边界
+		api.GET("/favicon", handleFavicon(cfg))
 		// 需鉴权：令牌绑定设备 + 归属用户
 		auth := api.Group("")
 		auth.Use(authMiddleware(store))

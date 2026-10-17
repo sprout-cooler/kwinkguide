@@ -19,6 +19,12 @@ function fullUrl(path) {
   return BASE + path
 }
 
+// apiUrl 返回可直接用于 <img src> 的绝对地址（favicon 图片标签无法带 Authorization 头，
+// 因此该接口在服务端是公开只读的，限制见 server/favicon.go）。
+export function apiUrl(path) {
+  return BASE + path
+}
+
 export function getAuth() {
   try {
     return JSON.parse(localStorage.getItem(AUTH_KEY))

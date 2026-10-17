@@ -150,6 +150,13 @@ export async function resolveDevice({ hints = [], forceScan = false, timeout = 2
 
 // 动态申请站点权限：Chrome 走 optional_host_permissions；
 // Firefox MV3 的 host_permissions 本身即"可选"，同样用 permissions.request 授予。
+// apiBase 当前可用的接口基址（设备直连优先，其次统一网关）。
+// favicon 走 <img src>，无法带 Bearer 头——服务端该接口为公开只读（限制见 server/favicon.go）。
+export async function apiBase() {
+  const { nasOrigin, gatewayBase } = await getConfig()
+  return (nasOrigin || gatewayBase || '').replace(/\/+$/, '')
+}
+
 export async function ensureOriginPermission(origin) {
   const u = new URL(origin).origin + '/*'
   const api = globalThis.browser ?? chrome

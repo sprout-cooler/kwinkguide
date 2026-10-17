@@ -172,4 +172,21 @@ const after = await jreq('/api/changes?cursor=0&limit=200', { headers: H })
 assert.ok(after.data.changes.length >= del.seq, '清理不得影响未过保留期的历史')
 ok('⑧ 变更历史：统计正确、未过保留期不清理、days 有 7 天下限保护')
 
+// ---- ⑨ favicon 代理的安全边界（不依赖外网，可离线断言）----
+for (const [raw, why] of [
+  ['', '缺 url'],
+  ['javascript:alert(1)', 'javascript: 伪协议'],
+  ['http://user:pass@example.com', 'URL 内嵌凭据'],
+  ['data:image/png;base64,AAAA', 'data: 协议'],
+]) {
+  const res = await jreq('/api/favicon?url=' + encodeURIComponent(raw))
+  assert.equal(res.status, 400, `${why} 应被拒绝（400），实际 ${res.status}`)
+}
+// 抓不到的站点必须 404（前端据此静默回退首字母色块），且不影响其他接口
+const miss = await jreq('/api/favicon?url=' + encodeURIComponent('http://127.0.0.1:1/nope'))
+assert.equal(miss.status, 404, '抓不到图标应 404')
+const stillOK = await jreq('/api/health')
+assert.equal(stillOK.status, 200, 'favicon 失败不应影响其他接口')
+ok('⑨ favicon：非法协议/凭据一律 400，抓不到 404 且不影响其他接口')
+
 console.log(`\n同步协议冒烟测试：${passed} 项全部通过`)

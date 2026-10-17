@@ -28,6 +28,13 @@ const WALLPAPER_PRESETS = {
 }
 const wallpaper = ref(null)
 const wallpaperUrl = ref('')
+// 站点图标自动获取（跨端同步；关闭 = 不产生任何外网请求）
+const autoIcons = ref(true)
+async function saveAutoIcons() {
+  await setServerSetting('icons.auto', autoIcons.value ? '1' : '0')
+  say(autoIcons.value ? '已开启站点图标自动获取' : '已关闭，仅使用已填图标', true)
+  emit('changed')
+}
 
 const tab = ref('general')
 const tabs = [
@@ -74,6 +81,7 @@ async function loadAll() {
   newsSource.value = await getServerSetting('news.source', props.newsSource || 'sina')
   weatherEnabled.value = (await getServerSetting('weather.enabled', '0')) === '1'
   weatherCity.value = await getServerSetting('weather.city', '北京')
+  autoIcons.value = (await getServerSetting('icons.auto', '1')) === '1'
   try {
     const raw = await getServerSetting('wallpaper', '')
     wallpaper.value = raw ? JSON.parse(raw) : null
@@ -320,6 +328,19 @@ function deviceSeen(iso) {
                 {{ m.n }}
               </button>
             </div>
+          </div>
+          <div class="row">
+            <div class="row-info">
+              <div class="row-name">站点图标自动获取</div>
+              <div class="row-desc">
+                未填图标的条目由 NAS 抓取站点 favicon 并缓存（同一站点只抓一次，所有端共用）；
+                抓不到或站点无图标时回退首字母色块。关闭后完全不使用外网请求。
+              </div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" v-model="autoIcons" @change="saveAutoIcons" />
+              <span class="slider"></span>
+            </label>
           </div>
           <div class="row col">
             <div class="row-info">
