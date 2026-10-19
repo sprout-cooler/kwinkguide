@@ -301,7 +301,10 @@ ok('重复声明守卫：各组件脚本内无同名 const/let/function')
 //   · NAS 设置中心   = 全量设置（设备吊销/容器/回收策略/多用户）
 // 防止"同一项设置在两处都能改"再次发生（那正是这次要消除的割裂感）。
 const newtabSrc = read('../extension/src/newtab/App.vue')
-assert.ok(newtabSrc.includes('class="prefs-panel"'), '插件新标签页必须含页内偏好面板（.prefs-panel）')
+// 偏好面板必须是**浮层**（遮罩 + fixed 对话框），不能插入文档流把页面内容挤下去
+assert.ok(newtabSrc.includes('class="prefs-mask"'), '插件新标签页必须含偏好浮层遮罩（.prefs-mask）')
+assert.ok(newtabSrc.includes('class="prefs-dialog kg-controls"'), '偏好面板必须是 kg-controls 作用域（与 NAS 端同源样式）')
+assert.ok(/\.prefs-mask\s*\{[^}]*position:\s*fixed/.test(newtabSrc), '偏好浮层必须是 fixed 悬浮，不得把页面内容挤下去')
 for (const k of ['wallpaper', 'search.engine', 'ui.startupGroup', 'weather.enabled', 'icons.auto', 'dock.enabled']) {
   assert.ok(newtabSrc.includes(k), `页内偏好面板应可改 ${k}`)
 }
@@ -309,6 +312,21 @@ const optSrc = read('../extension/src/options/App.vue')
 for (const gone of ['wallpaper', 'search.engines', 'oplog.retainDays', 'oplog.autoPrune']) {
   assert.ok(!optSrc.includes(gone), `插件 options 页不应再出现 ${gone}（已移入页内面板或 NAS 端）`)
 }
-ok('职责边界：个人偏好在页内面板、NAS 资源管理在 NAS 端，options 页只留插件自身配置')
+ok('职责边界：个人偏好在页内浮层、NAS 资源管理在 NAS 端，options 页只留插件自身配置')
 
-console.log(`\n前端守卫（格式化 + 主题 + Vue 导入 + 结构 + 下线残留 + UI 升级 + 设置一致性 + 模板绑定 + 重复声明 + 职责边界）：${passed} 项通过`)
+// ---- 两端控件样式必须同源（shared/controls.css）----
+// 真实问题（2026-10-19）：插件端没有 NAS 端的全局 button reset，
+// 按钮带浏览器默认黑边框 → 用户看到"两边不像同一个产品"。
+for (const [f, needle] of [['../frontend/src/main.js', 'shared/controls.css'],
+                           ['../extension/src/newtab/main.js', 'shared/controls.css']]) {
+  assert.ok(read(f).includes(needle), `${f} 必须引入 shared/controls.css（控件样式与 NAS 端同源）`)
+}
+const ctrlCss = read('../shared/controls.css')
+for (const cls of ['.kg-controls .sp-select', '.kg-controls .sp-input', '.kg-controls .switch',
+                   '.kg-controls .slider', '.kg-controls .btn', '.kg-controls .row',
+                   '.kg-controls .kg-nav-item', '.kg-controls button']) {
+  assert.ok(ctrlCss.includes(cls), `shared/controls.css 缺少 ${cls}`)
+}
+ok('控件样式同源：两端共用 shared/controls.css（含按钮基线重置）')
+
+console.log(`\n前端守卫（格式化 + 主题 + Vue 导入 + 结构 + 下线残留 + UI 升级 + 设置一致性 + 模板绑定 + 重复声明 + 职责边界 + 控件同源）：${passed} 项通过`)

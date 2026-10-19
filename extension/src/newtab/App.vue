@@ -169,8 +169,7 @@ const probeCache = new Map()
 // ---- 壁纸（与 Web 端共用 settings wallpaper） ----
 // 壁纸预设取自主题变量（shared/theme.css），组件里不写死颜色
 const WALLPAPER_PRESETS = {
-  sky: 'var(--wp-sky)', dawn: 'var(--wp-dawn)', mint: 'var(--wp-mint)',
-  violet: 'var(--wp-violet)', sakura: 'var(--wp-sakura)', midnight: 'var(--wp-midnight)',
+  sky: '晨空', dawn: '晨曦', mint: '薄荷', violet: '紫罗兰', sakura: '樱粉', midnight: '午夜',
 }
 const wallpaper = ref(null)
 const pageStyle = computed(() => {
@@ -267,7 +266,15 @@ async function openNasSettings(tab = '') {
 // 改完立刻生效且两端一致；NAS 资源管理（设备吊销/容器/回收策略/多用户）留在 NAS 端设置中心，
 // 面板底部给一个「前往 NAS 管理」入口。
 const showPrefs = ref(false)
+const prefTab = ref('appearance')
+const prefGroups = [
+  { id: 'appearance', label: '外观', icon: '🎨' },
+  { id: 'search', label: '搜索', icon: '🔍' },
+  { id: 'components', label: '组件', icon: '🧩' },
+]
 const defaultEngine = ref('bing')
+// 壁纸预设的 class（颜色定义在 shared/theme.css，组件里不写死色值）
+const wpClass = (key) => (key ? 'wp-' + key : 'wp-none')
 const startupGroup = ref('__all__')
 const wallpaperPreset = ref('')
 const wallpaperUrl = ref('')
@@ -439,78 +446,131 @@ onBeforeUnmount(() => clearInterval(clockTimer))
         </div>
       </header>
 
-      <!-- 个人偏好面板：就地修改，改完立即生效（写 NAS 端同一份 settings，两端一致） -->
-      <section v-if="showPrefs && !readOnly" class="prefs-panel" aria-label="个人偏好">
-        <div class="prefs-head">
-          <span class="prefs-title">个人偏好</span>
-          <button class="prefs-close" title="收起" @click="showPrefs = false">✕</button>
-        </div>
-
-        <div class="prefs-grid">
-          <div class="prefs-group">
-            <div class="prefs-gtitle">外观</div>
-            <label class="prefs-row">
-              <span>壁纸</span>
-              <select class="sp-select" :value="wallpaperPreset" @change="saveWallpaperPreset">
-                <option value="">默认</option>
-                <option v-for="(name, key) in WALLPAPER_PRESETS" :key="key" :value="key">{{ name }}</option>
-              </select>
-            </label>
-            <label class="prefs-row">
-              <span>自定义壁纸</span>
-              <input v-model="wallpaperUrl" class="sp-input" type="text" placeholder="https://…/wall.jpg" @change="saveWallpaperUrl" />
-            </label>
-            <label class="prefs-row">
-              <span>启动分类</span>
-              <select class="sp-select" :value="startupGroup" @change="saveStartupGroup">
-                <option value="__all__">全部</option>
-                <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.icon || '📁' }} {{ g.name }}</option>
-              </select>
-            </label>
-          </div>
-
-          <div class="prefs-group">
-            <div class="prefs-gtitle">搜索</div>
-            <label class="prefs-row">
-              <span>默认引擎</span>
-              <select class="sp-select" :value="defaultEngine" @change="saveDefaultEngine">
-                <option v-for="e in allEngines" :key="e.id" :value="e.id">{{ e.name }}</option>
-              </select>
-            </label>
-            <div class="prefs-row">
-              <span>自定义引擎</span>
-              <button class="mini-btn" @click="addCustomEngine">添加</button>
+      <!-- 个人偏好浮层：悬浮在页面之上，不挤压原内容；控件规格与 NAS 设置中心同一份 -->
+      <div v-if="showPrefs && !readOnly" class="prefs-mask" @click.self="showPrefs = false">
+        <section class="prefs-dialog kg-controls" role="dialog" aria-modal="true" aria-label="个人偏好">
+          <aside class="prefs-side">
+            <div class="prefs-brand">
+              <span class="prefs-logo" aria-hidden="true">⚙</span>
+              <span>个人偏好</span>
             </div>
-            <div v-for="e in customEngines" :key="e.id" class="prefs-row prefs-sub">
-              <span class="prefs-ename">{{ e.name }}</span>
-              <button class="mini-btn" @click="removeCustomEngine(e.id)">删除</button>
-            </div>
-          </div>
+            <nav class="kg-nav" aria-label="偏好分组">
+              <button
+                v-for="g in prefGroups"
+                :key="g.id"
+                class="kg-nav-item"
+                :class="{ active: prefTab === g.id }"
+                @click="prefTab = g.id"
+              ><span aria-hidden="true">{{ g.icon }}</span>{{ g.label }}</button>
+            </nav>
+            <button class="prefs-close" @click="showPrefs = false">收起</button>
+          </aside>
 
-          <div class="prefs-group">
-            <div class="prefs-gtitle">组件</div>
-            <label class="prefs-row">
-              <span>天气</span>
-              <input class="sp-input prefs-city" type="text" :value="weatherCity" @change="saveWeatherCity" />
-              <label class="switch"><input type="checkbox" :checked="weatherEnabled" @change="toggleWeather" /><span class="slider"></span></label>
-            </label>
-            <label class="prefs-row">
-              <span>站点图标自动获取</span>
-              <label class="switch"><input type="checkbox" :checked="autoIcons" @change="toggleAutoIcons" /><span class="slider"></span></label>
-            </label>
-            <label class="prefs-row">
-              <span>底部容器 Dock</span>
-              <label class="switch"><input type="checkbox" :checked="dockEnabled" @change="toggleDock" /><span class="slider"></span></label>
-            </label>
-          </div>
-        </div>
+          <div class="prefs-main">
+            <template v-if="prefTab === 'appearance'">
+              <h2>外观</h2>
+              <div class="row col">
+                <div class="row-info">
+                  <div class="row-name">壁纸</div>
+                  <div class="row-desc">预设渐变或自定义图片地址；与 NAS 网页端共用同一份设置，改一处两端都生效</div>
+                </div>
+                <div class="wp-grid">
+                  <button
+                    class="wp-thumb"
+                    :class="[wpClass(''), { active: !wallpaperPreset }]"
+                    title="默认"
+                    @click="saveWallpaperPreset('')"
+                  ></button>
+                  <button
+                    v-for="(name, key) in WALLPAPER_PRESETS"
+                    :key="key"
+                    class="wp-thumb"
+                    :class="[wpClass(key), { active: wallpaperPreset === key }]"
+                    :title="name"
+                    @click="saveWallpaperPreset(key)"
+                  ></button>
+                </div>
+              </div>
+              <div class="row">
+                <div class="row-info">
+                  <div class="row-name">自定义壁纸地址</div>
+                  <div class="row-desc">填写图片 URL 覆盖预设；留空并保存即恢复预设</div>
+                </div>
+                <input v-model="wallpaperUrl" class="sp-input" type="text" placeholder="https://…/wall.jpg" @change="saveWallpaperUrl" />
+              </div>
+              <div class="row">
+                <div class="row-info">
+                  <div class="row-name">启动分类</div>
+                  <div class="row-desc">打开新标签页默认显示的分类</div>
+                </div>
+                <select class="sp-select" :value="startupGroup" @change="saveStartupGroup">
+                  <option value="__all__">全部</option>
+                  <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.icon || '📁' }} {{ g.name }}</option>
+                </select>
+              </div>
+            </template>
 
-        <!-- NAS 资源管理（设备吊销/容器/回收策略/多用户）留在 NAS 端，这里给一个入口 -->
-        <div class="prefs-foot">
-          <span class="dim">设备吊销、容器管理、回收策略等在 NAS 端设置中心管理</span>
-          <button class="mini-btn" @click="openNasSettings()">前往 NAS 管理 →</button>
-        </div>
-      </section>
+            <template v-else-if="prefTab === 'search'">
+              <h2>搜索</h2>
+              <div class="row">
+                <div class="row-info">
+                  <div class="row-name">默认搜索引擎</div>
+                  <div class="row-desc">搜索框左侧默认选中的引擎</div>
+                </div>
+                <select class="sp-select" :value="defaultEngine" @change="saveDefaultEngine">
+                  <option v-for="e in allEngines" :key="e.id" :value="e.id">{{ e.name }}</option>
+                </select>
+              </div>
+              <div class="row col">
+                <div class="row-info">
+                  <div class="row-name">自定义搜索引擎</div>
+                  <div class="row-desc">地址里的 %s 会被替换成关键词；与 NAS 端共用列表</div>
+                </div>
+                <div class="row-btns">
+                  <button class="btn" @click="addCustomEngine">添加</button>
+                </div>
+                <div v-for="e in customEngines" :key="e.id" class="row">
+                  <div class="row-info">
+                    <div class="row-name">{{ e.name }}</div>
+                    <div class="row-desc">{{ e.url }}</div>
+                  </div>
+                  <button class="mini-btn" @click="removeCustomEngine(e.id)">删除</button>
+                </div>
+              </div>
+            </template>
+
+            <template v-else>
+              <h2>组件</h2>
+              <div class="row">
+                <div class="row-info">
+                  <div class="row-name">天气</div>
+                  <div class="row-desc">NAS 侧代理公开天气源（30 分钟缓存），无需 API Key</div>
+                </div>
+                <input class="sp-input" type="text" :value="weatherCity" @change="saveWeatherCity" />
+                <label class="switch"><input type="checkbox" :checked="weatherEnabled" @change="toggleWeather" /><span class="slider"></span></label>
+              </div>
+              <div class="row">
+                <div class="row-info">
+                  <div class="row-name">站点图标自动获取</div>
+                  <div class="row-desc">未填图标的条目由 NAS 抓取 favicon 并缓存；关闭后不产生外网请求</div>
+                </div>
+                <label class="switch"><input type="checkbox" :checked="autoIcons" @change="toggleAutoIcons" /><span class="slider"></span></label>
+              </div>
+              <div class="row">
+                <div class="row-info">
+                  <div class="row-name">底部容器 Dock</div>
+                  <div class="row-desc">页面底部居中的容器快捷栏，点击直达容器地址</div>
+                </div>
+                <label class="switch"><input type="checkbox" :checked="dockEnabled" @change="toggleDock" /><span class="slider"></span></label>
+              </div>
+              <div class="row-btns" style="margin-top:16px">
+                <span class="row-desc" style="flex:1">设备吊销、容器管理、回收策略等在 NAS 端设置中心管理</span>
+                <button class="btn" @click="openNasSettings()">前往 NAS 管理 →</button>
+              </div>
+            </template>
+          </div>
+        </section>
+      </div>
 
       <!-- 主角区：时钟 + 搜索（参考极简版：时钟居中作视觉焦点，搜索独立成条） -->
       <div class="hero">
@@ -905,44 +965,48 @@ onBeforeUnmount(() => clearInterval(clockTimer))
   .dock-label { display: none; }   /* 窄屏只留图标，靠 title 提示 */
 }
 
-/* ── 页内个人偏好面板（WeTab 式：就地改，立即生效）────────────────── */
-.prefs-panel {
-  max-width: var(--shell-width, 1120px); margin: 0 auto var(--sp-3);
-  padding: var(--sp-4);
-  background: var(--glass-bg-strong);
-  border: 1px solid var(--glass-border);
-  border-radius: var(--radius-card, 16px);
-  box-shadow: var(--card-shadow, 0 6px 24px rgba(31,60,105,.1));
-  -webkit-backdrop-filter: blur(var(--glass-blur, 20px)) saturate(var(--glass-saturate, 1.25));
-  backdrop-filter: blur(var(--glass-blur, 20px)) saturate(var(--glass-saturate, 1.25));
+/* ── 个人偏好浮层：悬浮在页面之上（不挤压原内容）────────────────── */
+.prefs-mask {
+  position: fixed; inset: 0; z-index: 70;
+  background: var(--mask);
+  -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px);
+  display: flex; align-items: center; justify-content: center;
+  padding: var(--sp-5);
 }
-.prefs-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--sp-3); }
-.prefs-title { font-size: var(--fs-h2, 15px); font-weight: 650; }
-.prefs-close {
-  width: 26px; height: 26px; border-radius: 8px; color: var(--text-dim); font-size: 13px;
+.prefs-dialog {
+  display: flex; width: min(920px, 94vw); max-height: 86vh;
+  background: var(--card-solid); border: 1px solid var(--border);
+  border-radius: var(--radius-card); box-shadow: var(--panel-shadow);
+  overflow: hidden;
 }
-.prefs-close:hover { background: var(--accent-weak); color: var(--accent); }
-.prefs-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--sp-4); }
-.prefs-group { min-width: 0; }
-.prefs-gtitle {
-  font-size: var(--fs-label, 12px); font-weight: 650; color: var(--text-dim);
-  letter-spacing: .04em; margin-bottom: var(--sp-2);
-  padding-bottom: 6px; border-bottom: 1px solid var(--divider);
+.prefs-side {
+  width: 190px; flex-shrink: 0; display: flex; flex-direction: column; gap: var(--sp-1);
+  padding: var(--sp-4) var(--sp-3);
+  background: var(--input-bg); border-right: 1px solid var(--divider);
 }
-.prefs-row {
+.prefs-brand {
   display: flex; align-items: center; gap: var(--sp-2);
-  min-height: 34px; font-size: var(--fs-body, 13.5px); color: var(--text);
+  font-weight: 700; padding: 4px 8px var(--sp-3);
 }
-.prefs-row > span:first-child { flex-shrink: 0; }
-.prefs-row .sp-select, .prefs-row .sp-input { margin-left: auto; min-width: 0; max-width: 58%; }
-.prefs-city { max-width: 110px !important; }
-.prefs-sub { padding-left: var(--sp-3); }
-.prefs-ename { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); font-size: var(--fs-label, 12px); }
-.prefs-foot {
-  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3);
-  margin-top: var(--sp-4); padding-top: var(--sp-3);
-  border-top: 1px solid var(--divider);
-  font-size: var(--fs-label, 12px);
+.prefs-logo {
+  width: 26px; height: 26px; border-radius: 8px; background: var(--accent);
+  color: var(--on-accent); display: flex; align-items: center; justify-content: center; font-size: 13px;
+}
+.prefs-close {
+  margin-top: auto; padding: 9px 12px; border-radius: var(--radius-control);
+  font-size: var(--fs-label); color: var(--text-dim); border: 1px solid var(--border);
+  background: var(--card-solid);
+}
+.prefs-close:hover { color: var(--accent); border-color: var(--accent); }
+.prefs-main { flex: 1; padding: var(--sp-5) var(--sp-5) var(--sp-5) var(--sp-5); overflow-y: auto; }
+.prefs-main h2 { font-size: 18px; margin-bottom: var(--sp-4); }
+@media (max-width: 720px) {
+  .prefs-mask { padding: 0; align-items: stretch; }
+  .prefs-dialog { width: 100vw; max-height: 100vh; height: 100vh; border-radius: 0; flex-direction: column; }
+  .prefs-side { width: 100%; flex-direction: row; align-items: center; overflow-x: auto; border-right: none; border-bottom: 1px solid var(--divider); }
+  .prefs-brand { display: none; }
+  .prefs-close { margin-top: 0; }
+  .prefs-main { padding: var(--sp-4); }
 }
 @media (max-width: 720px) {
   .prefs-panel { margin: 0 var(--sp-3) var(--sp-3); padding: var(--sp-3); }

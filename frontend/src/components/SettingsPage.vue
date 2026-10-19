@@ -365,7 +365,7 @@ function deviceSeen(iso) {
 
 <template>
   <div class="settings-mask">
-    <div class="settings-page">
+    <div class="settings-page kg-controls">
       <aside class="sp-side">
         <div class="sp-brand">
           <span class="sp-logo" aria-hidden="true">
@@ -747,20 +747,15 @@ function deviceSeen(iso) {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
   padding: 14px 0; border-bottom: 1px solid var(--row-border);
 }
-.row.col { flex-direction: column; align-items: stretch; }
-.row-info { flex: 1; }
-.row-name { font-size: 14px; font-weight: 600; }
 .ver {
   font-size: 11.5px; font-weight: 600; color: var(--accent);
   background: var(--accent-weak); border-radius: 6px; padding: 2px 8px; margin-left: 6px;
   font-variant-numeric: tabular-nums;
 }
-.row-desc { font-size: 12px; color: var(--text-dim); margin-top: 3px; line-height: 1.6; }
 .sp-select { padding: 8px 12px; border-radius: 10px; border: 1px solid var(--input-border);
   background: var(--input-bg); color: var(--text); outline: none; }
 .sp-input { padding: 8px 10px; border-radius: 10px; border: 1px solid var(--input-border);
   background: var(--input-bg); color: var(--text); outline: none; font-size: 13px; }
-.sp-input.icon { width: 52px; text-align: center; }
 .seg { display: flex; background: var(--input-bg); border-radius: 10px; padding: 3px; gap: 2px; }
 .seg-btn { padding: 7px 14px; border-radius: 8px; font-size: 13px; color: var(--text-dim); }
 .seg-btn.active { background: var(--accent); color: #fff; }
@@ -773,19 +768,10 @@ function deviceSeen(iso) {
 .mem-add .sp-input { flex: 1; }
 .btn { padding: 8px 16px; border-radius: 10px; border: 1px solid var(--border-strong);
   background: var(--card-solid); color: var(--text); cursor: pointer; font-size: 13px; }
-.btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
 .btn.primary:hover { filter: brightness(1.08); }
 /* 危险操作（清理历史记录）：红色描边，且未满足条件时置灰不可点 */
-.btn.danger { color: var(--danger, #e5484d); border-color: var(--danger, #e5484d); background: transparent; }
 .btn.danger:hover:not(:disabled) { background: var(--danger, #e5484d); color: #fff; }
-.btn:disabled { opacity: .5; cursor: not-allowed; }
-.row-btns { display: flex; gap: 8px; flex-wrap: wrap; }
-.sp-label { font-size: 13px; color: var(--text-dim); white-space: nowrap; }
-.sp-input.num { width: 90px; }
 .switch { position: relative; width: 44px; height: 24px; flex-shrink: 0; }
-.switch input { opacity: 0; width: 0; height: 0; }
-.slider { position: absolute; inset: 0; border-radius: 999px; background: var(--border-strong);
-  transition: .2s; cursor: pointer; }
 .slider::before { content: ''; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px;
   border-radius: 50%; background: #fff; transition: .2s; }
 .switch input:checked + .slider { background: var(--accent); }

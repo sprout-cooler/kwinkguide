@@ -1,0 +1,128 @@
+/* KwinkGuide 通用控件样式（NAS 设置中心 / 插件新标签页偏好面板 共用一份）
+ *
+ * 【为什么抽出来】插件端的偏好面板要"和 NAS 端长得一样"，若各自写一套样式，
+ * 必然再次分叉（历史上已发生过：插件端出现浏览器原生 select/checkbox 外观）。
+ * 这里把控件规格定义成**唯一一份**，两端 import 后行为完全一致。
+ *
+ * 【作用域】统一挂在 .kg-controls 下，避免污染页面其他元素；
+ * .kg-controls 本身是设置类界面的根容器。
+ *
+ * 规格速查：
+ *   圆角：控件 10px / 卡片 16px / 胶囊 999px
+ *   字号：标题 18 / 名称 14 / 说明 12 / 标签 11.5
+ *   间距：行内 14px 上下 + 1px 分隔线；控件左右 8–12px
+ */
+
+.kg-controls {
+  color: var(--text);
+  font-size: var(--fs-body);
+}
+
+/* 按钮基线重置：NAS 端有全局 button reset（style.css），插件端没有 →
+   插件的按钮会带浏览器默认黑边框，与 NAS 端观感不一致（2026-10-19 实际截图确认）。
+   这里在 .kg-controls 内补齐，两端观感就一致了。 */
+.kg-controls button {
+  border: none; background: none; color: inherit; font: inherit; cursor: pointer;
+}
+
+/* ── 行（名称 + 说明 + 右侧控件）──────────────────────────────── */
+.kg-controls .row {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4);
+  padding: 14px 0; border-bottom: 1px solid var(--divider);
+}
+.kg-controls .row.col { flex-direction: column; align-items: stretch; }
+.kg-controls .row-info { flex: 1; min-width: 0; }
+.kg-controls .row-name { font-size: 14px; font-weight: 600; }
+.kg-controls .row-desc {
+  font-size: var(--fs-label); color: var(--text-dim); margin-top: 3px; line-height: 1.6;
+}
+
+/* ── 输入类控件 ─────────────────────────────────────────────── */
+.kg-controls .sp-select {
+  padding: 8px 12px; border-radius: var(--radius-control);
+  border: 1px solid var(--input-border); background: var(--input-bg);
+  color: var(--text); outline: none; font-size: var(--fs-body);
+  max-width: 62%; min-width: 0;
+}
+.kg-controls .sp-input {
+  padding: 8px 10px; border-radius: var(--radius-control);
+  border: 1px solid var(--input-border); background: var(--input-bg);
+  color: var(--text); outline: none; font-size: var(--fs-body);
+  max-width: 62%; min-width: 0;
+}
+.kg-controls .sp-input.num { width: 90px; max-width: 90px; }
+.kg-controls .sp-input.icon { width: 52px; text-align: center; }
+.kg-controls .sp-label { font-size: 13px; color: var(--text-dim); white-space: nowrap; }
+.kg-controls .sp-select:focus, .kg-controls .sp-input:focus {
+  border-color: var(--accent); box-shadow: var(--focus-ring);
+}
+
+/* ── 开关（滑块）──────────────────────────────────────────────── */
+.kg-controls .switch { position: relative; width: 44px; height: 24px; flex-shrink: 0; }
+.kg-controls .switch input { opacity: 0; width: 0; height: 0; }
+.kg-controls .slider {
+  position: absolute; inset: 0; border-radius: var(--radius-pill);
+  background: var(--border-strong); transition: .2s; cursor: pointer;
+}
+.kg-controls .slider::before {
+  content: ''; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px;
+  border-radius: 50%; background: var(--on-accent); transition: .2s;
+}
+.kg-controls .switch input:checked + .slider { background: var(--accent); }
+.kg-controls .switch input:checked + .slider::before { transform: translateX(20px); }
+.kg-controls .switch input:focus-visible + .slider { box-shadow: var(--focus-ring); }
+
+/* ── 按钮 ─────────────────────────────────────────────────────── */
+.kg-controls .btn {
+  padding: 8px 16px; border-radius: var(--radius-control);
+  border: 1px solid var(--border-strong); background: var(--card-solid);
+  color: var(--text); cursor: pointer; font-size: var(--fs-body);
+}
+.kg-controls .btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.kg-controls .btn.primary:hover { filter: brightness(1.08); }
+.kg-controls .btn.danger { color: var(--danger); border-color: var(--danger); background: transparent; }
+.kg-controls .btn.danger:hover:not(:disabled) { background: var(--danger); color: var(--on-accent); }
+.kg-controls .btn:disabled { opacity: .5; cursor: not-allowed; }
+.kg-controls .mini-btn {
+  font-size: var(--fs-label); color: var(--text-dim);
+  padding: 5px 10px; border-radius: var(--radius-control);
+  border: 1px solid var(--border); background: var(--input-bg);
+}
+.kg-controls .mini-btn:hover { color: var(--accent); border-color: var(--accent); }
+.kg-controls .row-btns { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
+
+/* ── 分组标题（NAS 端设置中心里的小节标题）────────────────────── */
+.kg-controls .sec-title {
+  font-size: var(--fs-label); font-weight: 650; color: var(--text-dim);
+  letter-spacing: .04em; margin: var(--sp-4) 0 var(--sp-2);
+  padding-bottom: 6px; border-bottom: 1px solid var(--divider);
+}
+.kg-controls .sec-title:first-child { margin-top: 0; }
+
+/* ── 左侧分组导航（设置中心风格）──────────────────────────────── */
+.kg-controls .kg-nav { display: flex; flex-direction: column; gap: 2px; }
+.kg-controls .kg-nav-item {
+  display: flex; align-items: center; gap: var(--sp-2);
+  padding: 9px 12px; border-radius: var(--radius-control);
+  font-size: 13.5px; color: var(--text); text-align: left; width: 100%;
+}
+.kg-controls .kg-nav-item:hover { background: var(--accent-weak); }
+.kg-controls .kg-nav-item.active { background: var(--accent-weak); color: var(--accent); font-weight: 600; }
+
+/* ── 键值对（连接状态等）──────────────────────────────────────── */
+.kg-controls .kv { display: flex; justify-content: space-between; gap: var(--sp-3); font-size: var(--fs-body); }
+.kg-controls .kv .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+
+/* ── 壁纸预设缩略图（两端一致，用 class 而非内联色值）─────────── */
+.kg-controls .wp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: var(--sp-2); }
+.kg-controls .wp-thumb {
+  height: 42px; border-radius: var(--radius-control);
+  border: 1px solid var(--border); cursor: pointer; background-size: cover;
+}
+.kg-controls .wp-thumb.active { border-color: var(--accent); box-shadow: var(--focus-ring); }
+.kg-controls .wp-sky { background: var(--wp-sky); }
+.kg-controls .wp-dawn { background: var(--wp-dawn); }
+.kg-controls .wp-mint { background: var(--wp-mint); }
+.kg-controls .wp-violet { background: var(--wp-violet); }
+.kg-controls .wp-sakura { background: var(--wp-sakura); }
+.kg-controls .wp-midnight { background: var(--wp-midnight); }

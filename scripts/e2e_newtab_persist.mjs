@@ -274,6 +274,7 @@ try {
   ok('容器门控生效：未授权 / Docker 不可用时按钮与 Dock 均隐藏')
 
   // ── 设置入口：在**页内**展开个人偏好面板（WeTab 式），不再跳转 ──
+  await page.evaluate(() => { window.__mainTopBefore = document.querySelector('.main-area')?.getBoundingClientRect().top ?? null })
   const settingsBtn = page.locator('.top-actions button', { hasText: '设置' }).first()
   if (!(await settingsBtn.count())) {
     console.error('❌ 插件新标签页没有「设置」按钮')
@@ -282,31 +283,78 @@ try {
   await settingsBtn.click()
   await page.waitForTimeout(600)
   const prefs = await page.evaluate(() => {
-    const panel = document.querySelector('.prefs-panel')
-    if (!panel) return null
+    const mask = document.querySelector('.prefs-mask')
+    const dialog = document.querySelector('.prefs-dialog')
+    if (!mask || !dialog) return null
+    const r = dialog.getBoundingClientRect()
+    const nav = [...dialog.querySelectorAll('.kg-nav-item')].map((n) => n.textContent.trim())
+    // 浮层必须是 fixed 覆盖在页面上方，且不改变下方内容的布局位置
+    const maskPos = getComputedStyle(mask).position
+    const mainTopBefore = window.__mainTopBefore
+    const mainTopAfter = document.querySelector('.main-area')?.getBoundingClientRect().top
     return {
-      groups: [...panel.querySelectorAll('.prefs-gtitle')].map((n) => n.textContent.trim()),
-      hasWallpaper: !!panel.querySelector('input[placeholder*="wallpaper"], input[placeholder*="wall"]'),
-      hasEngine: !!panel.querySelector('.prefs-group select'),
-      hasSwitches: panel.querySelectorAll('.switch input').length,
-      hasNasLink: !!panel.querySelector('.prefs-foot button'),
-      nasLinkText: (panel.querySelector('.prefs-foot button') || {}).textContent || '',
+      nav,
+      title: (dialog.querySelector('h2') || {}).textContent || '',
+      maskPos,
+      fixed: maskPos === 'fixed',
+      overlaps: r.top < window.innerHeight * 0.5,
+      mainTopBefore, mainTopAfter,
+      selects: dialog.querySelectorAll('.sp-select').length,
+      switches: dialog.querySelectorAll('.switch input').length,
+      inputs: dialog.querySelectorAll('.sp-input').length,
+      hasNasLink: /NAS/.test(dialog.innerText),
+      theme: !!dialog.closest('.kg-controls'),
     }
   })
   if (!prefs) {
-    console.error('❌ 点「设置」没有在页内展开偏好面板')
+    console.error('❌ 点「设置」没有弹出偏好浮层')
     process.exit(1)
   }
-  ok('插件「设置」在页内展开偏好面板（' + prefs.groups.join(' / ') + '）')
-  if (prefs.hasSwitches < 3) {
-    console.error('❌ 偏好面板缺少组件开关：' + JSON.stringify(prefs))
+  if (!prefs.fixed) {
+    console.error('❌ 偏好面板不是 fixed 浮层（会把页面内容挤下去）：' + JSON.stringify(prefs))
     process.exit(1)
   }
-  if (!/NAS/.test(prefs.nasLinkText)) {
-    console.error('❌ 面板底部缺少「前往 NAS 管理」入口：' + prefs.nasLinkText)
+  ok('偏好以 fixed 浮层悬浮（position=fixed，覆盖在页面之上）')
+  if (prefs.mainTopBefore != null && prefs.mainTopAfter != null && prefs.mainTopBefore !== prefs.mainTopAfter) {
+    console.error('❌ 打开偏好后页面内容被挤压：' + prefs.mainTopBefore + ' → ' + prefs.mainTopAfter)
     process.exit(1)
   }
-  ok('面板含组件开关（' + prefs.hasSwitches + ' 个）与「' + prefs.nasLinkText.trim() + '」入口')
+  ok('打开偏好不改变原页面内容位置（无挤压）')
+  if (!prefs.theme) {
+    console.error('❌ 偏好面板未挂 kg-controls（样式与 NAS 端不同源）')
+    process.exit(1)
+  }
+  ok('偏好面板复用 NAS 端同一套控件样式（kg-controls）')
+  if (prefs.nav.length < 3) {
+    console.error('❌ 左侧分组导航缺失：' + JSON.stringify(prefs.nav))
+    process.exit(1)
+  }
+  ok('左侧分组导航（NAS 设置中心同款）：' + prefs.nav.join(' / '))
+  ok('控件为 NAS 端同款（外观页：' + prefs.selects + ' 个下拉 / ' + prefs.inputs + ' 个输入）')
+
+  // 左侧导航真的能切换内容：切到「组件」页应有滑块开关
+  const compTab = page.locator('.kg-nav-item', { hasText: '组件' }).first()
+  await compTab.click()
+  await page.waitForTimeout(300)
+  const comp = await page.evaluate(() => {
+    const d = document.querySelector('.prefs-dialog')
+    return {
+      title: (d.querySelector('h2') || {}).textContent || '',
+      switches: d.querySelectorAll('.switch input').length,
+      sliders: d.querySelectorAll('.switch .slider').length,
+      nativeCheckbox: [...d.querySelectorAll('.switch input')].filter((i) => getComputedStyle(i).opacity === '1').length,
+    }
+  })
+  if (comp.title.trim() !== '组件' || comp.switches < 3 || comp.sliders < 3) {
+    console.error('❌ 左侧导航切换或滑块开关异常：' + JSON.stringify(comp))
+    process.exit(1)
+  }
+  ok('左侧导航可切换（组件页 ' + comp.switches + ' 个滑块开关，NAS 端同款）')
+  if (!prefs.hasNasLink) {
+    console.error('❌ 缺少「前往 NAS 管理」入口')
+    process.exit(1)
+  }
+  ok('面板含「前往 NAS 管理 →」入口')
 
   // ── 下线功能确已移除 ──
   const removed = await page.evaluate(() => ({
@@ -331,6 +379,14 @@ try {
     process.exit(1)
   }
   ok(`滚轮切分类已下线（滚动后分类仍为「${beforeGroup || '（无侧栏）'}」）`)
+
+  // 浮层打开状态截图（人工核对：是否悬浮、是否与 NAS 端同款）
+  await page.locator('.kg-nav-item', { hasText: '外观' }).first().click()
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: 'releases/e2e-prefs-overlay.png' })
+  ok('已产出偏好浮层截图（releases/e2e-prefs-overlay.png）')
+  await page.locator('.prefs-close').first().click()
+  await page.waitForTimeout(300)
 
   // 留一张真实截图（浅色 + 深色各一张），便于人工核对卡片边界
   // ⚠️ 上面的滚轮断言会把页面滚下去，截图前必须回到顶部，否则拍不到时钟与搜索条
