@@ -180,6 +180,10 @@ export const api = {
   whoami: () => req('/api/auth/whoami'),
   revokeDevice: (id) => req('/api/devices/' + encodeURIComponent(id), { method: 'DELETE' }),
   containerAction: (id, action) => req(`/api/containers/${encodeURIComponent(id)}/${action}`, { method: 'POST' }),
+  // 容器管理增强（NAS 端专属：容器是 NAS 侧资源，不属个人偏好）
+  containerBatch: (ids, action) => req('/api/docker/batch', { method: 'POST', body: JSON.stringify({ ids, action }) }),
+  containerStats: () => req('/api/docker/stats'),
+  unadoptContainer: (id) => req(`/api/docker/adopt/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   getSetting: (key) => req('/api/settings?key=' + encodeURIComponent(key)),
   // 设置写入带乐观并发校验（if_rev）：两端同时改同一设置时后写方拿 409 + 服务端现值，
   // 基于最新值重试一次——把"静默覆盖"变成"可见的一次重试"（与插件端同一策略）。

@@ -793,3 +793,42 @@ func (s *Store) ownersWithAutoPrune() []struct {
 	}
 	return out
 }
+
+// RemoveAdoptedContainer 取消收录：把该容器对应的导航条目软删（走 op_log，各端同步删除）。
+// 返回被移除的条目数。
+func (s *Store) RemoveAdoptedContainer(owner, containerID string) (int, error) {
+	if containerID == "" {
+		return 0, nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, err := tx.Query("SELECT id, rev FROM items WHERE owner_uid=? AND container_id=? AND deleted=0", owner, containerID)
+	if err != nil {
+		return 0, err
+	}
+	type row struct {
+		id  string
+		rev int
+	}
+	var list []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.id, &r.rev); err == nil {
+			list = append(list, r)
+		}
+	}
+	rows.Close()
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	for _, r := range list {
+		if _, err := s.softDelete(tx, owner, r.id, r.rev+1, now, "server"); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return len(list), nil
+}

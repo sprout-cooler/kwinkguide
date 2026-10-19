@@ -121,6 +121,12 @@ func registerAPI(r *gin.Engine, cfg config, store *Store) {
 			auth.GET("/containers", listContainersHandler(cfg.DockerSock, store))
 			// adopt 与 start/stop/restart 共用 :action 参数段（gin 不支持同级静态+参数段）
 			auth.POST("/containers/:id/:action", handleContainerAction(store, cfg.DockerSock))
+			// 容器管理增强：批量启停 / 状态统计 / 取消收录
+			// ⚠️ 必须用**独立命名空间** /docker/*：gin 的路由树不允许同层混用
+			//    静态段与通配段（/containers/batch 与 /containers/:id/action 会在启动时 panic）。
+			auth.POST("/docker/batch", handleContainerBatch(cfg.DockerSock))
+			auth.GET("/docker/stats", handleContainerStats(cfg.DockerSock))
+			auth.DELETE("/docker/adopt/:id", handleContainerUnadopt(store))
 			auth.GET("/news", handleNews(store))
 			// 设备管理 + 多用户归属总览
 			// ⚠️ 必须挂在 auth 组：挂裸 r 上时没有鉴权中间件，ownerOf() 恒为 local，

@@ -74,12 +74,18 @@ try {
   await page.route('**/api/hot', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sources: [{ key: 'baidu', name: '百度热搜', items: Array.from({ length: 8 }, (_, i) => ({ rank: i + 1, title: '示例热点标题 ' + (i + 1), url: 'https://example.com/' + (i + 1), hot: String(100000 - i * 1000) })) }], fetchedAt: new Date().toISOString(), ageSec: 120, stale: false, ttlSec: 1800, empty: false }) }))
   // 容器可用性由测试参数控制：'yes' 正常 / 'no' 模拟 Docker 不可用（socket 无权限等）
   const dockerUp = (process.env.E2E_DOCKER || 'yes') === 'yes'
+  const DOCKER_LIST = [
+    { id: 'aaaaaaaaaaaabbbb', shortId: 'aaaaaaaaaaa', name: 'jellyfin', image: 'jellyfin/jellyfin:10', state: 'running', status: 'Up 2 days', health: 'healthy', compose: 'media', created: 1700000000, ports: [{ ip: '0.0.0.0', private_port: 8096, public_port: 8096, type: 'tcp' }], adopted: true },
+    { id: 'ccccccccccccdddd', shortId: 'cccccccccccc', name: 'qbittorrent', image: 'linuxserver/qbittorrent', state: 'exited', status: 'Exited (0) 1 hour ago', health: '', compose: 'media', created: 1700000500, ports: [{ ip: '0.0.0.0', private_port: 8080, public_port: 8080, type: 'tcp' }], adopted: false },
+    { id: 'eeeeeeeeffffgggg', shortId: 'eeeeeeeeffff', name: 'uptime-kuma', image: 'louislam/uptime-kuma', state: 'running', status: 'Up 5 minutes', health: 'unhealthy', compose: 'monitor', created: 1700000900, ports: [], adopted: false },
+  ]
   await page.route('**/api/containers', (r) => r.fulfill({
     status: 200, contentType: 'application/json',
-    body: JSON.stringify(dockerUp
-      ? { containers: [{ id: 'jellyfin', name: 'jellyfin', state: 'running', ports: '8096' }], available: true }
-      : { containers: [], available: false, reason: 'docker.sock 权限不足' }),
+    body: JSON.stringify(dockerUp ? { containers: DOCKER_LIST, available: true } : { containers: [], available: false, reason: 'docker.sock 权限不足' }),
   }))
+  await page.route('**/api/docker/stats', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ available: true, total: 3, running: 2, stopped: 1, unhealthy: 1 }) }))
+  await page.route('**/api/docker/batch', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ results: [{ id: 'x', ok: true }], ok: 1, total: 1 }) }))
+  await page.route('**/api/docker/adopt/**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, removed: 1 }) }))
   await page.route('**/api/devices', (r) => r.fulfill({
     status: 200, contentType: 'application/json',
     body: JSON.stringify({ devices: [
@@ -234,11 +240,13 @@ try {
   ok(`设备列表正常渲染（${devInfo.rows} 行：${devInfo.text.replace(/\n/g, ' ').trim()}）`)
 
   // 关掉设置面板，继续后面的容器入口断言
+  // 关闭设置中心（NAS 端关闭按钮文案是「← 返回主页」，别只匹配"关闭"）
   await page.evaluate(() => {
-    const btn = [...document.querySelectorAll('.sp-close, .settings-page .btn')].find((b) => /关闭|完成|取消/.test(b.textContent))
+    const btn = [...document.querySelectorAll('.sp-close, .settings-page button')]
+      .find((b) => /返回主页|关闭|完成|取消/.test(b.textContent))
     if (btn) btn.click()
   })
-  await page.waitForTimeout(500)
+  await page.waitForTimeout(600)
 
   // 容器入口：可用时显示按钮与 Dock，不可用时必须整体隐藏（不点了报空）
   const dockerUi = await page.evaluate(() => ({
@@ -257,6 +265,61 @@ try {
   } else {
     ok(`Docker 可用：容器按钮${dockerUi.hasDock ? '与底部 Dock 均显示' : '已显示（Dock 未满足条件）'}`)
   }
+
+  // ── Docker 容器管理面板（NAS 端专属）──
+  await page.evaluate(() => {
+    const btn = [...document.querySelectorAll('.ghost-btn')].find((b) => b.textContent.trim() === '容器')
+    if (btn) btn.click()
+  })
+  await page.waitForTimeout(900)
+  const dock = await page.evaluate(() => {
+    const m = document.querySelector('.modal')
+    if (!m) return null
+    return {
+      rows: m.querySelectorAll('.list .row').length,
+      stats: (m.querySelector('.stats') || {}).innerText || '',
+      hasSearch: !!m.querySelector('input[type="search"]'),
+      filters: m.querySelectorAll('.toolbar select').length,
+      batchBtns: [...m.querySelectorAll('.batch .mini')].map((b) => b.textContent.trim()),
+      hasUnadopt: [...m.querySelectorAll('.btn')].some((b) => b.textContent.trim() === '取消收录'),
+      hasPortLink: !!m.querySelector('.ports a'),
+      hasCopy: [...m.querySelectorAll('.link')].some((b) => /复制/.test(b.textContent)),
+      autoRefresh: [...m.querySelectorAll('.mini')].some((b) => /自动刷新/.test(b.textContent)),
+    }
+  })
+  if (!dock) { console.error('❌ 容器管理面板未打开'); process.exit(1) }
+  if (dock.rows !== 3) { console.error('❌ 容器列表行数不对：' + JSON.stringify(dock)); process.exit(1) }
+  if (!dock.hasSearch || dock.filters < 2) { console.error('❌ 缺少搜索/筛选：' + JSON.stringify(dock)); process.exit(1) }
+  if (!dock.batchBtns.some((t) => /批量停止/.test(t))) { console.error('❌ 缺少批量操作：' + JSON.stringify(dock)); process.exit(1) }
+  if (!dock.hasUnadopt) { console.error('❌ 缺少「取消收录」：' + JSON.stringify(dock)); process.exit(1) }
+  if (!dock.hasPortLink || !dock.hasCopy) { console.error('❌ 缺少端口直链/复制：' + JSON.stringify(dock)); process.exit(1) }
+  if (!dock.autoRefresh) { console.error('❌ 缺少自动刷新：' + JSON.stringify(dock)); process.exit(1) }
+  ok('容器管理面板：' + dock.rows + ' 个容器、搜索/筛选/排序、批量启停、收录与取消收录、端口直链、复制、自动刷新')
+
+  // 面板截图（人工核对视觉）
+  await page.screenshot({ path: 'releases/e2e-docker-panel.png' })
+  ok('已产出容器面板截图（releases/e2e-docker-panel.png）')
+
+  // 搜索过滤生效
+  await page.fill('.modal input[type="search"]', 'jellyfin')
+  await page.waitForTimeout(400)
+  const filtered = await page.$$eval('.modal .list .row', (els) => els.length)
+  if (filtered !== 1) { console.error('❌ 搜索过滤无效，结果 ' + filtered + ' 行'); process.exit(1) }
+  ok('容器搜索过滤生效（jellyfin → 1 行）')
+
+  // 状态筛选生效
+  await page.fill('.modal input[type="search"]', '')
+  await page.selectOption('.modal .toolbar select', 'stopped')
+  await page.waitForTimeout(400)
+  const stopped = await page.$$eval('.modal .list .row', (els) => els.length)
+  if (stopped !== 1) { console.error('❌ 状态筛选无效，已停止应剩 1 行，实际 ' + stopped); process.exit(1) }
+  ok('容器状态筛选生效（已停止 → 1 行）')
+
+  await page.evaluate(() => {
+    const b = [...document.querySelectorAll('.modal .actions .btn')].find((x) => /关闭/.test(x.textContent))
+    if (b) b.click()
+  })
+  await page.waitForTimeout(400)
 
   // 深浅两套主题各出一张真实截图
   await page.screenshot({ path: 'releases/e2e-web-light.png' })

@@ -26,21 +26,30 @@ type containerPort struct {
 
 type containerInfo struct {
 	ID      string          `json:"id"`
+	ShortID string          `json:"shortId"` // 前 12 位，便于展示/复制
 	Name    string          `json:"name"`
 	Image   string          `json:"image"`
 	State   string          `json:"state"`   // running / exited / ...
 	Status  string          `json:"status"`  // 人类可读状态串
+	Health  string          `json:"health"`  // healthy / unhealthy / starting / ''（无健康检查）
+	Compose string          `json:"compose"` // compose 项目名（compose_* 标签）
+	Created int64           `json:"created"` // 创建时间（Unix 秒）
 	Ports   []containerPort `json:"ports"`
 	Adopted bool            `json:"adopted"` // 是否已收录为导航条目（M3 关联 items.container_id）
 }
 
 type dockerContainer struct {
-	ID     string   `json:"Id"`
-	Names  []string `json:"Names"`
-	Image  string   `json:"Image"`
-	State  string   `json:"State"`
-	Status string   `json:"Status"`
-	Ports  []struct {
+	ID      string            `json:"Id"`
+	Names   []string          `json:"Names"`
+	Image   string            `json:"Image"`
+	State   string            `json:"State"`
+	Status  string            `json:"Status"`
+	Created int64             `json:"Created"`
+	Labels  map[string]string `json:"Labels"`
+	Health  *struct {
+		Status string `json:"Status"`
+	} `json:"Health"`
+	Ports []struct {
 		IP          string `json:"IP"`
 		PrivatePort int    `json:"PrivatePort"`
 		PublicPort  int    `json:"PublicPort"`
@@ -90,13 +99,32 @@ func listContainers(sock string) ([]containerInfo, error) {
 				Type:        p.Type,
 			})
 		}
+		health := ""
+		if c.Health != nil {
+			health = c.Health.Status
+		}
+		compose := ""
+		for k, v := range c.Labels {
+			if strings.HasPrefix(k, "com.docker.compose.project") {
+				compose = v
+				break
+			}
+		}
+		shortID := c.ID
+		if len(shortID) > 12 {
+			shortID = shortID[:12]
+		}
 		out = append(out, containerInfo{
-			ID:     c.ID,
-			Name:   name,
-			Image:  c.Image,
-			State:  c.State,
-			Status: c.Status,
-			Ports:  ports,
+			ID:      c.ID,
+			ShortID: shortID,
+			Name:    name,
+			Image:   c.Image,
+			State:   c.State,
+			Status:  c.Status,
+			Health:  health,
+			Compose: compose,
+			Created: c.Created,
+			Ports:   ports,
 		})
 	}
 	return out, nil
@@ -175,5 +203,90 @@ func handleContainerAction(store *Store, sock string) gin.HandlerFunc {
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"ok": true})
+	}
+}
+
+// ---- 容器管理增强（2026-10-19）----
+// 归属说明：容器管理属于 **NAS 侧资源**（远程启停 NAS 上的进程），与「设备吊销」同类，
+// 因此**只在 NAS 端提供**，插件端不重复实现（插件只保留容器条目作为导航入口）。
+// 本轮补齐：取消收录、批量启停、状态统计、端口直链所需字段。
+
+// handleContainerBatch POST /api/containers/batch  {ids:[], action:"start"|"stop"|"restart"}
+// 单个失败不阻断整批：逐个执行，返回每个容器的结果。
+func handleContainerBatch(sock string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var body struct {
+			IDs    []string `json:"ids"`
+			Action string   `json:"action"`
+		}
+		if err := c.ShouldBindJSON(&body); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "参数不合法"})
+			return
+		}
+		if len(body.IDs) == 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "未选择容器"})
+			return
+		}
+		switch body.Action {
+		case "start", "stop", "restart":
+		default:
+			c.JSON(http.StatusBadRequest, gin.H{"error": "不支持的操作"})
+			return
+		}
+		results := make([]gin.H, 0, len(body.IDs))
+		okCount := 0
+		for _, id := range body.IDs {
+			if err := dockerAction(sock, id, body.Action); err != nil {
+				results = append(results, gin.H{"id": id, "ok": false, "error": err.Error()})
+				continue
+			}
+			okCount++
+			results = append(results, gin.H{"id": id, "ok": true})
+		}
+		c.JSON(http.StatusOK, gin.H{"results": results, "ok": okCount, "total": len(body.IDs)})
+	}
+}
+
+// handleContainerUnadopt DELETE /api/containers/:id/adopt
+// 取消收录：把该容器对应的导航条目移除（软删，走统一 op_log 以便各端同步）。
+func handleContainerUnadopt(store *Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id := c.Param("id")
+		if id == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "缺少容器 id"})
+			return
+		}
+		n, err := store.RemoveAdoptedContainer(ownerOf(c), id)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"ok": true, "removed": n})
+	}
+}
+
+// handleContainerStats GET /api/containers/stats —— 状态统计（总数/运行中/已停止/异常）
+func handleContainerStats(sock string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		list, err := listContainers(sock)
+		if err != nil {
+			c.JSON(http.StatusOK, gin.H{"available": false, "total": 0, "running": 0, "stopped": 0, "unhealthy": 0})
+			return
+		}
+		running, stopped, unhealthy := 0, 0, 0
+		for _, ct := range list {
+			if ct.State == "running" {
+				running++
+				if ct.Health == "unhealthy" {
+					unhealthy++
+				}
+			} else {
+				stopped++
+			}
+		}
+		c.JSON(http.StatusOK, gin.H{
+			"available": true, "total": len(list),
+			"running": running, "stopped": stopped, "unhealthy": unhealthy,
+		})
 	}
 }
