@@ -142,3 +142,14 @@
     --card-divider: rgba(255, 255, 255, 0.10);
   }
 }
+
+/* 壁纸预设应用到**页面**（缩略图用 .wp-* 见 shared/controls.css）。
+ * ⚠️ 背景一律走 class + 变量，不要把变量名当 CSS 值写进 style——
+ *    内联 style 里写 `background: var(--wp-sky)` 是**无效声明**（var 只能用在值位置，
+ *    不能作为整个 background 的值），会被浏览器丢弃 → 背景变白、看起来"点了没反应"。 */
+.page.wp-sky { background: var(--wp-sky); }
+.page.wp-dawn { background: var(--wp-dawn); }
+.page.wp-mint { background: var(--wp-mint); }
+.page.wp-violet { background: var(--wp-violet); }
+.page.wp-sakura { background: var(--wp-sakura); }
+.page.wp-midnight { background: var(--wp-midnight); }

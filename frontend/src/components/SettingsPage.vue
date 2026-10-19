@@ -19,12 +19,7 @@ const serverVersion = ref('')
 const devices = ref([])
 const whoami = ref({})
 const WALLPAPER_PRESETS = {
-  sky: 'linear-gradient(160deg, #eaf1fb 0%, #e3ebf6 55%, #dfe9f5 100%)',
-  dawn: 'linear-gradient(160deg, #fdeee0 0%, #f9dfd3 100%)',
-  mint: 'linear-gradient(160deg, #e0f2ec 0%, #d3e9dd 100%)',
-  violet: 'linear-gradient(160deg, #ece9f7 0%, #ddd7f0 100%)',
-  sakura: 'linear-gradient(160deg, #fbe9ee 0%, #f5dbe4 100%)',
-  midnight: 'linear-gradient(160deg, #131c2b 0%, #0d1420 100%)',
+  sky: '晨空', dawn: '晨曦', mint: '薄荷', violet: '紫罗兰', sakura: '樱粉', midnight: '午夜',
 }
 const wallpaper = ref(null)
 const wallpaperUrl = ref('')
@@ -473,10 +468,9 @@ function deviceSeen(iso) {
               <div class="row-desc">预设渐变或自定义图片地址（跨端同步；不填恢复默认）</div>
             </div>
             <div class="wp-grid">
-              <button v-for="(css, k) in WALLPAPER_PRESETS" :key="k" class="wp-chip"
-                :style="{ background: css }"
-                :class="{ active: wallpaper && wallpaper.type === 'preset' && wallpaper.value === k }"
-                :title="k" @click="setWallpaper({ type: 'preset', value: k })"></button>
+              <button v-for="(name, k) in WALLPAPER_PRESETS" :key="k" class="wp-chip"
+                :class="['wp-' + k, { active: wallpaper && wallpaper.type === 'preset' && wallpaper.value === k }]"
+                :title="name" @click="setWallpaper({ type: 'preset', value: k })"></button>
             </div>
             <div class="mem-add">
               <input v-model="wallpaperUrl" class="sp-input" type="text" placeholder="自定义图片 URL（https://...）" />

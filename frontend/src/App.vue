@@ -271,17 +271,21 @@ function onSettingsChanged() {
 
 // ---- 壁纸（settings wallpaper: {type:'preset'|'url', value}，跨端同步） ----
 // 壁纸预设取自主题变量（shared/theme.css），组件里不写死颜色
-const WALLPAPER_PRESETS = {
-  sky: 'var(--wp-sky)', dawn: 'var(--wp-dawn)', mint: 'var(--wp-mint)',
-  violet: 'var(--wp-violet)', sakura: 'var(--wp-sakura)', midnight: 'var(--wp-midnight)',
-}
+// 壁纸预设只保存 key；背景由 class 决定（渐变定义在 shared/theme.css）。
+// ⚠️ 不要把 CSS 变量名当 background 的值写进内联 style —— 那是无效声明，
+//    会被浏览器丢弃（背景变白、点了像没反应）。详见 shared/theme.css 的说明。
+const WALLPAPER_PRESET_KEYS = ['sky', 'dawn', 'mint', 'violet', 'sakura', 'midnight']
 const wallpaper = ref(null)
 const pageStyle = computed(() => {
   const w = wallpaper.value
-  if (!w) return {}
-  if (w.type === 'url' && w.value) return { background: `url("${w.value}") center/cover fixed no-repeat` }
-  if (w.type === 'preset' && WALLPAPER_PRESETS[w.value]) return { background: WALLPAPER_PRESETS[w.value] }
+  if (w && w.type === 'url' && w.value) {
+    return { backgroundImage: `url("${w.value}")`, backgroundSize: 'cover', backgroundPosition: 'center', backgroundAttachment: 'fixed' }
+  }
   return {}
+})
+const pageClass = computed(() => {
+  const w = wallpaper.value
+  return w && w.type === 'preset' && WALLPAPER_PRESET_KEYS.includes(w.value) ? 'wp-' + w.value : ''
 })
 function hue(str) {
   let h = 0
@@ -446,7 +450,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="page" :style="pageStyle">
+  <div class="page" :class="pageClass" :style="pageStyle">
     <Sidebar
       :groups="groups"
       :active="activeGroup"

@@ -329,4 +329,40 @@ for (const cls of ['.kg-controls .sp-select', '.kg-controls .sp-input', '.kg-con
 }
 ok('控件样式同源：两端共用 shared/controls.css（含按钮基线重置）')
 
-console.log(`\n前端守卫（格式化 + 主题 + Vue 导入 + 结构 + 下线残留 + UI 升级 + 设置一致性 + 模板绑定 + 重复声明 + 职责边界 + 控件同源）：${passed} 项通过`)
+// ---- 壁纸预设守卫（2026-10-19 真实故障）----
+// 故障链：预设映射被改成"中文名"（用于 option 文本）→ 渲染时又把它当 CSS 值写进
+// `background: WALLPAPER_PRESETS[key]` → 非法声明被浏览器丢弃 → 背景变白、点哪个都一样，
+// 用户描述为"预设不生效、点了变白、然后就点不了其他的了"。
+// 规则：① 映射值只能是**显示名**（不得含 CSS 语法）；② 背景必须走 class，不得内联 CSS 值。
+for (const f of ['../extension/src/newtab/App.vue', '../frontend/src/components/SettingsPage.vue']) {
+  const src = read(f)
+  const m = src.match(/const WALLPAPER_PRESETS = \{([\s\S]*?)\n\}/)
+  assert.ok(m, `${f} 应定义 WALLPAPER_PRESETS`)
+  for (const line of m[1].split('\n')) {
+    const val = (line.match(/:\s*'([^']*)'/) || [])[1]
+    if (!val) continue
+    assert.ok(!/var\(|gradient|#[0-9a-fA-F]{3,8}/.test(val),
+      `${f} 的壁纸预设值不能是 CSS 语法（会成非法声明被丢弃）：${val}`)
+  }
+  // 只看代码行：注释里会引用这段历史写法做说明，不能算违规
+  const code = src.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n')
+  assert.ok(!/background:\s*WALLPAPER_PRESETS/.test(code), `${f} 不得把预设映射当 CSS 值写进 background`)
+}
+for (const f of ['../extension/src/newtab/App.vue', '../frontend/src/App.vue']) {
+  const src = read(f)
+  assert.ok(src.includes('pageClass'), `${f} 应用 pageClass 驱动预设背景`)
+  assert.ok(/:class="pageClass"/.test(src), `${f} 页面需绑定 pageClass`)
+}
+// 页面背景 class 必须真的存在于主题文件
+const themeCss = read('../shared/theme.css')
+for (const k of ['sky', 'dawn', 'mint', 'violet', 'sakura', 'midnight']) {
+  assert.ok(themeCss.includes(`.page.wp-${k} {`), `shared/theme.css 缺少 .page.wp-${k} 背景规则`)
+}
+// 预设保存函数必须接受 key（不是 change 事件对象）
+const ntSrc = read('../extension/src/newtab/App.vue')
+assert.ok(/async function saveWallpaperPreset\(key\)/.test(ntSrc),
+  'saveWallpaperPreset 必须以 key 为参数（模板按 key 调用，不是事件对象）')
+assert.ok(!/saveWallpaperPreset\(e\)/.test(ntSrc), 'saveWallpaperPreset 不得按事件对象取 e.target.value')
+ok('壁纸预设：映射只存显示名、背景走 class、页面背景规则齐全、保存函数按 key 入参')
+
+console.log(`\n前端守卫（格式化 + 主题 + Vue 导入 + 结构 + 下线残留 + UI 升级 + 设置一致性 + 模板绑定 + 重复声明 + 职责边界 + 控件同源 + 壁纸预设）：${passed} 项通过`)

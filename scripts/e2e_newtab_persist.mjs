@@ -356,6 +356,64 @@ try {
   }
   ok('面板含「前往 NAS 管理 →」入口')
 
+  // ── 壁纸预设：点击后背景必须真的变（曾因把中文名当 CSS 值 → 背景变白且点了没反应）──
+  // 先切回「外观」标签（上一段断言切到了「组件」）
+  await page.locator('.kg-nav-item', { hasText: '外观' }).first().click()
+  await page.waitForTimeout(300)
+  const wallpaperCheck = await page.evaluate(async () => {
+    const page_ = document.querySelector('.page')
+    const before = getComputedStyle(page_).backgroundImage + '|' + getComputedStyle(page_).backgroundColor
+    const thumbs = [...document.querySelectorAll('.wp-thumb')]
+    const target = thumbs[2] || thumbs[1]   // 第三个（薄荷）
+    if (!target) return { error: '没有找到壁纸缩略图' }
+    const clsBefore = page_.className
+    target.click()
+    await new Promise((r) => setTimeout(r, 900))
+    const after = getComputedStyle(page_).backgroundImage + '|' + getComputedStyle(page_).backgroundColor
+    return {
+      before, after,
+      clsBefore, clsAfter: page_.className,
+      gotClass: /wp-/.test(page_.className),
+      changed: before !== after,
+      notBlank: !/\|rgba\(0, 0, 0, 0\)$/.test(after) && !/\|rgb\(255, 255, 255\)$/.test(after),
+      hasGradient: /gradient/.test(after),
+    }
+  })
+  if (wallpaperCheck.error) { console.error('❌ ' + wallpaperCheck.error); process.exit(1) }
+  if (!wallpaperCheck.gotClass) {
+    console.error('❌ 点击预设后页面没有壁纸 class（背景不会变）：' + JSON.stringify(wallpaperCheck))
+    process.exit(1)
+  }
+  if (!wallpaperCheck.hasGradient) {
+    console.error('❌ 预设背景没有生效（不是渐变）：' + JSON.stringify(wallpaperCheck))
+    process.exit(1)
+  }
+  ok('壁纸预设生效（class ' + wallpaperCheck.clsAfter.replace(/\s*page/, '').trim() + ' → ' + wallpaperCheck.after.split('|')[0].slice(0, 34) + '…）')
+
+  // 截图：点了预设之后（背景应真的变色）
+  await page.locator('.prefs-close').first().click()
+  await page.waitForTimeout(400)
+  await page.screenshot({ path: 'releases/e2e-wallpaper-applied.png' })
+  ok('已产出壁纸生效后的截图（releases/e2e-wallpaper-applied.png）')
+  await page.locator('.top-actions button', { hasText: '设置' }).first().click()
+  await page.waitForTimeout(300)
+
+  // 再点另一个预设：必须能继续切换（之前"点了就锁死"）
+  const switchCheck = await page.evaluate(async () => {
+    const page_ = document.querySelector('.page')
+    const thumbs = [...document.querySelectorAll('.wp-thumb')]
+    const t2 = thumbs[4] || thumbs[3]
+    const before = page_.className
+    t2.click()
+    await new Promise((r) => setTimeout(r, 900))
+    return { before, after: page_.className, changed: before !== page_.className }
+  })
+  if (!switchCheck.changed) {
+    console.error('❌ 预设之间无法切换（点了锁死）：' + JSON.stringify(switchCheck))
+    process.exit(1)
+  }
+  ok('预设之间可继续切换（不再锁死）')
+
   // ── 下线功能确已移除 ──
   const removed = await page.evaluate(() => ({
     newsCard: !!document.querySelector('.widget.news'),

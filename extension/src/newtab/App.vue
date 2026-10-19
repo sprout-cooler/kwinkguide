@@ -172,12 +172,22 @@ const WALLPAPER_PRESETS = {
   sky: '晨空', dawn: '晨曦', mint: '薄荷', violet: '紫罗兰', sakura: '樱粉', midnight: '午夜',
 }
 const wallpaper = ref(null)
+// 背景分两条路径，**不要混**：
+//   · 预设（key）→ 走 class（.page.wp-sky 等，渐变定义在 shared/theme.css）
+//   · 自定义 URL  → 走内联 style
+// ⚠️ 曾经写成 `background: WALLPAPER_PRESETS[key]`，而该映射存的是**中文名**（'晨空'），
+//    这是非法 CSS 值 → 浏览器直接丢弃该声明 → 背景变白，且每个预设都如此，
+//    表现为"点了没反应、只能选白色"。
 const pageStyle = computed(() => {
   const w = wallpaper.value
-  if (!w) return {}
-  if (w.type === 'url' && w.value) return { background: `url("${w.value}") center/cover fixed no-repeat` }
-  if (w.type === 'preset' && WALLPAPER_PRESETS[w.value]) return { background: WALLPAPER_PRESETS[w.value] }
+  if (w && w.type === 'url' && w.value) {
+    return { backgroundImage: `url("${w.value}")`, backgroundSize: 'cover', backgroundPosition: 'center', backgroundAttachment: 'fixed' }
+  }
   return {}
+})
+const pageClass = computed(() => {
+  const w = wallpaper.value
+  return w && w.type === 'preset' && w.value ? 'wp-' + w.value : ''
 })
 async function probeUrl(url) {
   const hit = probeCache.get(url)
@@ -290,20 +300,26 @@ async function savePref(key, value, okMsg) {
   }
 }
 
-async function saveWallpaperPreset(e) {
-  const v = (e && e.target && e.target.value) || ''
+// ⚠️ 参数是**预设 key 字符串**（不是 change 事件对象）——
+//    模板里是 `@click="saveWallpaperPreset(key)"`。
+//    曾经按事件对象写（读 e.target.value），导致传进来的字符串取不到 value →
+//    每次都写成"默认" → 背景被清空成白色，且所有预设表现一致（像"点了锁死"）。
+// ⚠️ 本地先生效、再保存到 NAS：壁纸是"看着变没变"的即时反馈，
+//    不能因为 NAS 暂时不可达就点了没反应（保存失败会另外提示）。
+async function saveWallpaperPreset(key) {
+  const v = key || ''
   wallpaperPreset.value = v
+  wallpaper.value = v ? { type: 'preset', value: v } : null   // 立即生效
   const ok = await savePref('wallpaper', v ? JSON.stringify({ type: 'preset', value: v }) : '', '壁纸已更新')
-  if (ok) {
-    try { wallpaper.value = v ? { type: 'preset', value: v } : null } catch { /* noop */ }
-  }
+  if (!ok) say('壁纸已在本地生效，但未能保存到 NAS（联网后会自动同步）', false)
 }
 async function saveWallpaperUrl() {
   const u = (wallpaperUrl.value || '').trim()
+  // 同样：先本地生效，再保存到 NAS
+  wallpaper.value = u ? { type: 'url', value: u }
+    : (wallpaperPreset.value ? { type: 'preset', value: wallpaperPreset.value } : null)
   const ok = await savePref('wallpaper', u ? JSON.stringify({ type: 'url', value: u }) : '', u ? '自定义壁纸已更新' : '已恢复预设壁纸')
-  if (ok) {
-    try { wallpaper.value = u ? { type: 'url', value: u } : (wallpaperPreset.value ? { type: 'preset', value: wallpaperPreset.value } : null) } catch { /* noop */ }
-  }
+  if (!ok) say('壁纸已在本地生效，但未能保存到 NAS（联网后会自动同步）', false)
 }
 async function saveStartupGroup() {
   await savePref('ui.startupGroup', startupGroup.value || '__all__', '启动分类已更新')
@@ -414,7 +430,7 @@ onBeforeUnmount(() => clearInterval(clockTimer))
 </script>
 
 <template>
-  <div class="page" :style="pageStyle">
+  <div class="page" :class="pageClass" :style="pageStyle">
     <Sidebar :groups="groups" :active="activeGroup" @select="activeGroup = $event" @change="onGroupsChange" />
 
     <div class="main-area" ref="mainArea">
