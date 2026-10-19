@@ -227,6 +227,28 @@ async function save() {
   await loadItems()
   showToast('已保存（将同步到 NAS）')
 }
+// 打开 **NAS 端设置中心**（与网页端同一套：常规/外观/组件/搜索/设备/关于）。
+// 走深链 ?settings=1（可选 &tab=devices），由 NAS 端 Web 应用解析后直接弹出设置中心。
+// 地址优先用网关（http://<nas>:5666/app/kwinkguide，浏览器有 fnOS 登录态时最完整），
+// 没有网关地址时回落到设备直连地址（<nas>:39232，Web 应用会自动自配对）。
+async function openNasSettings(tab = '') {
+  const { gatewayBase, nasOrigin } = await getConfig()
+  const base = (gatewayBase || nasOrigin || '').replace(/\/+$/, '')
+  if (!base) {
+    showToast('还没有 NAS 地址：请先完成授权或配对')
+    return
+  }
+  const url = base + '/?settings=1' + (tab ? '&tab=' + encodeURIComponent(tab) : '')
+  // 用 chrome.tabs.create 而不是 window.open：
+  //   ① tabs.create 由扩展后台执行，**不受浏览器弹窗拦截**（window.open 在无用户手势时会被拦）；
+  //   ② 能在后台标签打开，不打断用户当前页面。
+  try {
+    chrome.tabs.create({ url })
+  } catch (e) {
+    window.open(url, '_blank', 'noopener')
+  }
+}
+
 function openOptions() {
   // ⚠️ 插件新标签页**没有**设置弹层（那是 Web 端才有的 SettingsPage），
   // 这里必须打开扩展设置页。此前按钮绑的是不存在的 showSettings，点击毫无反应。
@@ -325,7 +347,7 @@ onBeforeUnmount(() => clearInterval(clockTimer))
           <button v-if="!readOnly" class="ghost-btn" :disabled="syncing" @click="doSync"
                   :title="syncing ? '同步中' : '从 NAS 拉取最新数据'">{{ syncing ? '同步中…' : '同步' }}</button>
           <!-- 容器按钮按用户要求在插件端隐藏；容器条目仍可在底部 Dock / 磁贴直达 -->
-          <button v-if="!readOnly" class="ghost-btn" @click="openOptions" title="打开扩展设置页">设置</button>
+          <button v-if="!readOnly" class="ghost-btn" @click="openNasSettings()" title="打开 NAS 端设置中心">设置</button>
           <span v-else class="ro-badge">只读分享</span>
         </div>
       </header>
@@ -363,7 +385,7 @@ onBeforeUnmount(() => clearInterval(clockTimer))
       <main class="content">
         <div v-if="unpaired" class="notice">
           尚未与 NAS 配对——打开
-          <a href="#" @click.prevent="openOptions">扩展设置</a>
+          <a href="#" @click.prevent="openOptions">插件设置（授权 / 直连地址）</a>
           完成「飞牛账号授权」或「配对码」后自动同步。
         </div>
 
@@ -371,7 +393,7 @@ onBeforeUnmount(() => clearInterval(clockTimer))
           :memorials="memorials"
           :weather-enabled="weatherEnabled"
           :weather-city="weatherCity"
-          @open-settings="openOptions"
+          @open-settings="openNasSettings()"
         />
 
         <!-- 数据来源提示：本地库不可用而是用快照兜底时，明确告诉用户而不是静默 -->

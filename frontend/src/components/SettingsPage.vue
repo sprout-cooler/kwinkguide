@@ -11,6 +11,8 @@ import {
 
 const emit = defineEmits(['close', 'changed'])
 const props = defineProps({
+  // 深链可指定初始标签：?settings=1&tab=devices 直接落到「设备」
+  initialTab: { type: String, default: '' },
 })
 
 const serverVersion = ref('')
@@ -40,7 +42,9 @@ async function saveAutoIcons() {
   emit('changed')
 }
 
-const tab = ref('general')
+// 标签白名单：非法值一律回落到「常规」，避免深链把界面切到不存在的标签
+const TAB_IDS = ['general', 'appearance', 'widgets', 'search', 'devices', 'about']
+const tab = ref(TAB_IDS.includes(props.initialTab) ? props.initialTab : 'general')
 const tabs = [
   { id: 'general', name: '常规', icon: '⚙️' },
   { id: 'appearance', name: '外观', icon: '🎨' },

@@ -42,6 +42,8 @@ const toast = ref('')
 const editing = ref(null)
 const showDocker = ref(false)
 const showSettings = ref(false)
+// 深链指定的设置标签（空=默认「常规」）
+const settingsTab = ref('')
 const brokenIcons = reactive(new Set())
 const mainArea = ref(null)
 const appVersion = ref('')
@@ -395,6 +397,17 @@ function wsConnect() {
   wsConn.onerror = () => { try { wsConn && wsConn.close() } catch { /* ignore */ } }
 }
 
+// 深链：?settings=1（可选 &tab=devices）→ 直接打开设置中心。
+// 插件新标签页的「设置」按钮就是用它跳到 NAS 端这套设置界面的。
+function readSettingsDeepLink() {
+  try {
+    const q = new URLSearchParams(location.search)
+    if (q.get('settings') === '1') return { open: true, tab: q.get('tab') || '' }
+    if (location.hash === '#settings') return { open: true, tab: '' }
+  } catch { /* ignore */ }
+  return { open: false, tab: '' }
+}
+
 onMounted(async () => {
   clockTimer = setInterval(() => (now.value = new Date()), 1000)
   try {
@@ -410,6 +423,12 @@ onMounted(async () => {
     api.health().then((h) => { if (h && h.version) appVersion.value = h.version }).catch(() => {})
     await Promise.all([loadItems(), loadSettings()])
     probeDocker()
+    // 深链进入：立刻打开设置中心（不等用户点）
+    const deep = readSettingsDeepLink()
+    if (deep.open) {
+      showSettings.value = true
+      settingsTab.value = deep.tab
+    }
     // 实时通道：必须在 ensureAuth 之后启动（wsUrl 需要设备令牌）。
     // ⚠️ 早期版本漏了这行调用 → Web 端 WS 从未连接，服务端广播永远送不到。
     wsConnect()
@@ -586,6 +605,7 @@ onBeforeUnmount(() => {
     <DockerPanel v-if="showDocker && dockerAvailable" @close="showDocker = false" @changed="onDockerChanged" />
     <SettingsPage
       v-if="showSettings"
+      :initial-tab="settingsTab"
       @close="showSettings = false"
       @changed="onSettingsChanged"
     />

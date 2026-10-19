@@ -162,6 +162,26 @@ try {
   if (ui.accentArea > 5) fail(`强调色面积 ${ui.accentArea}% 超过 5% 上限`)
   ok(`强调色面积克制（${ui.accentArea}%，上限 5%）`)
 
+  // 深链：?settings=1 直接打开设置中心（插件「设置」按钮走的就是这条）
+  const deepPage = await ctx.newPage()
+  await deepPage.route('**/api/**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }))
+  await deepPage.goto(BASE + '/?settings=1&tab=devices', { waitUntil: 'domcontentloaded' })
+  await deepPage.waitForTimeout(2000)
+  const deep = await deepPage.evaluate(() => ({
+    open: !!document.querySelector('.settings-page'),
+    activeTab: (document.querySelector('.sp-tab.active') || {}).textContent || '',
+  }))
+  if (!deep.open) {
+    console.error('❌ 深链 ?settings=1 未打开设置中心')
+    process.exit(1)
+  }
+  if (!/设备/.test(deep.activeTab)) {
+    console.error('❌ 深链指定 tab=devices 未生效，实际：' + deep.activeTab)
+    process.exit(1)
+  }
+  ok('深链 ?settings=1&tab=devices 直接打开设置中心的「设备」页')
+  await deepPage.close()
+
   // 设置中心：逐个标签必须能打开（用户反馈"除设备外都打不开"）
   await page.evaluate(() => {
     const btn = [...document.querySelectorAll('.ghost-btn')].find((b) => b.textContent.trim() === '设置')

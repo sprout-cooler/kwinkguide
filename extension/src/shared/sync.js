@@ -37,6 +37,14 @@ async function writeCard(name, data, ttlMs) {
 export async function saveItemsSnapshot() {
   try {
     const rows = await db.allRows()
+    // ⚠️ 读取失败或库里空时**不覆盖**快照：
+    //    否则「本地库被清空 / 读取失败」这一场景会把旧快照覆盖成空快照，
+    //    兜底能力被自己破坏（表现为清空后刷新连快照兜底都没了）。
+    //    正常情况下删除是 tombstone（deleted=1，行仍在库里），总行数不会为 0。
+    if (!rows || !rows.length) {
+      console.warn('[kwinkguide:snapshot] 本地库为空或读取失败，保留原快照不覆盖')
+      return null
+    }
     const snap = buildSnapshot(rows, Date.now())
     await chrome.storage.local.set({ [SNAPSHOT_KEY]: snap })
     return snap

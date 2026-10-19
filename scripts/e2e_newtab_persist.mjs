@@ -92,6 +92,16 @@ try {
   await page.goto(url, { waitUntil: 'domcontentloaded' })
   await page.waitForTimeout(800)
 
+  // 预置连接信息：「设置」入口要跳 NAS 端设置中心，必须有地址才能构造深链
+  await page.evaluate(async () => {
+    await chrome.storage.local.set({
+      gatewayBase: 'http://127.0.0.1:65530/app/kwinkguide',
+      nasOrigin: 'http://127.0.0.1:39232',
+      auth: { token: 'e2e-token', owner: 'local', device_id: 'e2e-device-0001', username: 'e2e' },
+      cursor: 0,
+    })
+  })
+
   // ── 注入"已同步数据"：写 IndexedDB + chrome.storage.local 快照 ──
   await page.evaluate(async () => {
     const db = await new Promise((res, rej) => {
@@ -262,6 +272,41 @@ try {
     process.exit(1)
   }
   ok('容器门控生效：未授权 / Docker 不可用时按钮与 Dock 均隐藏')
+
+  // ── 设置入口：必须跳 NAS 端设置中心（?settings=1），而不是扩展 options 页 ──
+  // 用 hook 记录 chrome.tabs.create 的入参：测试里没有真实 NAS，
+  // 直接看落地页 URL 会变成 chrome-error://，读不到原始地址。
+  await page.evaluate(() => {
+    window.__openedUrls = []
+    try {
+      const orig = chrome.tabs.create.bind(chrome.tabs)
+      chrome.tabs.create = (opts) => {
+        if (opts && opts.url) window.__openedUrls.push(opts.url)
+        return orig(opts)
+      }
+    } catch { /* 某些环境不可覆写，下面用兜底判定 */ }
+  })
+  const settingsBtn = page.locator('.top-actions button', { hasText: '设置' }).first()
+  if (!(await settingsBtn.count())) {
+    console.error('❌ 插件新标签页没有「设置」按钮')
+    process.exit(1)
+  }
+  await settingsBtn.click()
+  await page.waitForTimeout(1200)
+  const opened = await page.evaluate(() => window.__openedUrls || [])
+  const nasUrl = opened.find((u) => u.includes('settings=1'))
+  if (!nasUrl) {
+    console.error('❌ 设置入口没有打开 NAS 设置中心深链，实际打开：' + JSON.stringify(opened))
+    process.exit(1)
+  }
+  ok('插件「设置」打开 NAS 端设置中心深链：' + nasUrl)
+
+  // 关掉刚打开的标签（测试地址没有真实 NAS，会停在 chrome-error 页），
+  // 否则它会抢走焦点、让后面的截图超时
+  for (const p2 of ctx.pages()) {
+    if (p2 !== page) await p2.close().catch(() => {})
+  }
+  await page.bringToFront()
 
   // ── 下线功能确已移除 ──
   const removed = await page.evaluate(() => ({
