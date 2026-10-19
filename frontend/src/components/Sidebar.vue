@@ -41,11 +41,13 @@ function removeGroup(g) {
 </script>
 
 <template>
-  <aside class="sidebar">
+  <aside class="sidebar" aria-label="分类导航">
     <div class="side-scroll">
       <button
         class="side-item"
         :class="{ active: active === '__all__' }"
+        :aria-current="active === '__all__' ? 'page' : undefined"
+        title="全部"
         @click="emit('select', '__all__')"
       >
         <span class="s-icon">🏠</span>
@@ -61,6 +63,8 @@ function removeGroup(g) {
         <button
           class="side-item"
           :class="{ active: active === g.id }"
+          :aria-current="active === g.id ? 'page' : undefined"
+          :title="g.name"
           @click="emit('select', g.id)"
         >
           <span class="s-icon">{{ g.icon || '📁' }}</span>
@@ -73,7 +77,7 @@ function removeGroup(g) {
         </div>
       </div>
     </div>
-    <button class="side-add" title="新建分类" @click="addGroup">＋</button>
+    <button class="side-add" title="新建分类" aria-label="新建分类" @click="addGroup">＋</button>
     <div v-if="version" class="side-version" :title="`KwinkGuide v${version}`">v{{ version }}</div>
   </aside>
 </template>
@@ -96,14 +100,23 @@ function removeGroup(g) {
 .side-scroll { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
 .side-wrap { position: relative; }
 .side-item {
-  width: 100%;
-  display: flex; flex-direction: column; align-items: center; gap: 4px;
-  padding: 10px 4px;
-  border-radius: 12px;
-  font-size: 12px;
-  color: var(--text);
-  transition: background .15s;
+  width: 100%; min-height: 44px;   /* 触达尺寸 ≥40px（无障碍） */
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: var(--sp-2) var(--sp-1);
+  border-radius: var(--radius-control);
+  font-size: var(--fs-label);
+  color: var(--text-dim);
+  position: relative;
+  transition: background .15s, color .15s;
 }
+/* 选中态：左侧指示条 + 弱化底色，不靠颜色堆叠 */
+.side-item.active { color: var(--accent); background: var(--accent-weak); }
+.side-item.active::before {
+  content: ''; position: absolute; left: 0; top: 22%; bottom: 22%;
+  width: 3px; border-radius: 0 3px 3px 0; background: var(--accent);
+}
+.side-item:hover { background: var(--glass-bg-strong); color: var(--text); }
+.side-item:focus-visible { box-shadow: var(--focus-ring); }
 .side-item:hover { background: var(--accent-weak); }
 .side-item.active { background: var(--accent-weak); color: var(--accent); font-weight: 600; }
 .s-icon { font-size: 20px; line-height: 1; }

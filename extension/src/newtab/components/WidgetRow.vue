@@ -295,7 +295,7 @@ function onNoteInput() {
 }
 .t-add input:focus { border-color: var(--accent); }
 .t-list { list-style: none; margin: 8px 0 0; padding: 0; max-height: 150px; overflow-y: auto; }
-.t-list li { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px dashed var(--row-border); }
+.t-list li { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--divider); }
 .t-list li:last-child { border-bottom: none; }
 .t-check input { accent-color: var(--accent); }
 .t-text { flex: 1; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -317,7 +317,8 @@ function onNoteInput() {
 /* 原有组件样式（合并进同一 style 块） */
 .widget-row {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: 16px; max-width: 1080px; margin: 0 auto 22px;
+  gap: var(--sp-4); max-width: var(--shell-width); margin: 0 auto var(--sp-5);
+  padding: 0;
 }
 /* ── 卡片边界（2026-10-17）─────────────────────────────────────────────
  * 之前卡片依赖 var(--card)/var(--border)/var(--shadow)，而插件端从未定义这些变量，
@@ -325,11 +326,14 @@ function onNoteInput() {
  * 现在：① 变量来自 shared/theme.css（两端同一份）② 卡片同时具备
  *   背景 + 描边 + 双层阴影 + 头部细分隔线，深浅主题下都立得住。 */
 .widget {
-  background: var(--card);
-  border: 1px solid var(--card-border);
-  border-radius: var(--radius);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-card);
   box-shadow: var(--card-shadow);
-  padding: 14px 16px;
+  /* 玻璃面：模糊 + 轻微提饱和；不支持的浏览器自动退化为半透明纯色，仍有描边兜边界 */
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  padding: var(--sp-4);
   cursor: pointer;
   transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease;
   min-height: 128px;
@@ -353,13 +357,19 @@ function onNoteInput() {
   display: flex; align-items: center; justify-content: space-between;
   margin: -2px -2px 10px;
   padding-bottom: 8px;
-  border-bottom: 1px solid var(--card-divider);
+  border-bottom: 1px solid var(--divider);
 }
-.w-title { font-size: 13px; font-weight: 600; color: var(--text); }
+.w-title { font-size: var(--fs-h2); font-weight: 650; color: var(--text); }
+/* 小节标签（来源/分组标识，吸收参考 C 的做法） */
+.w-tag {
+  font-size: var(--fs-caption); letter-spacing: .02em; color: var(--text-dim);
+  padding: 2px 6px; border-radius: 6px; background: var(--tile-icon-bg);
+}
+.w-sub { display: flex; align-items: center; gap: var(--sp-2); }
 .w-more { font-size: 11px; color: var(--text-dim); }
 .w-refresh { font-size: 13px; color: var(--text-dim); }
 .w-refresh:hover { color: var(--accent); }
-.m-days { font-size: 34px; font-weight: 800; line-height: 1.15; color: var(--accent); font-variant-numeric: tabular-nums; }
+.m-days { font-size: 34px; font-variant-numeric: tabular-nums; font-weight: 800; line-height: 1.15; color: var(--accent); font-variant-numeric: tabular-nums; }
 .m-days.today { color: var(--danger); }
 .m-sub { font-size: 12px; color: var(--text-dim); margin-top: 2px; }
 .m-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
@@ -369,7 +379,7 @@ function onNoteInput() {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 130px;
 }
 .n-list { list-style: none; margin: 0; padding: 0; counter-reset: news; }
-.n-list li { padding: 5px 0; border-bottom: 1px dashed var(--row-border); counter-increment: news; }
+.n-list li { padding: 5px 0; border-bottom: 1px solid var(--divider); counter-increment: news; }
 .n-list li:last-child { border-bottom: none; }
 .n-list a {
   font-size: 13px; color: var(--text); text-decoration: none;
@@ -399,13 +409,13 @@ function onNoteInput() {
 
 /* 热榜 */
 .hot-list { list-style: none; margin: 6px 0 0; padding: 0; max-height: 230px; overflow-y: auto; }
-.hot-list li { border-bottom: 1px dashed var(--row-border); }
+.hot-list li { border-bottom: 1px solid var(--divider); }
 .hot-list li:last-child { border-bottom: none; }
 .hot-list a { display: flex; align-items: center; gap: 9px; padding: 6px 0; color: var(--text); text-decoration: none; font-size: 13px; }
 .hot-list a:hover .hot-title { color: var(--accent); }
 .hot-rank { flex-shrink: 0; width: 19px; height: 19px; border-radius: 5px; background: var(--tile-icon-bg, rgba(120,140,180,.18));
   color: var(--text-dim); font-size: 11px; display: flex; align-items: center; justify-content: center; font-weight: 700; }
-.hot-rank.top { background: #e5484d; color: #fff; }
+.hot-rank.top { background: var(--danger); color: var(--on-accent); }
 .hot-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hot-score { flex-shrink: 0; font-size: 11.5px; color: var(--text-dim); }
 </style>

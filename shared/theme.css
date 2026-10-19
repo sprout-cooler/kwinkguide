@@ -20,10 +20,14 @@
   --border-strong: rgba(15, 40, 80, 0.14);
   --text: #1f2d3d;
   --text-dim: #6b7a90;
-  --accent: #3d7bff;
-  --accent-weak: rgba(61, 123, 255, 0.12);
-  --danger: #e5484d;
-  --ok: #2fa96e;
+  /* 主色降饱和一档（原 #3d7bff 偏跳，与半透明玻璃面放一起显脏） */
+  --accent: #3b6fe0;
+  --accent-weak: rgba(59, 111, 224, 0.10);
+  --accent-strong: #2f5cbe;
+  --on-accent: #ffffff;   /* 主色上的文字/图标色 */
+  --danger: #d64545;
+  --ok: #1f9d63;
+  --warn: #c98a1b;
   --shadow: 0 6px 24px rgba(31, 60, 105, 0.10);
   --radius: 14px;
   --input-bg: #fbfcfe;
@@ -39,6 +43,50 @@
   --row-border: rgba(15, 40, 80, 0.06);
   --code-bg: #f6f8fb;
   --panel-shadow: 0 18px 60px rgba(15, 35, 70, 0.25);
+
+  /* —— 透明玻璃体系（2026-10-19 UI 升级）——
+   * 玻璃面 = 半透明底 + 背景模糊 + 一道亮描边。描边不能省：浅色下没有描边卡片会"融"进背景。 */
+  --glass-bg: rgba(255, 255, 255, 0.62);
+  --glass-bg-strong: rgba(255, 255, 255, 0.80);
+  --glass-border: rgba(255, 255, 255, 0.75);
+  --glass-blur: 20px;
+  --glass-saturate: 1.25;      /* 轻微提饱和，避免背后图片发灰 */
+  --divider: rgba(16, 32, 56, 0.08);
+  --surface: #eef2f8;          /* 页面基底（focus 光环外圈用） */
+
+  /* 排版刻度（Display/H1/H2/Body/Label/Caption） */
+  --fs-display: 30px;
+  --fs-h1: 20px;
+  --fs-h2: 15px;
+  --fs-body: 13.5px;
+  --fs-label: 12px;
+  --fs-caption: 11px;
+  --lh-tight: 1.05;
+  --lh-body: 1.6;
+
+  /* 间距刻度：只用这 6 级，新代码不允许出现 10/14/18/22 之类 */
+  --sp-1: 4px;  --sp-2: 8px;  --sp-3: 12px;
+  --sp-4: 16px; --sp-5: 24px; --sp-6: 32px;
+
+  /* 圆角刻度 */
+  --radius-card: 16px;
+  --radius-control: 10px;
+  --radius-icon: 14px;
+  --radius-pill: 999px;
+
+  /* 容器宽度：组件卡区与磁贴区共用，保证左右边界对齐 */
+  --shell-width: 1120px;
+
+  /* 壁纸预设（用户可选的背景，属设计令牌而非组件样式，故放这里） */
+  --wp-sky:      linear-gradient(160deg, #eaf1fb 0%, #e3ebf6 55%, #dfe9f5 100%);
+  --wp-dawn:     linear-gradient(160deg, #fdeee0 0%, #f9dfd3 100%);
+  --wp-mint:     linear-gradient(160deg, #e0f2ec 0%, #d3e9dd 100%);
+  --wp-violet:   linear-gradient(160deg, #ece9f7 0%, #ddd7f0 100%);
+  --wp-sakura:   linear-gradient(160deg, #fbe9ee 0%, #f5dbe4 100%);
+  --wp-midnight: linear-gradient(160deg, #131c2b 0%, #0d1420 100%);
+
+  /* 焦点环：外圈用页面底色，保证在任何背景上都看得见 */
+  --focus-ring: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent);
 
   /* —— 卡片分区专用（2026-10-17：解决"区块之间没有边界"）——
    * 卡片要在深浅两种主题下都"立得住"，因此背景/边框/阴影都成对定义。 */
@@ -58,10 +106,13 @@
     --border-strong: rgba(255, 255, 255, 0.18);
     --text: #e8eef7;
     --text-dim: #93a3ba;
-    --accent: #6b96ff;
-    --accent-weak: rgba(107, 150, 255, 0.18);
-    --danger: #f87171;
-    --ok: #4ade80;
+    --accent: #7aa2f7;
+    --accent-weak: rgba(122, 162, 247, 0.16);
+    --accent-strong: #9dbcfb;
+    --on-accent: #ffffff;
+    --danger: #f07171;
+    --ok: #5ec98a;
+    --warn: #e0b155;
     --shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
     --input-bg: #141d30;
     --input-border: rgba(255, 255, 255, 0.18);
@@ -76,6 +127,13 @@
     --row-border: rgba(255, 255, 255, 0.07);
     --code-bg: #141d30;
     --panel-shadow: 0 18px 60px rgba(0, 0, 0, 0.5);
+
+    /* 深色玻璃：底更暗、描边更亮，靠对比而非亮度立边界 */
+    --glass-bg: rgba(28, 36, 50, 0.58);
+    --glass-bg-strong: rgba(28, 36, 50, 0.76);
+    --glass-border: rgba(255, 255, 255, 0.14);
+    --divider: rgba(255, 255, 255, 0.09);
+    --surface: #0d1420;
 
     /* 深色下卡片需要更亮的描边才看得见边界，阴影更重才有层次 */
     --card-border: rgba(255, 255, 255, 0.14);

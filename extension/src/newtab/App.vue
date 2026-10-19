@@ -89,6 +89,7 @@ async function loadSettings() {
   weatherCity.value = await getSetting('weather.city', '北京')
   netMode.value = await getSetting('net.mode', 'auto')
   autoIcons.value = (await getSetting('icons.auto', '1')) === '1'
+  dockEnabled.value = (await getSetting('dock.enabled', '1')) !== '0'
   try {
     const raw = await getSetting('wallpaper', '')
     wallpaper.value = raw ? JSON.parse(raw) : null
@@ -100,6 +101,24 @@ const visibleItems = computed(() => {
   return items.value.filter((i) => i.group_id === activeGroup.value)
 })
 
+// 当前分类名（模板顶栏在用；此前只写了模板、脚本没定义，导致品牌名一直是空的）
+const activeGroupName = computed(() => {
+  if (activeGroup.value === '__all__') return '全部'
+  const g = groups.value.find((x) => x.id === activeGroup.value)
+  return g ? (g.name || '未命名') : '全部'
+})
+
+// 底部容器 Dock：容器条目一键直达（最多 12 个；无地址的容器不显示，点了没反应）
+const dockEnabled = ref(true)
+const dockItems = computed(() => {
+  // 插件端没有"只读分享视图"概念，故不判断 readOnly（那是 Web 端专有）
+  if (!dockEnabled.value) return []
+  return items.value
+    .filter((i) => i.type === 'container' && i.url)
+    .sort((a, b) => (a.pos || 0) - (b.pos || 0))
+    .slice(0, 12)
+})
+
 function onGroupsChange(e) {
   groups.value = e.groups || []
   if (e.reloadItems) loadItems()
@@ -109,13 +128,10 @@ function onGroupsChange(e) {
 const netMode = ref('auto')
 const probeCache = new Map()
 // ---- 壁纸（与 Web 端共用 settings wallpaper） ----
+// 壁纸预设取自主题变量（shared/theme.css），组件里不写死颜色
 const WALLPAPER_PRESETS = {
-  sky: 'linear-gradient(160deg, #eaf1fb 0%, #e3ebf6 55%, #dfe9f5 100%)',
-  dawn: 'linear-gradient(160deg, #fdeee0 0%, #f9dfd3 100%)',
-  mint: 'linear-gradient(160deg, #e0f2ec 0%, #d3e9dd 100%)',
-  violet: 'linear-gradient(160deg, #ece9f7 0%, #ddd7f0 100%)',
-  sakura: 'linear-gradient(160deg, #fbe9ee 0%, #f5dbe4 100%)',
-  midnight: 'linear-gradient(160deg, #131c2b 0%, #0d1420 100%)',
+  sky: 'var(--wp-sky)', dawn: 'var(--wp-dawn)', mint: 'var(--wp-mint)',
+  violet: 'var(--wp-violet)', sakura: 'var(--wp-sakura)', midnight: 'var(--wp-midnight)',
 }
 const wallpaper = ref(null)
 const pageStyle = computed(() => {
@@ -252,36 +268,60 @@ onBeforeUnmount(() => clearInterval(clockTimer))
     <div class="main-area" ref="mainArea">
       <header class="topbar">
         <div class="brand">
-          <!-- 火车标记（与应用图标同一意象） -->
+          <!-- 火车标记（与应用图标同一意象；inline SVG 以便跟随主题缩放） -->
           <div class="logo" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="20" height="20">
-              <rect x="6" y="4" width="12" height="12.6" rx="2.8" fill="none" stroke="#fff" stroke-width="1.7" />
-              <rect x="7.5" y="6.4" width="9" height="4.4" rx="1.4" fill="#fff" />
-              <circle cx="9.2" cy="14" r="1.3" fill="#fff" />
-              <circle cx="14.8" cy="14" r="1.3" fill="#fff" />
-              <circle cx="9.2" cy="18.7" r="1.9" fill="#fff" />
-              <circle cx="14.8" cy="18.7" r="1.9" fill="#fff" />
-              <path d="M4.6 21.2h6.2M13.2 21.2h6.2" stroke="#fff" stroke-width="1.7" stroke-linecap="round" />
+            <svg viewBox="0 0 24 24" width="18" height="18">
+              <rect x="6" y="4" width="12" height="12.6" rx="2.8" fill="none" stroke="currentColor" stroke-width="1.7" />
+              <rect x="7.5" y="6.4" width="9" height="4.4" rx="1.4" fill="currentColor" />
+              <circle cx="9.2" cy="14" r="1.3" fill="currentColor" />
+              <circle cx="14.8" cy="14" r="1.3" fill="currentColor" />
+              <circle cx="9.2" cy="18.7" r="1.9" fill="currentColor" />
+              <circle cx="14.8" cy="18.7" r="1.9" fill="currentColor" />
+              <path d="M4.6 21.2h6.2M13.2 21.2h6.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
             </svg>
           </div>
-          <span class="brand-name">KwinkGuide</span>
+          <span class="brand-name">{{ activeGroupName }}</span>
         </div>
-        <div class="search">
-          <select class="search-engine" :value="engine" @change="setEngine($event.target.value)">
-            <option v-for="(e, k) in engines" :key="k" :value="k">{{ e.name }}</option>
-          </select>
-          <input v-model="keyword" class="search-input" type="text" placeholder="搜索一下…" @keydown.enter="search" />
-          <button class="search-btn" @click="search">搜索</button>
-        </div>
-        <div class="top-right">
-          <div class="clock">
-            <div class="clock-time">{{ timeText }}</div>
-            <div class="clock-date">{{ dateText }}</div>
-          </div>
-          <button class="ghost-btn" :disabled="syncing" @click="doSync">{{ syncing ? '同步中…' : '同步刷新' }}</button>
-          <button class="ghost-btn" @click="openOptions">设置</button>
+
+        <!-- 次级操作：同步 / 容器 / 设置（不再与时钟抢视觉权重） -->
+        <div class="top-actions">
+          <button v-if="!readOnly" class="ghost-btn" :disabled="syncing" @click="doSync"
+                  :title="syncing ? '同步中' : '从 NAS 拉取最新数据'">{{ syncing ? '同步中…' : '同步' }}</button>
+          <button v-if="!readOnly" class="ghost-btn" @click="showDocker = true" title="管理 Docker 容器">容器</button>
+          <button v-if="!readOnly" class="ghost-btn" @click="showSettings = true" title="设置">设置</button>
+          <span v-else class="ro-badge">只读分享</span>
         </div>
       </header>
+
+      <!-- 主角区：时钟 + 搜索（参考极简版：时钟居中作视觉焦点，搜索独立成条） -->
+      <div class="hero">
+        <div class="clock">
+          <div class="clock-time" aria-label="当前时间">{{ timeText }}</div>
+          <div class="clock-date">{{ dateText }}</div>
+        </div>
+        <div class="search" role="search">
+          <label class="sr-only" for="kg-search">搜索</label>
+          <select id="kg-engine" class="search-engine" :value="engine" @change="setEngine($event.target.value)"
+                  aria-label="搜索引擎">
+            <option v-for="(e, k) in allEngines" :key="k" :value="k">{{ e.name }}</option>
+          </select>
+          <input
+            id="kg-search"
+            v-model="keyword"
+            class="search-input"
+            type="text"
+            placeholder="搜索一下…"
+            autocomplete="off"
+            @keydown.enter="search"
+          />
+          <button class="search-btn" aria-label="搜索" @click="search">
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+              <circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+              <path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+      </div>
 
       <main class="content">
         <div v-if="unpaired" class="notice">
@@ -307,10 +347,12 @@ onBeforeUnmount(() => clearInterval(clockTimer))
         <div v-if="items.length === 0 && !unpaired" class="empty">
           <div class="empty-icon">+</div>
           <p>还没有导航条目</p>
-          <p class="dim">点下方「添加导航」，滚轮上下滚动可切换分类</p>
+          <p class="dim">点「添加导航」新建，或用左侧菜单切换分类</p>
         </div>
         <div v-else-if="visibleItems.length || items.length" class="grid">
-          <div v-for="it in visibleItems" :key="it.id" class="tile" :title="it.url" @click="openItem(it)">
+          <div v-for="it in visibleItems" :key="it.id" class="tile" role="button" tabindex="0"
+               :aria-label="`打开 ${it.title || '未命名'}`" :title="it.url"
+               @click="openItem(it)" @keydown.enter.prevent="openItem(it)" @keydown.space.prevent="openItem(it)">
             <div class="tile-icon">
               <img v-if="iconSrc(it) && !brokenIcons.has(it.id)" :src="iconSrc(it)" alt="" @error="brokenIcons.add(it.id)" />
               <span v-else class="tile-letter" :style="{ background: `hsl(${hue(it.title || it.id)} 68% 55%)` }">{{ initial(it.title) }}</span>
@@ -328,6 +370,25 @@ onBeforeUnmount(() => clearInterval(clockTimer))
           </div>
         </div>
         </div>
+
+      <!-- 底部中央容器 Dock（保留参考 A 的底部 dock 形态）：容器一键直达 -->
+      <div v-if="dockItems.length" class="dock-wrap">
+        <nav class="dock" aria-label="容器快捷栏">
+          <button
+            v-for="d in dockItems"
+            :key="d.id"
+            class="dock-item"
+            :title="d.title + (d.url ? ' · ' + d.url : '')"
+            @click="openItem(d)"
+          >
+            <span class="dock-icon">
+              <img v-if="iconSrc(d) && !brokenIcons.has(d.id)" :src="iconSrc(d)" alt="" @error="brokenIcons.has(d.id)" />
+              <span v-else class="dock-letter">{{ initial(d.title) }}</span>
+            </span>
+            <span class="dock-label">{{ d.title }}</span>
+          </button>
+        </nav>
+      </div>
       </main>
     </div>
 
@@ -358,107 +419,271 @@ onBeforeUnmount(() => clearInterval(clockTimer))
 </template>
 
 <style scoped>
-.page { min-height: 100vh; display: flex; flex-direction: row;
-  background: linear-gradient(160deg, #eaf1fb 0%, #e3ebf6 55%, #dfe9f5 100%); }
-@media (prefers-color-scheme: dark) {
-  .page { background: linear-gradient(160deg, #131c2b, #0d1420); }
-  .modal { background: #1b2438; }
-  .modal h3, .tile-title, .brand-name, .clock-time { color: #e8eef7; }
-  .dim { color: #93a3ba !important; }
-  .field span { color: #93a3ba; }
-  .field input { background: #141d30; border-color: rgba(255,255,255,.18); color: #e8eef7; }
+/* ═══════════════════════════════════════════════════════════════════
+ * KwinkGuide 页面样式（Web 与插件两端内容一致，改动必须同步）
+ * 设计基调：透明玻璃 + 现代简洁克制
+ *   · 玻璃 = 半透明底 + 背景模糊 + 亮描边（描边不能省，否则浅色下会"融"进背景）
+ *   · 间距只用 --sp-1..6 六级刻度，圆角只用 --radius-* 四级刻度
+ *   · 强调色总面积 ≤5%，彩色只来自站点/应用图标本身
+ * ═══════════════════════════════════════════════════════════════════ */
+
+/* 玻璃工具类：@supports 不支持时自动退化为不透明面，保证可读 */
+.glass {
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
 }
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass {
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  }
+}
+
+.page { min-height: 100vh; display: flex; }
 .main-area { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.topbar { display: flex; align-items: center; gap: 18px; padding: 18px 28px; }
-.brand { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
-.logo { width: 34px; height: 34px; border-radius: 10px; background: linear-gradient(135deg, #3d7bff, #7a5cff);
-  color: #fff; font-weight: 700; font-size: 18px; display: flex; align-items: center; justify-content: center; }
-.brand-name { font-weight: 700; font-size: 17px; }
-.search { flex: 1; max-width: 560px; display: flex; align-items: center; background: rgba(255,255,255,.86);
-  border: 1px solid rgba(15,40,80,.08); border-radius: 999px; padding: 4px 6px 4px 4px;
-  box-shadow: 0 6px 24px rgba(31,60,105,.10); }
-@media (prefers-color-scheme: dark) { .search { background: rgba(30,41,66,.86); border-color: rgba(255,255,255,.08); } }
-.search-engine { border: none; background: rgba(61,123,255,.12); color: #3d7bff; border-radius: 999px; padding: 7px 10px; font-size: 13px; outline: none; }
-.search-input { flex: 1; border: none; background: transparent; outline: none; padding: 8px 14px; font-size: 14px; }
-.search-btn { background: #3d7bff; color: #fff; border-radius: 999px; padding: 8px 18px; font-size: 13px; }
-.top-right { display: flex; align-items: center; gap: 10px; margin-left: auto; flex-shrink: 0; }
-.clock { text-align: right; margin-right: 6px; }
-.clock-time { font-size: 20px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
-.clock-date { font-size: 12px; color: #6b7a90; }
-.ghost-btn { background: rgba(255,255,255,.86); border: 1px solid rgba(15,40,80,.08); border-radius: 10px; padding: 8px 14px; font-size: 13px; }
-@media (prefers-color-scheme: dark) { .ghost-btn { background: rgba(30,41,66,.86); border-color: rgba(255,255,255,.08); color: #e8eef7; } }
-.ghost-btn:hover { border-color: #3d7bff; color: #3d7bff; }
-.content { flex: 1; padding: 14px 34px 60px; }
-.notice { max-width: 640px; margin: 0 auto 18px; background: #fff8e6; border: 1px solid #f0d48a;
-  border-radius: 12px; padding: 12px 16px; font-size: 13px; color: #6b5416; line-height: 1.7; }
-.notice a { color: #3d7bff; font-weight: 600; }
-.empty { text-align: center; color: #6b7a90; padding-top: 80px; }
-.empty-icon { width: 64px; height: 64px; margin: 0 auto 14px; border-radius: 18px; background: rgba(255,255,255,.86);
-  display: flex; align-items: center; justify-content: center; font-size: 30px; color: #3d7bff; border: 1px dashed #3d7bff; }
-.dim { color: #6b7a90; }
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 18px; max-width: 1080px; margin: 0 auto; }
-.tile { position: relative; background: rgba(255,255,255,.86); border: 1px solid rgba(15,40,80,.08);
-  border-radius: 14px; padding: 16px 10px 12px; text-align: center; cursor: pointer; transition: transform .15s, box-shadow .15s; }
-@media (prefers-color-scheme: dark) { .tile { background: rgba(30,41,66,.86); border-color: rgba(255,255,255,.08); } }
-.tile:hover { transform: translateY(-3px); box-shadow: 0 6px 24px rgba(31,60,105,.10); }
-.tile-icon { width: 52px; height: 52px; margin: 0 auto 8px; border-radius: 14px; overflow: hidden;
-  display: flex; align-items: center; justify-content: center; background: rgba(31,60,105,.05); }
+
+/* ── 顶栏：只放品牌与次级操作 ───────────────────────────────────── */
+.topbar {
+  display: flex; align-items: center; gap: var(--sp-4);
+  padding: var(--sp-4) var(--sp-5) var(--sp-2);
+}
+.brand { display: flex; align-items: center; gap: var(--sp-3); flex-shrink: 0; min-width: 132px; }
+.logo {
+  width: 34px; height: 34px; border-radius: var(--radius-control);
+  background: var(--accent); color: var(--on-accent);
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 2px 8px var(--accent-weak);
+}
+.brand-name { font-weight: 650; font-size: var(--fs-h1); letter-spacing: 0.2px; }
+
+.top-actions { display: flex; align-items: center; gap: var(--sp-2); margin-left: auto; flex-shrink: 0; }
+.ghost-btn {
+  min-height: 34px; padding: var(--sp-2) var(--sp-3);
+  font-size: var(--fs-label); color: var(--text);
+  background: var(--glass-bg); border: 1px solid var(--glass-border);
+  border-radius: var(--radius-control);
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  backdrop-filter: blur(var(--glass-blur));
+  transition: color .15s, border-color .15s, background .15s;
+}
+.ghost-btn:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
+.ghost-btn:disabled { opacity: .55; cursor: default; }
+
+/* ── 主角区：时钟 + 搜索 ───────────────────────────────────────── */
+.hero {
+  display: flex; flex-direction: column; align-items: center;
+  gap: var(--sp-4); padding: var(--sp-5) var(--sp-5) var(--sp-5);
+}
+.clock { text-align: center; }
+.clock-time {
+  font-size: var(--fs-display); font-weight: 650; line-height: var(--lh-tight);
+  letter-spacing: 0.5px; font-variant-numeric: tabular-nums;
+}
+.clock-date { font-size: var(--fs-label); color: var(--text-dim); margin-top: var(--sp-1); }
+
+.search {
+  width: 100%; max-width: 560px;
+  display: flex; align-items: center; gap: var(--sp-2);
+  padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-3);
+  background: var(--glass-bg-strong); border: 1px solid var(--glass-border);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--shadow);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  transition: border-color .15s, box-shadow .15s;
+}
+.search:focus-within { border-color: var(--accent); box-shadow: var(--focus-ring); }
+.search-engine {
+  border: none; background: var(--accent-weak); color: var(--accent);
+  border-radius: var(--radius-pill); padding: 6px 10px;
+  font-size: var(--fs-label); outline: none; cursor: pointer; flex-shrink: 0;
+}
+.search-input {
+  flex: 1; min-width: 0; border: none; background: transparent; outline: none;
+  padding: var(--sp-2) 0; font-size: var(--fs-body); color: var(--text);
+}
+.search-input::placeholder { color: var(--text-dim); }
+.search-btn {
+  width: 34px; height: 34px; flex-shrink: 0; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--accent); color: var(--on-accent);
+  transition: filter .15s, transform .15s;
+}
+.search-btn:hover { filter: brightness(1.08); transform: scale(1.04); }
+
+/* ── 内容区：组件卡与磁贴共用 --shell-width，保证左右边界对齐 ────── */
+/* 底部 Dock 悬浮在内容之上，内容区必须预留它的高度，否则最后一行磁贴会被压住 */
+.content { flex: 1; padding: 0 var(--sp-5) 104px; }
+.hint, .empty { text-align: center; color: var(--text-dim); padding-top: var(--sp-6); }
+.hint { padding-top: 72px; }
+.empty-icon {
+  width: 64px; height: 64px; margin: 0 auto var(--sp-3);
+  border-radius: var(--radius-icon); background: var(--glass-bg);
+  border: 1px dashed var(--accent); color: var(--accent);
+  display: flex; align-items: center; justify-content: center; font-size: 28px;
+}
+.dim { color: var(--text-dim); }
+.source-tip {
+  max-width: var(--shell-width); margin: 0 auto var(--sp-3);
+  padding: var(--sp-3) var(--sp-4); border-radius: var(--radius-control);
+  background: var(--notice-bg); color: var(--notice-text);
+  border: 1px solid var(--notice-border);
+  font-size: var(--fs-label); line-height: var(--lh-body);
+}
+
+/* ── 磁贴区 ──────────────────────────────────────────────────── */
+.tiles-panel {
+  max-width: var(--shell-width); margin: 0 auto;
+  padding: var(--sp-5);
+  background: var(--glass-bg); border: 1px solid var(--glass-border);
+  border-radius: var(--radius-card); box-shadow: var(--card-shadow);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: var(--sp-3) var(--sp-4);
+}
+.tile {
+  position: relative; padding: var(--sp-3) var(--sp-2) var(--sp-2);
+  text-align: center; cursor: pointer; border-radius: var(--radius-icon);
+  border: 1px solid transparent; background: transparent;
+  transition: background .15s, border-color .15s, transform .15s;
+}
+.tile:hover { background: var(--glass-bg-strong); border-color: var(--glass-border); transform: translateY(-2px); }
+.tile-icon {
+  width: 46px; height: 46px; margin: 0 auto var(--sp-2);
+  border-radius: var(--radius-icon); overflow: hidden;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--tile-icon-bg);
+}
 .tile-icon img { width: 100%; height: 100%; object-fit: cover; }
-.tile-letter { color: #fff; font-size: 24px; font-weight: 700; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
-.tile-title { font-size: 13px; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.badge { position: absolute; top: 8px; left: 8px; font-size: 10px; padding: 2px 6px; border-radius: 6px;
-  background: rgba(61,123,255,.12); color: #3d7bff; }
-.tile-ops { position: absolute; top: 6px; right: 6px; display: none; gap: 4px; }
-.tile:hover .tile-ops { display: flex; }
-.op { font-size: 11px; padding: 3px 7px; border-radius: 7px; background: rgba(255,255,255,.92); border: 1px solid rgba(15,40,80,.14); }
-.op:hover { color: #3d7bff; border-color: #3d7bff; }
-.op-danger:hover { color: #e5484d; border-color: #e5484d; }
-.tile-add { border-style: dashed; opacity: 0.8; }
-.tile-add:hover { border-color: #3d7bff; }
-.plus { font-size: 26px; color: #3d7bff; }
-.modal-mask { position: fixed; inset: 0; z-index: 50; background: rgba(20,35,60,.35);
-  display: flex; align-items: center; justify-content: center; padding: 20px; }
-.modal { width: 100%; max-width: 440px; background: #fff; border-radius: 16px;
-  box-shadow: 0 18px 60px rgba(15,35,70,.25); padding: 22px 24px; }
-.modal h3 { font-size: 16px; margin-bottom: 16px; }
-.field { display: block; margin-bottom: 12px; }
-.field span { display: block; font-size: 12px; color: #6b7a90; margin-bottom: 5px; }
-.field input { width: 100%; padding: 9px 12px; border: 1px solid rgba(15,40,80,.14); border-radius: 10px;
-  outline: none; font-size: 14px; background: #fbfcfe; }
-.field input:focus { border-color: #3d7bff; }
-.actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
-.btn { padding: 8px 18px; border-radius: 10px; border: 1px solid rgba(15,40,80,.14); background: #fff; }
-.btn.primary { background: #3d7bff; color: #fff; border-color: #3d7bff; }
-.toast { position: fixed; top: 22px; left: 50%; transform: translateX(-50%);
-  background: rgba(30,45,70,.92); color: #fff; padding: 10px 20px; border-radius: 10px; font-size: 13px; z-index: 99; }
-.sync-meta { position: fixed; right: 14px; bottom: 10px; font-size: 11px; color: rgba(107,122,144,.75); }
+.tile-letter { color: var(--on-accent); font-size: 22px; font-weight: 700; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
+.tile-title {
+  font-size: var(--fs-label); line-height: 1.4; color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.badge {
+  position: absolute; top: var(--sp-2); left: var(--sp-2);
+  font-size: var(--fs-caption); padding: 1px 5px; border-radius: 6px;
+  background: var(--accent-weak); color: var(--accent);
+}
+.tile-ops { position: absolute; top: var(--sp-1); right: var(--sp-1); display: none; gap: var(--sp-1); }
+.tile:hover .tile-ops, .tile:focus-within .tile-ops { display: flex; }
+.op {
+  font-size: var(--fs-caption); padding: 3px 6px; border-radius: 6px;
+  background: var(--card-solid); border: 1px solid var(--border); color: var(--text);
+}
+.op:hover { color: var(--accent); border-color: var(--accent); }
+.op-danger:hover { color: var(--danger); border-color: var(--danger); }
+.tile-add { border-style: dashed; border-color: var(--border); }
+.tile-add:hover { border-color: var(--accent); }
+.plus { font-size: 22px; color: var(--accent); line-height: 46px; }
+
+/* ── 底部容器 Dock（保留参考 A 的底部 dock 形态）────────────────── */
+/* ── 底部容器 Dock（保留参考 A 的底部 dock 形态）────────────────── */
+/* 用 fixed 而非 sticky：内容不足一屏时 sticky 会停在文档流位置而不是视口底部，
+   表现为 dock 压在磁贴上。内容区已预留 104px，不会遮住最后一行。 */
+.dock-wrap {
+  position: fixed; left: 50%; bottom: var(--sp-4); transform: translateX(-50%);
+  z-index: 20; max-width: calc(100vw - var(--sp-5) * 2);
+  display: flex; justify-content: center; pointer-events: none;
+}
+.dock {
+  pointer-events: auto; max-width: 100%;
+  display: flex; gap: var(--sp-1); align-items: flex-end;
+  padding: var(--sp-2);
+  background: var(--glass-bg-strong); border: 1px solid var(--glass-border);
+  border-radius: var(--radius-card);
+  box-shadow: 0 10px 32px var(--mask);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  overflow-x: auto; scrollbar-width: none;
+}
+.dock::-webkit-scrollbar { display: none; }
+.dock-item {
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: var(--sp-1) var(--sp-2); border-radius: var(--radius-control);
+  flex-shrink: 0; transition: transform .15s, background .15s;
+}
+.dock-item:hover { background: var(--accent-weak); transform: translateY(-3px); }
+.dock-icon {
+  width: 40px; height: 40px; border-radius: var(--radius-icon); overflow: hidden;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--tile-icon-bg);
+}
+.dock-icon img { width: 100%; height: 100%; object-fit: cover; }
+.dock-letter { font-size: 18px; font-weight: 700; color: var(--accent); }
+.dock-label {
+  font-size: var(--fs-caption); color: var(--text-dim);
+  max-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* ── 轻提示 ──────────────────────────────────────────────────── */
+.toast {
+  position: fixed; top: var(--sp-5); left: 50%; transform: translateX(-50%);
+  background: var(--toast-bg); color: var(--on-accent);
+  padding: var(--sp-3) var(--sp-4); border-radius: var(--radius-control);
+  font-size: var(--fs-label); z-index: 99; box-shadow: var(--shadow);
+  max-width: min(90vw, 420px); text-align: center;
+}
 .fade-enter-active, .fade-leave-active { transition: opacity .25s; }
 .fade-enter-from, .fade-leave-to { opacity: 0; }
 
-/* 响应式（1.8）：窄屏侧栏收窄 + 网格加密 */
+/* ── 只读徽标 ────────────────────────────────────────────────── */
+.ro-badge {
+  align-self: center; font-size: var(--fs-caption); color: var(--accent);
+  padding: 5px var(--sp-3); border-radius: var(--radius-pill);
+  background: var(--accent-weak); border: 1px solid var(--accent);
+  cursor: default;
+}
+
+/* ── 无障碍：焦点环（全局统一，不允许只改边框色）────────────────── */
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  border-radius: var(--radius-control);
+}
+.tile:focus-visible { border-color: var(--accent); }
+
+/* ── 动效可关闭（尊重 prefers-reduced-motion）──────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  .tile, .dock-item, .ghost-btn, .search-btn, .widget { transition: none !important; transform: none !important; }
+}
+
+/* ── 响应式：五级断点 ────────────────────────────────────────── */
+@media (max-width: 1120px) {
+  .tiles-panel { padding: var(--sp-4); }
+  .grid { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); }
+}
 @media (max-width: 920px) {
-  .topbar { flex-wrap: wrap; gap: 10px; padding: 14px 16px 4px; }
+  .hero { padding: var(--sp-4) var(--sp-4) var(--sp-4); }
+  .clock-time { font-size: 26px; }
+  .content { padding: 0 var(--sp-4) var(--sp-6); }
+  .grid { grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: var(--sp-2) var(--sp-3); }
+  .topbar { padding: var(--sp-3) var(--sp-4) var(--sp-1); }
+  .brand { min-width: auto; }
+}
+@media (max-width: 720px) {
+  .tiles-panel { padding: var(--sp-3); border-radius: var(--radius-control); }
+  .clock-time { font-size: 22px; }
   .search { max-width: none; }
-  .content { padding: 12px 16px 50px; }
-  .grid { grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 12px; }
+  .grid { grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); }
+  .tile-icon { width: 42px; height: 42px; }
 }
-
-/* 数据来源提示（快照兜底时） */
-.source-tip {
-  max-width: 1080px; margin: 0 auto 14px; padding: 10px 14px; border-radius: 10px;
-  background: var(--notice-bg); color: var(--notice-text);
-  border: 1px solid var(--notice-border); font-size: 12.5px; line-height: 1.7;
+@media (max-width: 480px) {
+  .topbar { flex-wrap: wrap; gap: var(--sp-2); }
+  .brand-name { font-size: var(--fs-h2); }
+  .top-actions { margin-left: auto; }
+  .grid { grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: var(--sp-2); }
+  .tile-icon { width: 38px; height: 38px; }
+  .dock-icon { width: 34px; height: 34px; }
+  .dock-label { display: none; }   /* 窄屏只留图标，靠 title 提示 */
 }
-
-/* 导航区（磁贴）整体卡片化：与上方组件卡片同风格，区块之间一眼可分 */
-.tiles-panel {
-  background: var(--card);
-  border: 1px solid var(--card-border);
-  border-radius: var(--radius);
-  box-shadow: var(--card-shadow);
-  padding: 16px 18px;
-  max-width: 1080px;
-  margin: 0 auto;
-}
-@media (max-width: 720px) { .tiles-panel { padding: 12px; } }
 </style>
+

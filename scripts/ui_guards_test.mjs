@@ -133,4 +133,32 @@ for (const f of ['../frontend/src/App.vue', '../extension/src/newtab/App.vue',
 }
 ok('下线守卫：滚轮切分类与今日资讯无任何残留引用')
 
-console.log(`\n前端守卫（格式化 + 主题 + Vue 导入 + 结构 + 下线残留）：${passed} 项通过`)
+// ---- UI 升级守卫（2026-10-19）----
+// 1) 两端关键 class / 设计体系必须一致（改一端忘另一端是本项目最常见的分叉来源）
+const webApp = read('../frontend/src/App.vue')
+const extApp = read('../extension/src/newtab/App.vue')
+const keyClasses = ['.hero', '.clock', '.search', '.dock-wrap', '.dock', '.tiles-panel', '.grid', '.tile', '.sr-only', ':focus-visible', 'prefers-reduced-motion']
+for (const cls of keyClasses) {
+  assert.ok(webApp.includes(cls), `Web 端缺少关键样式/结构：${cls}`)
+  assert.ok(extApp.includes(cls), `插件端缺少关键样式/结构：${cls}`)
+}
+ok('两端一致性：hero/dock/tiles-panel/focus-visible/reduced-motion 均在两端存在')
+
+// 2) 组件里禁止硬编码色值（白名单：磁贴字母头像的 hsl 生成色）
+for (const f of ['../frontend/src/App.vue', '../extension/src/newtab/App.vue',
+                 '../frontend/src/components/Sidebar.vue', '../extension/src/newtab/components/Sidebar.vue',
+                 '../frontend/src/components/WidgetRow.vue', '../extension/src/newtab/components/WidgetRow.vue']) {
+  const src = read(f)
+  const style = src.slice(src.indexOf('<style'))
+  const hits = [...style.matchAll(/#[0-9a-fA-F]{3,8}/g)].map((m) => m[0])
+  assert.equal(hits.length, 0, `${f} 样式里仍有硬编码色值：${[...new Set(hits)].join(' ')}（应改用 shared/theme.css 变量）`)
+}
+ok('主题纪律：两端组件样式零硬编码色值')
+
+// 3) 新增的渐变必须被清掉（蓝紫渐变与克制基调冲突）
+const gradientHits = [...webApp.matchAll(/linear-gradient\([^)]*#[0-9a-fA-F]{3,8}[^)]*\)/g)]
+  .filter((m) => !/to top|180deg|transparent/.test(m[0]) === false ? false : true)
+assert.equal(gradientHits.length, 0, `页面仍存在彩色渐变底：${gradientHits.map((m) => m[0]).join(' | ')}`)
+ok('克制基调：页面无彩色渐变底（强调色统一单色）')
+
+console.log(`\n前端守卫（格式化 + 主题 + Vue 导入 + 结构 + 下线残留 + UI 升级）：${passed} 项通过`)

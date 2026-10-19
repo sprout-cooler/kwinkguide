@@ -28,6 +28,12 @@ const wallpaper = ref(null)
 const wallpaperUrl = ref('')
 // 站点图标自动获取（跨端同步；关闭 = 不产生任何外网请求）
 const autoIcons = ref(true)
+// 底部容器 Dock（默认开；关闭后页面底部不再出现容器快捷栏）
+const dockEnabled = ref(true)
+async function saveDockEnabled() {
+  await setServerSetting('dock.enabled', dockEnabled.value ? '1' : '0')
+  say(dockEnabled.value ? '已显示底部容器 Dock' : '已隐藏底部容器 Dock', true)
+}
 async function saveAutoIcons() {
   await setServerSetting('icons.auto', autoIcons.value ? '1' : '0')
   say(autoIcons.value ? '已开启站点图标自动获取' : '已关闭，仅使用已填图标', true)
@@ -75,6 +81,7 @@ async function loadAll() {
   weatherEnabled.value = (await getServerSetting('weather.enabled', '0')) === '1'
   weatherCity.value = await getServerSetting('weather.city', '北京')
   autoIcons.value = (await getServerSetting('icons.auto', '1')) === '1'
+  dockEnabled.value = (await getServerSetting('dock.enabled', '1')) !== '0'
   try {
     const raw = await getServerSetting('wallpaper', '')
     wallpaper.value = raw ? JSON.parse(raw) : null
@@ -441,6 +448,18 @@ function deviceSeen(iso) {
             </div>
             <label class="switch">
               <input type="checkbox" v-model="autoIcons" @change="saveAutoIcons" />
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="row">
+            <div class="row-info">
+              <div class="row-name">底部容器 Dock</div>
+              <div class="row-desc">
+                页面底部居中的容器快捷栏，点击直达容器地址（最多 12 个，无地址的容器不显示）。
+              </div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" v-model="dockEnabled" @change="saveDockEnabled" />
               <span class="slider"></span>
             </label>
           </div>

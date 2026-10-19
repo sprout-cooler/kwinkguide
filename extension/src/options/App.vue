@@ -32,6 +32,7 @@ const newMem = ref({ name: '', date: '', icon: '📌' })
 const weatherEnabled = ref(false)
 const weatherCity = ref('北京')
 const autoIcons = ref(true)
+const dockEnabled = ref(true)
 const netMode = ref('auto')
 
 function say(text, ok = false) {
@@ -65,6 +66,7 @@ async function load() {
   weatherEnabled.value = (await getSetting('weather.enabled', '0')) === '1'
   weatherCity.value = await getSetting('weather.city', '北京')
   autoIcons.value = (await getSetting('icons.auto', '1')) === '1'
+  dockEnabled.value = (await getSetting('dock.enabled', '1')) !== '0'
   netMode.value = await getSetting('net.mode', 'auto')
   // NAS 服务版本（/api/health 公开接口）：直连优先，网关兜底（需带 fnOS 会话 cookie）
   nasVersion.value = ''
@@ -322,6 +324,10 @@ async function saveWeather() {
   await setSetting('weather.city', weatherCity.value || '北京')
   say('天气组件设置已保存', true)
 }
+async function saveDockEnabled() {
+  await setSetting('dock.enabled', dockEnabled.value ? '1' : '0')
+  say(dockEnabled.value ? '已显示底部容器 Dock' : '已隐藏底部容器 Dock', true)
+}
 async function saveAutoIcons() {
   await setSetting('icons.auto', autoIcons.value ? '1' : '0')
   say(autoIcons.value ? '已开启站点图标自动获取' : '已关闭，仅使用已填图标', true)
@@ -443,6 +449,14 @@ onMounted(load)
           <div class="dim">未填图标的条目用 NAS 抓取的 favicon（同站点只抓一次、全端共用）；抓不到回退首字母色块。关闭后不产生外网请求</div></div>
         <label class="switch">
           <input type="checkbox" v-model="autoIcons" @change="saveAutoIcons" />
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="row">
+        <div class="row-info"><div class="row-name">底部容器 Dock</div>
+          <div class="dim">页面底部居中的容器快捷栏，点击直达容器地址（最多 12 个）</div></div>
+        <label class="switch">
+          <input type="checkbox" v-model="dockEnabled" @change="saveDockEnabled" />
           <span class="slider"></span>
         </label>
       </div>

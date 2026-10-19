@@ -1,0 +1,164 @@
+#!/usr/bin/env node
+// Web 端（NAS 导航/管理页）UI 验收：起本地服务 → 真实浏览器打开 → 断言新设计要点 → 出深浅色截图。
+// 运行：
+//   1) 先起服务：cd app/server && go build -o kg.exe . && GATEWAY_PREFIX=/app/kwinkguide DEV_PORT=8099 DATA_DIR=<dir> ./kg.exe
+//   2) PLAYWRIGHT_MODULE=file:///<playwright>/index.js node scripts/e2e_web_ui.mjs [baseUrl]
+// 默认 baseUrl = http://127.0.0.1:8099/app/kwinkguide
+//
+// 说明：Web 端有「只读分享」能力，这里不做授权，直接看未登录/空态下的布局与设计体系是否成立。
+
+import { existsSync, mkdirSync, readdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+
+let chromium
+try {
+  const mod = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
+  chromium = mod.chromium || (mod.default && mod.default.chromium)
+} catch {
+  console.error('❌ 未找到 playwright，请设置 PLAYWRIGHT_MODULE 环境变量')
+  process.exit(2)
+}
+function findChromium() {
+  if (process.env.CHROMIUM_PATH && existsSync(process.env.CHROMIUM_PATH)) return process.env.CHROMIUM_PATH
+  const root = path.join(process.env.PLAYWRIGHT_BROWSERS_PATH || path.join(process.env.USERPROFILE || '', 'AppData', 'Local', 'ms-playwright'))
+  if (!existsSync(root)) return undefined
+  const dirs = readdirSync(root).filter((d) => d.startsWith('chromium-')).sort().reverse()
+  for (const d of dirs) {
+    for (const rel of ['chrome-win64/chrome.exe', 'chrome-win/chrome.exe', 'chrome-linux/chrome']) {
+      const p = path.join(root, d, rel)
+      if (existsSync(p)) return p
+    }
+  }
+  return undefined
+}
+const executablePath = findChromium()
+if (!executablePath) { console.error('❌ 未找到缓存的 Chromium，请设置 CHROMIUM_PATH'); process.exit(2) }
+
+// 默认走本地静态服务（python -m http.server 指向 app/www）。
+// 这样不依赖 Go 二进制——本地构建产物常被安全软件短暂锁定，跑不起来。
+// 代价是没有后端，页面处于"未连接 NAS"状态，正好用于校验布局与设计体系。
+const BASE = process.argv[2] || 'http://127.0.0.1:8098'
+let pass = 0
+const ok = (m) => { console.log('✅ ' + m); pass++ }
+const fail = (m) => { console.error('❌ ' + m); process.exit(1) }
+
+// ⚠️ mkdirSync 返回 undefined（不是路径），必须先取路径再建目录
+const userDataDir = path.join(tmpdir(), 'kg-web-')
+mkdirSync(userDataDir, { recursive: true })
+const ctx = await chromium.launchPersistentContext(userDataDir, {
+  headless: true,
+  executablePath,
+  viewport: { width: 1440, height: 900 },
+  args: ['--no-sandbox', '--no-first-run'],
+})
+try {
+  const page = await ctx.newPage()
+
+  // ---- 用路由拦截提供样例数据：本地只有静态页面、没有后端，
+  // 不 mock 就只能看到空态，验证不了磁贴区与卡片区。----
+  // ⚠️ Playwright 的路由匹配是「后注册优先」，所以兜底必须**最先**注册，
+  //    否则它会盖掉后面所有具体 mock（曾因此只看到空页面）。
+  await page.route('**/api/**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }))
+  const items = [
+    { id: 'w1', type: 'link', title: 'GitHub', url: 'https://github.com', icon: '', lan_url: '', wan_url: '', group_id: '', pos: 1, rev: 1, updated_at: '', deleted: 0, container_id: '' },
+    { id: 'w2', type: 'link', title: '少数派', url: 'https://sspai.com', icon: '', lan_url: '', wan_url: '', group_id: '', pos: 2, rev: 1, updated_at: '', deleted: 0, container_id: '' },
+    { id: 'w3', type: 'container', title: 'Jellyfin', url: 'http://192.168.1.10:8096', icon: '', lan_url: '', wan_url: '', group_id: '', pos: 3, rev: 1, updated_at: '', deleted: 0, container_id: 'jellyfin' },
+    { id: 'w4', type: 'container', title: 'qBittorrent', url: 'http://192.168.1.10:8080', icon: '', lan_url: '', wan_url: '', group_id: '', pos: 4, rev: 1, updated_at: '', deleted: 0, container_id: 'qbittorrent' },
+    { id: 'w5', type: 'link', title: 'V2EX', url: 'https://v2ex.com', icon: '', lan_url: '', wan_url: '', group_id: '', pos: 5, rev: 1, updated_at: '', deleted: 0, container_id: '' },
+  ]
+  await page.route('**/api/items', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items, max_seq: 5 }) }))
+  await page.route('**/api/settings?key=nav.groups**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: JSON.stringify([{ id: 'g1', name: '常用', icon: '⭐️' }, { id: 'g2', name: '开发', icon: '🧩' }]), rev: 1 }) }))
+  await page.route('**/api/settings?key=**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: '', rev: 1 }) }))
+  await page.route('**/api/system', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ cpuPercent: 18.4, memUsedMb: 5120, memTotalMb: 16384, memPercent: 31.3, load1: 0.62, load5: 0.55, uptimeSec: 372000, containers: { running: 6, total: 8 }, sampledAt: new Date().toISOString(), ok: true }) }))
+  await page.route('**/api/hot', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sources: [{ key: 'baidu', name: '百度热搜', items: Array.from({ length: 8 }, (_, i) => ({ rank: i + 1, title: '示例热点标题 ' + (i + 1), url: 'https://example.com/' + (i + 1), hot: String(100000 - i * 1000) })) }], fetchedAt: new Date().toISOString(), ageSec: 120, stale: false, ttlSec: 1800, empty: false }) }))
+  await page.route('**/api/containers', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ containers: [] }) }))
+  await page.route('**/api/devices', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ devices: [] }) }))
+  await page.route('**/api/owners', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ owners: [{ owner: 'local', isSelf: true, items: 5, devices: 1, shares: 0 }], self: 'local', admin: false }) }))
+  // 授权链路：Web 端挂载时先 ensureAuth，失败就不会去取条目（必须 mock）
+  await page.route('**/api/pair/start', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ code: '123456', expires: 600 }) }))
+  await page.route('**/api/pair', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ token: 'e2e-token', owner: 'local' }) }))
+  await page.route('**/api/health', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ status: 'ok', service: 'kwinkguide', version: '0.5.27', device_port: 39232, device_base: 'http://127.0.0.1:39232' }) }))
+  await page.route('**/api/changes**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ changes: [], nextCursor: 5, hasMore: false, maxSeq: 5 }) }))
+  page.on('pageerror', (e) => console.log('  [页面异常] ' + String(e.stack || e).slice(0, 400)))
+  page.on('console', (m) => { if (m.type() === 'error') console.log('  [页面] ' + m.text().slice(0, 200)) })
+
+  await page.goto(BASE + '/', { waitUntil: 'domcontentloaded' })
+  await page.waitForTimeout(3000)
+
+  const ui = await page.evaluate(() => {
+    const q = (s) => document.querySelector(s)
+    const cs = (el) => (el ? getComputedStyle(el) : null)
+    const panel = cs(q('.tiles-panel'))
+    const card = cs(q('.widget'))
+    const clock = q('.clock-time')
+    return {
+      hasHero: !!q('.hero'),
+      hasTopActions: !!q('.top-actions'),
+      clockSize: clock ? cs(clock).fontSize : '',
+      clockNumeric: clock ? cs(clock).fontVariantNumeric : '',
+      panelBg: panel ? panel.backgroundColor : '',
+      panelBlur: panel ? (panel.backdropFilter || panel.webkitBackdropFilter || '') : '',
+      cardBorder: card ? card.borderTopWidth + ' ' + card.borderTopColor : '',
+      sidebar: !!q('.sidebar'),
+      sidebarAria: q('.sidebar') ? q('.sidebar').getAttribute('aria-label') : '',
+      srOnly: !!q('.sr-only'),
+      searchLabel: !!document.querySelector('label[for="kg-search"]'),
+      gradients: [...document.querySelectorAll('.ghost-btn, .logo, .search-btn')]
+        .map((n) => cs(n).backgroundImage).filter((v) => v && v.includes('gradient')).length,
+      accentArea: (() => {
+        const all = document.querySelectorAll('*').length
+        const acc = [...document.querySelectorAll('.ghost-btn,.search-btn,.logo,.search-engine,.side-item.active')]
+          .filter((n) => { const c = cs(n); return c && (c.backgroundColor.includes('59, 111, 224') || c.backgroundColor.includes('91, 143, 235')) }).length
+        return all ? +(acc / all * 100).toFixed(1) : 0
+      })(),
+    }
+  })
+
+  // 调试信息：断言失败时把页面结构一并打出来，避免"猜"
+  const probe = await page.evaluate(() => ({
+    appHtmlLen: document.querySelector('#app')?.innerHTML.length || 0,
+    mainArea: !!document.querySelector('.main-area'),
+    grid: !!document.querySelector('.grid'),
+    tilesPanel: !!document.querySelector('.tiles-panel'),
+    empty: !!document.querySelector('.empty'),
+    hint: !!document.querySelector('.hint'),
+    text: document.body.innerText.replace(/\s+/g, ' ').slice(0, 120),
+    authKeys: Object.keys(localStorage).filter((k) => /kwink|auth/i.test(k)),
+  }))
+  if (!ui.hasHero) fail('未渲染 .hero 主角区（时钟 + 搜索）；页面结构=' + JSON.stringify(probe))
+  ok('顶栏重排：主角区（时钟 + 搜索）与次级操作分离')
+  if (!ui.hasTopActions) fail('未渲染次级操作区')
+  if (parseFloat(ui.clockSize) < 22) fail('时钟未成为视觉主角：' + ui.clockSize)
+  if (!/tabular-nums/.test(ui.clockNumeric)) fail('时钟数字未使用等宽数字（刷新会跳动）：' + ui.clockNumeric)
+  ok(`时钟成为主角（${ui.clockSize}，tabular-nums 等宽）`)
+
+  const m = /rgba?\(([^)]+)\)/.exec(ui.panelBg || '')
+  const alpha = m ? parseFloat(m[1].split(',')[3] ?? '1') : 1
+  if (!(alpha < 1)) fail('磁贴面板不是半透明（玻璃未生效）：' + ui.panelBg + '；页面结构=' + JSON.stringify(probe))
+  ok(`透明玻璃生效（面板 ${ui.panelBg}；模糊 ${ui.panelBlur || '环境不支持，已退化为半透明'}）`)
+  if (!/^1px /.test(ui.cardBorder || '')) fail('卡片缺少描边：' + ui.cardBorder)
+  ok(`卡片描边生效（${ui.cardBorder.trim()}）`)
+
+  if (!ui.sidebar || !ui.sidebarAria) fail('侧边菜单栏缺失或缺少无障碍标注')
+  ok(`侧边菜单栏保留且有无障碍标注（aria-label="${ui.sidebarAria}"）`)
+  if (!ui.srOnly || !ui.searchLabel) fail('缺少视觉隐藏标签 / 搜索框 label')
+  ok('搜索框具备 label 与视觉隐藏类（screen reader 可读）')
+  if (ui.gradients > 0) fail(`仍有 ${ui.gradients} 处渐变底，与克制基调冲突`)
+  ok('已无蓝紫渐变底（强调色统一为单色主色）')
+  if (ui.accentArea > 5) fail(`强调色面积 ${ui.accentArea}% 超过 5% 上限`)
+  ok(`强调色面积克制（${ui.accentArea}%，上限 5%）`)
+
+  // 深浅两套主题各出一张真实截图
+  await page.screenshot({ path: 'releases/e2e-web-light.png' })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.waitForTimeout(400)
+  await page.screenshot({ path: 'releases/e2e-web-dark.png' })
+  const darkVar = await page.evaluate(() =>
+    getComputedStyle(document.documentElement).getPropertyValue('--glass-bg').trim())
+  ok(`深浅主题截图已产出（深色玻璃底 ${darkVar}）`)
+
+  console.log(`\nWeb 端 UI 验收：${pass} 项全部通过`)
+} finally {
+  await ctx.close()
+}

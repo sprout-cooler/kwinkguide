@@ -83,8 +83,11 @@ try {
   const extId = new URL(sw.url()).host
   const page = await ctx.newPage()
   // 收集页面控制台与异常：扩展页里最常见的问题是运行时错误导致整页空白
-  page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') console.log('  [页面] ' + m.text().slice(0, 200)) })
-  page.on('pageerror', (e) => console.log('  [页面异常] ' + String(e).slice(0, 300)))
+  page.on('console', async (m) => { if (m.type() === 'error' || m.type() === 'warning') {
+    const args = await Promise.all(m.args().map((a) => a.jsonValue().catch(() => '?')))
+    console.log('  [页面] ' + m.text().slice(0, 200) + ' | ' + JSON.stringify(args).slice(0, 400))
+  } })
+  page.on('pageerror', (e) => console.log('  [页面异常] ' + String(e.stack || e).slice(0, 600)))
   const url = `chrome-extension://${extId}/newtab.html`
   await page.goto(url, { waitUntil: 'domcontentloaded' })
   await page.waitForTimeout(800)
@@ -103,6 +106,8 @@ try {
     const rows = [
       { id: 'e2e-1', type: 'link', title: '持久化验证A', url: 'http://a', lan_url: '', wan_url: '', icon: '', group_id: '', pos: 1, container_id: '', rev: 1, updated_at: '', deleted: 0, dirty: 0 },
       { id: 'e2e-2', type: 'link', title: '持久化验证B', url: 'http://b', lan_url: '', wan_url: '', icon: '', group_id: '', pos: 2, container_id: '', rev: 1, updated_at: '', deleted: 0, dirty: 0 },
+      { id: 'e2e-c1', type: 'container', title: 'Jellyfin', url: 'http://192.168.1.10:8096', lan_url: '', wan_url: '', icon: '', group_id: '', pos: 3, container_id: 'jellyfin', rev: 1, updated_at: '', deleted: 0, dirty: 0 },
+      { id: 'e2e-c2', type: 'container', title: 'qBittorrent', url: 'http://192.168.1.10:8080', lan_url: '', wan_url: '', icon: '', group_id: '', pos: 4, container_id: 'qbittorrent', rev: 1, updated_at: '', deleted: 0, dirty: 0 },
     ]
     await new Promise((res) => {
       const tx = db.transaction('items', 'readwrite')
@@ -192,6 +197,66 @@ try {
     }
   }
 
+  // ── UI 升级验收：底部 Dock / 玻璃质感 / 键盘可达 / 响应式 ──
+  const ui = await page.evaluate(() => {
+    const dock = document.querySelector('.dock')
+    const dockItems = document.querySelectorAll('.dock-item')
+    const panel = document.querySelector('.tiles-panel')
+    const tile = document.querySelector('.tile')
+    const clock = document.querySelector('.clock-time')
+    const cs = (el) => (el ? getComputedStyle(el) : null)
+    const panelCs = cs(panel)
+    const tileCs = cs(tile)
+    return {
+      dockItems: dockItems.length,
+      dockLabels: [...dockItems].map((n) => n.textContent.trim()),
+      dockBottom: dock ? Math.round(dock.getBoundingClientRect().bottom) : 0,
+      viewportH: window.innerHeight,
+      panelAlpha: panelCs ? panelCs.backgroundColor : '',
+      panelBlur: panelCs ? (panelCs.backdropFilter || panelCs.webkitBackdropFilter || '') : '',
+      tileRole: tile ? tile.getAttribute('role') : '',
+      tileTabindex: tile ? tile.getAttribute('tabindex') : '',
+      clockSize: clock ? getComputedStyle(clock).fontSize : '',
+      srOnly: !!document.querySelector('.sr-only'),
+    }
+  })
+  if (ui.dockItems < 2) {
+    console.error('❌ 底部 Dock 未渲染容器条目：', JSON.stringify(ui))
+    process.exit(1)
+  }
+  ok(`底部容器 Dock 正常（${ui.dockItems} 个：${ui.dockLabels.join(' / ')}）`)
+
+  // Dock 必须贴在视口底部且水平居中（fixed 语义；sticky 在内容不足一屏时会跑偏）
+  const dockGap = ui.viewportH - ui.dockBottom
+  if (dockGap < 8 || dockGap > 60) {
+    console.error('❌ Dock 未贴在视口底部：', JSON.stringify(ui))
+    process.exit(1)
+  }
+  ok(`Dock 贴于视口底部中央（距底 ${Math.round(dockGap)}px）`)
+
+  // 玻璃质感：半透明底 + 背景模糊
+  const alpha = /rgba?\(([^)]+)\)/.exec(ui.panelAlpha || '')
+  const aNum = alpha ? parseFloat(alpha[1].split(',')[3] ?? '1') : 1
+  if (!(aNum < 1)) {
+    console.error('❌ 磁贴面板不是半透明（玻璃未生效）：', ui.panelAlpha)
+    process.exit(1)
+  }
+  ok(`透明玻璃生效（面板底色 ${ui.panelAlpha}，模糊 ${ui.panelBlur || '（当前环境不支持 backdrop-filter，已退化为半透明）'}）`)
+
+  // 键盘可达 + 视觉隐藏标签
+  if (ui.tileRole !== 'button' || ui.tileTabindex !== '0' || !ui.srOnly) {
+    console.error('❌ 磁贴键盘可达性缺失：', JSON.stringify(ui))
+    process.exit(1)
+  }
+  ok('磁贴键盘可达（role=button + tabindex + 视觉隐藏标签）')
+
+  // 时钟是主角：字号应显著大于磁贴名
+  if (parseFloat(ui.clockSize) < 22) {
+    console.error('❌ 时钟未成为视觉主角：', ui.clockSize)
+    process.exit(1)
+  }
+  ok(`时钟升为主角（${ui.clockSize}，居中独立成区）`)
+
   // ── 下线功能确已移除 ──
   const removed = await page.evaluate(() => ({
     newsCard: !!document.querySelector('.widget.news'),
@@ -217,6 +282,9 @@ try {
   ok(`滚轮切分类已下线（滚动后分类仍为「${beforeGroup || '（无侧栏）'}」）`)
 
   // 留一张真实截图（浅色 + 深色各一张），便于人工核对卡片边界
+  // ⚠️ 上面的滚轮断言会把页面滚下去，截图前必须回到顶部，否则拍不到时钟与搜索条
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await page.waitForTimeout(300)
   await page.screenshot({ path: 'releases/e2e-newtab-light.png', fullPage: false })
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.waitForTimeout(300)
