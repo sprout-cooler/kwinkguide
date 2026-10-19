@@ -7,6 +7,7 @@ import {
   ensureOriginPermission, ensureDevicePermissions, hostOf, healthAt,
   describeSyncResult, conflictCount, listConflicts, resolveConflict, clearConflicts, mergeItem,
   loadMemorials, saveMemorials, getSetting, setSetting, loadGroups,
+  probeSettingsHealth, setSettingErrorHandler,
 } from '../shared/sync.js'
 
 const gwInput = ref('')        // 方式一：NAS 网页地址
@@ -60,15 +61,29 @@ const netMode = ref('auto')
 // Promise rejection 被静默吞掉 → 用户点开关"没反应"，误以为功能坏了。
 let savingCount = 0
 const nasReachable = ref(true)
+// 读取失败的原因（用于横幅文案）：'auth' 需重新授权 / 'network' 查网络 / 'other' 看详情
+const nasIssue = ref('')
+// 任何一项设置读取失败都会走到这里：横幅立刻出现，不再"静默回落默认值"
+function onSettingReadError(issue, detail, key) {
+  nasReachable.value = false
+  nasIssue.value = issue || 'other'
+  lastReadError.value = detail || ''
+  failedKeys.value = Array.from(new Set([...failedKeys.value, key])).slice(0, 6)
+}
+const lastReadError = ref('')
+const failedKeys = ref([])
+
 async function saveSetting(key, value, okMsg) {
   savingCount++
   try {
     await setSetting(key, value)
     nasReachable.value = true
+    nasIssue.value = ''
     if (okMsg) say(okMsg, true)
     return true
   } catch (e) {
     nasReachable.value = false
+    nasIssue.value = classifyErr(e)
     say('保存失败：' + (e && e.message ? e.message : String(e)) + '（请检查 NAS 是否可连、是否需要重新授权）', false)
     return false
   } finally {
@@ -91,6 +106,7 @@ function howText(via) {
 }
 
 async function load() {
+  setSettingErrorHandler(onSettingReadError)
   const c = await getConfig()
   try { gwInput.value = c.gatewayBase ? new URL(c.gatewayBase).origin : gwInput.value } catch { /* keep */ }
   origin.value = c.nasOrigin || origin.value
@@ -99,6 +115,12 @@ async function load() {
   cursor.value = c.cursor
   lastSync.value = c.lastSync
   paired.value = await isConfigured()
+  // 探测 NAS 是否真的可用：读一次 health，失败就亮横幅（避免"页面看着正常、设置其实没读到"）
+  if (paired.value) {
+    const h = await probeSettingsHealth()
+    if (!h.ok) { nasReachable.value = false; nasIssue.value = h.issue; lastReadError.value = h.detail || '' }
+    else if (!failedKeys.value.length) { nasReachable.value = true; nasIssue.value = '' }
+  }
   conflicts.value = await conflictCount()
   conflictList.value = await listConflicts()
   pluginVersion.value = chrome.runtime.getManifest().version
@@ -451,7 +473,19 @@ onMounted(load)
       尚未授权：本页的设置需要先完成「NAS 账号授权登录」或「配对码」连接，未连接前改动不会保存。
     </div>
     <div v-else-if="!nasReachable" class="banner warn">
-      NAS 暂时连不上：设置改动可能保存失败。请检查 NAS 是否运行、网络是否可达；恢复后再点一次保存。
+      <template v-if="nasIssue === 'auth'">
+        <b>设备令牌已失效</b>：NAS 拒绝了当前令牌，点下方「重新授权 / 配对」重新连接后再改设置。
+      </template>
+      <template v-else-if="nasIssue === 'network'">
+        <b>连不上 NAS</b>：请确认应用已启动、当前网络能访问 NAS（在家可用内网地址），
+        恢复后再点一次保存。
+      </template>
+      <template v-else>
+        <b>读取/保存设置失败</b>：请查看扩展控制台里的具体报错。
+      </template>
+      <div v-if="failedKeys.length" class="banner-hint">
+        未能读取：{{ failedKeys.join('、') }}<span v-if="lastReadError">（{{ lastReadError }}）</span>
+      </div>
     </div>
 
     <!-- 已连接：状态卡 -->
@@ -796,5 +830,6 @@ h1 { font-size: 20px; color: #1f2d3d; margin-bottom: 18px; }
 
 /* 连通性横幅 */
 .banner { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; font-size: 12.5px; line-height: 1.6; }
+.banner-hint { margin-top: 6px; font-size: 11.5px; opacity: .9; }
 .banner.warn { background: var(--notice-bg); color: var(--notice-text); border: 1px solid var(--notice-border); }
 </style>

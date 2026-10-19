@@ -79,8 +79,13 @@ export function snapshotFromStorage(raw) {
 /**
  * 设置读取：服务端优先，失败回落本地缓存。
  * ⚠️ 回落缓存而不是默认值 —— 否则 NAS 一抖动，用户会看到分类/壁纸"被重置"。
+ *
+ * 失败时**必须把真实原因带出来**：`%s` 占位在部分浏览器的扩展控制台不会展开，
+ * 而且"连不上"和"令牌失效"是两回事（前者查网络，后者要重新授权）。
+ * 这里用模板字符串预先拼好，并区分三类失败：
+ *   auth（401/令牌失效）→ 需重新授权；network（不可达）→ 查 NAS/网络；other → 看具体消息。
  */
-export async function getSettingCached(storage, reqFn, key, fallback = '') {
+export async function getSettingCached(storage, reqFn, key, fallback = '', onError = null) {
   const cacheKey = SETTINGS_CACHE_PREFIX + key
   try {
     const d = await reqFn(key)
@@ -90,14 +95,36 @@ export async function getSettingCached(storage, reqFn, key, fallback = '') {
     }
     return value || fallback
   } catch (e) {
+    // 先试本地缓存（保住用户上次的设置）
     try {
       const got = await storage.get(cacheKey)
       const c = got && got[cacheKey]
-      if (c && typeof c.value === 'string' && c.value !== '') return c.value
+      if (c && typeof c.value === 'string' && c.value !== '') {
+        console.warn(`[kwinkguide:settings] ${key} 读取失败，已用本地缓存：${describeErr(e)}`)
+        if (onError) onError(classifySettingError(e), describeErr(e), key)
+        return c.value
+      }
     } catch { /* ignore */ }
-    console.warn('[kwinkguide:settings] %s 读取失败且无缓存，回落默认值', key)
+    console.warn(`[kwinkguide:settings] ${key} 读取失败且无缓存，回落默认值（${describeErr(e)}）`)
+    // 失败必须让 UI 知道：否则用户看到的是"设置是空的/改不动"，却没有任何解释
+    if (onError) onError(classifySettingError(e), describeErr(e), key)
     return fallback
   }
+}
+
+/** 把错误归类，供 UI 决定提示"重新授权"还是"检查网络"。 */
+export function classifySettingError(e) {
+  const msg = (e && e.message) || String(e || '')
+  const status = e && e.status
+  if (status === 401 || /令牌|授权|重新配对/.test(msg)) return 'auth'
+  if (/Failed to fetch|NetworkError|无法连接|超时|ERR_/.test(msg)) return 'network'
+  return 'other'
+}
+
+/** 单行错误描述（控制台可读，不依赖参数展开）。 */
+export function describeErr(e) {
+  const msg = (e && e.message) || String(e || '未知错误')
+  return `${e && e.status ? 'HTTP ' + e.status + ' · ' : ''}${msg.split('\n')[0]}`
 }
 
 // ---- 卡片数据缓存（热榜/资讯/系统）------

@@ -7,7 +7,10 @@
 
 import { uuidV7 } from './uuid.js'
 import * as db from './db.js'
-import { buildSnapshot, mergeWithSnapshot, snapshotFromStorage, getSettingCached, readCardCache, SNAPSHOT_KEY, CARD_CACHE_PREFIX } from './snapshot.js'
+import { buildSnapshot, mergeWithSnapshot, snapshotFromStorage, getSettingCached, readCardCache, classifySettingError, describeErr, SNAPSHOT_KEY, CARD_CACHE_PREFIX } from './snapshot.js'
+
+// 错误分类（设置页横幅据此给出不同指引）：'auth' 需重新授权 / 'network' 查网络 / 'other' 看详情
+export { classifySettingError as classifyErr, describeErr }
 
 export const GATEWAY_PREFIX = '/app/kwinkguide'
 export const DEFAULT_DEVICE_PORT = 39232
@@ -690,6 +693,19 @@ export async function dockerStatus() {
   }
 }
 
+// probeSettingsHealth 设置页打开时的连通性探测
+// 目的：把"设置读取失败"从控制台里的 warning 变成**页面上看得见的横幅**，
+// 并区分是令牌失效（要重新授权）还是网络不可达（查网络）。
+export async function probeSettingsHealth() {
+  try {
+    const h = await req('/api/health')   // 公开接口即可验证通道是否通
+    if (h && h.status === 'ok' && h.service === 'kwinkguide') return { ok: true, issue: '', version: h.version || '' }
+    return { ok: false, issue: 'other', detail: describeErr(new Error('health 响应异常：' + JSON.stringify(h))) }
+  } catch (e) {
+    return { ok: false, issue: classifySettingError(e), detail: describeErr(e) }
+  }
+}
+
 // 系统监控（2.4）：只读服务端 30s 后台采样缓存；失败静默返回 null（组件显示"暂时读不到"）
 export async function loadSystem() {
   const key = 'system'
@@ -747,14 +763,23 @@ export async function resolveConflict(id, keepLocal) {
 }
 
 // ---- 设置（跨端同步，与 Web 端共用 settings 表） ----
+// 设置读取失败的全局回调（设置页用它亮横幅；不设则只记日志）
+let settingErrorHandler = null
+export function setSettingErrorHandler(fn) { settingErrorHandler = fn }
+
 export async function getSetting(key, fallback = '') {
   // 服务端优先；NAS 不可达时回落到本地缓存（而不是默认值），
   // 避免"网络抖一下，用户的分类/壁纸/纪念日看起来被重置"。
+  // ⚠️ 失败时通过 settingErrorHandler 上报：静默回落默认值会让用户以为设置"坏了/不生效"。
   return getSettingCached(
     chrome.storage.local,
     async (k) => req(`/api/settings?key=${encodeURIComponent(k)}`),
     key,
     fallback,
+    (issue, detail, k) => {
+      console.warn(`[kwinkguide:settings] ${k} 读取失败（${issue}）：${detail}`)
+      if (settingErrorHandler) settingErrorHandler(issue, detail, k)
+    },
   )
 }
 // 设置写入带乐观并发校验：先读当前 rev，再带 if_rev 提交。
