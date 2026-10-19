@@ -174,14 +174,25 @@ for (const f of ['../frontend/src/components/SettingsPage.vue', '../extension/sr
 }
 ok(`设置项一致性：两端均覆盖 schema 全部 ${schemaKeys.length} 项`)
 
-// 容器入口必须受 dockerAvailable 约束（不可用时隐藏按钮，而不是点了报空）
-for (const f of ['../frontend/src/App.vue', '../extension/src/newtab/App.vue']) {
-  const src = read(f)
-  assert.ok(src.includes('dockerAvailable'), `${f} 缺少 dockerAvailable 门控`)
-  assert.ok(/v-if="[^"]*dockerAvailable/.test(src), `${f} 的容器按钮未按可用性隐藏`)
-  assert.ok(/v-if="[^"]*dockItems/.test(src), `${f} 的 Dock 未按可用性隐藏`)
-  assert.ok(!/showDocker = true"\s*>/.test(src), `${f} 容器按钮不应无条件显示`)
-}
-ok('容器门控：按钮 / Dock / 面板均按 dockerAvailable 隐藏')
+// 容器入口：NAS 端按可用性隐藏；插件端按用户要求**直接移除按钮**（2026-10-19）
+const webApp2 = read('../frontend/src/App.vue')
+const extApp2 = read('../extension/src/newtab/App.vue')
+assert.ok(webApp2.includes('dockerAvailable'), 'Web 端缺少 dockerAvailable 门控')
+assert.ok(/v-if="[^"]*dockerAvailable/.test(webApp2), 'Web 端容器按钮未按可用性隐藏')
+assert.ok(/v-if="[^"]*dockItems/.test(extApp2), '插件端 Dock 未按可用性隐藏')
+assert.ok(!/showDocker = true/.test(extApp2), '插件端不应再有容器按钮入口')
+assert.ok(!/DockerPanel/.test(extApp2), '插件端不应再引用容器面板')
+ok('容器入口：Web 按可用性隐藏；插件端已移除按钮与面板，Dock 保留')
+
+// 设置保存必须可见失败（此前裸 await setSetting 静默吞错，用户表现为"点了没反应"）
+const opt = read('../extension/src/options/App.vue')
+assert.ok(opt.includes('async function saveSetting('), '插件设置页缺少统一保存包装')
+// 只看代码行：注释里提到 setSetting 是说明文字，不是调用
+const bare = opt.split('\n').filter((l) => /await setSetting\(/.test(l)
+  && !l.trim().startsWith('//')
+  && !l.includes('function saveSetting') && !l.includes('await setSetting(key, value)'))
+assert.equal(bare.length, 0, `仍有裸 setSetting 调用（失败会被静默吞掉）：${bare.length} 处`)
+assert.ok(opt.includes('nasReachable'), '插件设置页缺少 NAS 连通性状态')
+ok('设置生效链路：写入统一走 saveSetting（失败弹原因）+ NAS 连通性横幅')
 
 console.log(`\n前端守卫（格式化 + 主题 + Vue 导入 + 结构 + 下线残留 + UI 升级 + 设置一致性）：${passed} 项通过`)

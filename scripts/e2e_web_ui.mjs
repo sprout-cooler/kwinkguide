@@ -80,7 +80,13 @@ try {
       ? { containers: [{ id: 'jellyfin', name: 'jellyfin', state: 'running', ports: '8096' }], available: true }
       : { containers: [], available: false, reason: 'docker.sock 权限不足' }),
   }))
-  await page.route('**/api/devices', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ devices: [] }) }))
+  await page.route('**/api/devices', (r) => r.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ devices: [
+      { device_id: 'e2e-device-0001', name: 'Chrome · 测试机', last_seen: new Date().toISOString(), current: true },
+      { device_id: 'e2e-device-0002', name: 'Firefox · 备用机', last_seen: new Date().toISOString(), current: false },
+    ] }),
+  }))
   await page.route('**/api/owners', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ owners: [{ owner: 'local', isSelf: true, items: 5, devices: 1, shares: 0 }], self: 'local', admin: false }) }))
   // 授权链路：Web 端挂载时先 ensureAuth，失败就不会去取条目（必须 mock）
   await page.route('**/api/pair/start', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ code: '123456', expires: 600 }) }))
@@ -155,6 +161,64 @@ try {
   ok('已无蓝紫渐变底（强调色统一为单色主色）')
   if (ui.accentArea > 5) fail(`强调色面积 ${ui.accentArea}% 超过 5% 上限`)
   ok(`强调色面积克制（${ui.accentArea}%，上限 5%）`)
+
+  // 设置中心：逐个标签必须能打开（用户反馈"除设备外都打不开"）
+  await page.evaluate(() => {
+    const btn = [...document.querySelectorAll('.ghost-btn')].find((b) => b.textContent.trim() === '设置')
+    if (btn) btn.click()
+  })
+  await page.waitForTimeout(1200)
+  const tabs = await page.evaluate(() => {
+    const list = [...document.querySelectorAll('.sp-tab')]
+    return { names: list.map((t) => t.textContent.trim()), count: list.length }
+  })
+  if (!tabs.count) { console.error('❌ 设置面板未打开'); process.exit(1) }
+  ok(`设置面板已打开（${tabs.count} 个标签：${tabs.names.join(' / ')}）`)
+
+  // 逐个点击，断言对应区块真的可见
+  const tabCheck = await page.evaluate(async () => {
+    const out = []
+    const list = [...document.querySelectorAll('.sp-tab')]
+    for (const t of list) {
+      t.click()
+      await new Promise((r) => setTimeout(r, 260))
+      const secs = [...document.querySelectorAll('.settings-page section')]
+      const visible = secs.filter((s) => s.offsetParent !== null && s.getBoundingClientRect().height > 0)
+      out.push({ name: t.textContent.trim(), visible: visible.length, active: t.classList.contains('active') })
+    }
+    return out
+  })
+  const badTab = tabCheck.filter((t) => !t.active || t.visible === 0)
+  if (badTab.length) {
+    console.error('❌ 标签打不开：' + JSON.stringify(badTab))
+    process.exit(1)
+  }
+  ok(`全部 ${tabCheck.length} 个标签均可打开（${tabCheck.map((t) => t.name).join('、')}）`)
+
+  // 设备列表必须能渲染出已授权设备（mock 返回两台）
+  const devInfo = await page.evaluate(async () => {
+    const t = [...document.querySelectorAll('.sp-tab')].find((x) => x.textContent.includes('设备'))
+    if (!t) return { found: false }
+    t.click()
+    await new Promise((r) => setTimeout(r, 600))
+    return {
+      found: true,
+      rows: document.querySelectorAll('.dev-row').length,
+      text: document.querySelector('.dev-list')?.innerText?.slice(0, 80) || '',
+    }
+  })
+  if (!devInfo.found || devInfo.rows === 0) {
+    console.error('❌ 设备列表未渲染：' + JSON.stringify(devInfo))
+    process.exit(1)
+  }
+  ok(`设备列表正常渲染（${devInfo.rows} 行：${devInfo.text.replace(/\n/g, ' ').trim()}）`)
+
+  // 关掉设置面板，继续后面的容器入口断言
+  await page.evaluate(() => {
+    const btn = [...document.querySelectorAll('.sp-close, .settings-page .btn')].find((b) => /关闭|完成|取消/.test(b.textContent))
+    if (btn) btn.click()
+  })
+  await page.waitForTimeout(500)
 
   // 容器入口：可用时显示按钮与 Dock，不可用时必须整体隐藏（不点了报空）
   const dockerUi = await page.evaluate(() => ({

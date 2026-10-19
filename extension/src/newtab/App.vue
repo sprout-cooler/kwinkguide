@@ -314,7 +314,7 @@ onBeforeUnmount(() => clearInterval(clockTimer))
         <div class="top-actions">
           <button v-if="!readOnly" class="ghost-btn" :disabled="syncing" @click="doSync"
                   :title="syncing ? '同步中' : '从 NAS 拉取最新数据'">{{ syncing ? '同步中…' : '同步' }}</button>
-          <button v-if="dockerAvailable" class="ghost-btn" @click="showDocker = true" title="管理 Docker 容器">容器</button>
+          <!-- 容器按钮按用户要求在插件端隐藏；容器条目仍可在底部 Dock / 磁贴直达 -->
           <button v-if="!readOnly" class="ghost-btn" @click="showSettings = true" title="设置">设置</button>
           <span v-else class="ro-badge">只读分享</span>
         </div>

@@ -55,6 +55,27 @@ const autoPrune = ref(false)
 const pruneHour = ref(4)
 const netMode = ref('auto')
 
+// 设置写入统一包装：失败必须让用户看见
+// ⚠️ 此前各 saveXxx 都是 `await setSetting(...)` 裸调用，NAS 不可达/令牌失效时
+// Promise rejection 被静默吞掉 → 用户点开关"没反应"，误以为功能坏了。
+let savingCount = 0
+const nasReachable = ref(true)
+async function saveSetting(key, value, okMsg) {
+  savingCount++
+  try {
+    await setSetting(key, value)
+    nasReachable.value = true
+    if (okMsg) say(okMsg, true)
+    return true
+  } catch (e) {
+    nasReachable.value = false
+    say('保存失败：' + (e && e.message ? e.message : String(e)) + '（请检查 NAS 是否可连、是否需要重新授权）', false)
+    return false
+  } finally {
+    savingCount--
+  }
+}
+
 function say(text, ok = false) {
   msg.value = text
   msgOk.value = ok
@@ -354,34 +375,34 @@ async function removeMemorial(id) {
   say('已删除', true)
 }
 async function saveNetMode() {
-  await setSetting('net.mode', netMode.value)
+  await saveSetting('net.mode', netMode.value)
   say('网络环境已保存', true)
 }
 async function saveWeather() {
-  await setSetting('weather.enabled', weatherEnabled.value ? '1' : '0')
-  await setSetting('weather.city', weatherCity.value || '北京')
+  await saveSetting('weather.enabled', weatherEnabled.value ? '1' : '0')
+  await saveSetting('weather.city', weatherCity.value || '北京')
   say('天气组件设置已保存', true)
 }
 // ---- 外观：壁纸 / 启动默认分类 ----
 async function saveWallpaperPreset(e) {
   const v = (e && e.target && e.target.value) || ''
-  await setSetting('wallpaper', v ? JSON.stringify({ type: 'preset', value: v }) : '')
+  await saveSetting('wallpaper', v ? JSON.stringify({ type: 'preset', value: v }) : '')
   say(v ? '壁纸已更新' : '壁纸已恢复默认', true)
 }
 async function saveWallpaperUrl() {
   const u = wallpaperUrl.value.trim()
-  await setSetting('wallpaper', u ? JSON.stringify({ type: 'url', value: u }) : '')
+  await saveSetting('wallpaper', u ? JSON.stringify({ type: 'url', value: u }) : '')
   say(u ? '自定义壁纸已更新' : '已清除自定义壁纸', true)
 }
 async function saveStartupGroup() {
-  await setSetting('ui.startupGroup', startupGroup.value || '__all__')
+  await saveSetting('ui.startupGroup', startupGroup.value || '__all__')
   const g = startupGroup.value === '__all__' ? '全部' : (groups.value.find((x) => x.id === startupGroup.value)?.name || '全部分类')
   say('打开时默认显示「' + g + '」', true)
 }
 
 // ---- 搜索：默认引擎 + 自定义引擎列表 ----
 async function saveEngine() {
-  await setSetting('search.engine', engine.value)
+  await saveSetting('search.engine', engine.value)
   say('默认搜索引擎已更新', true)
 }
 async function addEngine() {
@@ -397,24 +418,24 @@ async function removeEngine(idx) {
   await saveEngines()
 }
 async function saveEngines() {
-  await setSetting('search.engines', JSON.stringify(engines_custom.value))
+  await saveSetting('search.engines', JSON.stringify(engines_custom.value))
   say('搜索引擎列表已保存', true)
 }
 
 // ---- 存储与同步：变更历史回收策略（与 NAS 端同一套 settings）----
 async function savePrunePolicy() {
-  await setSetting('oplog.retainDays', String(Math.max(7, retainDays.value | 0)))
-  await setSetting('oplog.autoPrune', autoPrune.value ? '1' : '0')
-  await setSetting('oplog.pruneHour', String(pruneHour.value | 0))
-  say('回收策略已保存', true)
+  const ok1 = await saveSetting('oplog.retainDays', String(Math.max(7, retainDays.value | 0)))
+  const ok2 = await saveSetting('oplog.autoPrune', autoPrune.value ? '1' : '0')
+  const ok3 = await saveSetting('oplog.pruneHour', String(pruneHour.value | 0))
+  if (ok1 && ok2 && ok3) say('回收策略已保存', true)
 }
 
 async function saveDockEnabled() {
-  await setSetting('dock.enabled', dockEnabled.value ? '1' : '0')
+  await saveSetting('dock.enabled', dockEnabled.value ? '1' : '0')
   say(dockEnabled.value ? '已显示底部容器 Dock' : '已隐藏底部容器 Dock', true)
 }
 async function saveAutoIcons() {
-  await setSetting('icons.auto', autoIcons.value ? '1' : '0')
+  await saveSetting('icons.auto', autoIcons.value ? '1' : '0')
   say(autoIcons.value ? '已开启站点图标自动获取' : '已关闭，仅使用已填图标', true)
 }
 
@@ -424,6 +445,14 @@ onMounted(load)
 <template>
   <div class="wrap">
     <h1>KwinkGuide 扩展设置</h1>
+
+    <!-- 连通性横幅：NAS 不可达时设置写不进去，必须明说而不是让用户对着开关干瞪眼 -->
+    <div v-if="!paired" class="banner warn">
+      尚未授权：本页的设置需要先完成「NAS 账号授权登录」或「配对码」连接，未连接前改动不会保存。
+    </div>
+    <div v-else-if="!nasReachable" class="banner warn">
+      NAS 暂时连不上：设置改动可能保存失败。请检查 NAS 是否运行、网络是否可达；恢复后再点一次保存。
+    </div>
 
     <!-- 已连接：状态卡 -->
     <section v-if="paired" class="card">
@@ -764,4 +793,8 @@ h1 { font-size: 20px; color: #1f2d3d; margin-bottom: 18px; }
   outline: none; font-size: 13px; background: #fbfcfe; color: #1f2d3d; }
 .msg { margin-top: 12px; font-size: 13px; color: #e5484d; word-break: break-all; }
 .msg.ok { color: #2fa96e; }
+
+/* 连通性横幅 */
+.banner { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; font-size: 12.5px; line-height: 1.6; }
+.banner.warn { background: var(--notice-bg); color: var(--notice-text); border: 1px solid var(--notice-border); }
 </style>

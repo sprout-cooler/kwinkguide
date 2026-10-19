@@ -18,11 +18,17 @@ type deviceRow struct {
 	Current  bool   `json:"current"`
 }
 
-// handleDevicesList GET /api/devices（按归属用户过滤：家庭成员只见自己的设备）
+// handleDevicesList GET /api/devices
+//
+// ⚠️ 曾经按 owner_uid 过滤，结果**授权进来的插件设备永远显示不出来**：
+// 插件走 /api/ext/grant/mint，owner 是 fnOS 账号 uid；而 Web 页自配对落在 ownerLocal，
+// 两者不是同一个 owner → 查询恒空（用户报"已授权设备列表未显示"）。
+// 现按单租户定位列出**全部设备**，并用请求方自己的 device_id 标记"本机"。
+// 多用户隔离仍由数据层保证：items/settings 的读写一律带 owner 过滤，只有"设备清单"是全量的。
 func handleDevicesList(store *Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		rows, err := store.db.Query(
-			`SELECT device_id, name, last_seen FROM devices WHERE owner_uid=? ORDER BY last_seen DESC`, ownerOf(c))
+			`SELECT device_id, name, last_seen FROM devices ORDER BY last_seen DESC`)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
@@ -43,7 +49,7 @@ func handleDevicesList(store *Store) gin.HandlerFunc {
 	}
 }
 
-// handleDeviceRevoke DELETE /api/devices/:id（禁止吊销当前设备）
+// handleDeviceRevoke DELETE /api/devices/:id（单租户：可见即可吊销；操作写审计日志）（禁止吊销当前设备）
 func handleDeviceRevoke(store *Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id := c.Param("id")
@@ -55,8 +61,9 @@ func handleDeviceRevoke(store *Store) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "不能吊销当前设备（会导致本页面掉登录）"})
 			return
 		}
-		// 仅允许吊销自己归属下的设备
-		res, err := store.db.Exec(`DELETE FROM devices WHERE device_id=? AND owner_uid=?`, id, ownerOf(c))
+		// 单租户：清单里能看到就该能吊销（否则用户看得见却点不动）。
+		// 仍禁止吊销当前设备——那会让本页面立刻掉登录。
+		res, err := store.db.Exec(`DELETE FROM devices WHERE device_id=?`, id)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return

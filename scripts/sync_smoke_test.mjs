@@ -360,4 +360,23 @@ assert.ok(ow.data.owners.some((o) => o.isSelf), '当前用户必须出现在列�
 assert.equal(ow.data.admin, false, '设备令牌不是管理员')
 ok('⑭ 多用户归属总览：仅统计、含自己、非管理员不返回他人')
 
+// ---- ⑮ 设备清单（P2-1）：必须列出已授权设备，且需鉴权 ----
+// 事故：列表按 owner_uid 过滤，而授权设备 owner=fnOS uid、自配对 owner=local，
+// 两者不同 → Web 端"已授权设备列表"恒空。现改为单租户全量列出。
+const selfPair = await (await fetch(BASE + '/api/pair/start', { method: 'POST' })).json()
+const redeemed = await (await fetch(BASE + '/api/pair', {
+  method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ code: selfPair.code, name: '冒烟设备' }),
+})).json()
+const devTok = redeemed.token
+const devList = await jreq('/api/devices', { headers: { Authorization: 'Bearer ' + devTok } })
+assert.equal(devList.status, 200, '设备列表需鉴权且可访问')
+assert.ok(Array.isArray(devList.data.devices) && devList.data.devices.length >= 1,
+  '刚配对的设备必须出现在列表里（这正是之前查不到的用例）')
+const self = devList.data.devices.find((d) => d.current)
+assert.ok(self, '应能标记出"本机"设备')
+const noAuthDev = await jreq('/api/devices')
+assert.equal(noAuthDev.status, 401, '设备清单必须要求鉴权（此前挂在裸路由上等于公开）')
+ok('⑮ 设备清单：列出已授权设备、标记本机、需鉴权')
+
 console.log(`\n同步协议冒烟测试：${passed} 项全部通过`)

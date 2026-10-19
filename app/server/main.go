@@ -122,6 +122,13 @@ func registerAPI(r *gin.Engine, cfg config, store *Store) {
 			// adopt 与 start/stop/restart 共用 :action 参数段（gin 不支持同级静态+参数段）
 			auth.POST("/containers/:id/:action", handleContainerAction(store, cfg.DockerSock))
 			auth.GET("/news", handleNews(store))
+			// 设备管理 + 多用户归属总览
+			// ⚠️ 必须挂在 auth 组：挂裸 r 上时没有鉴权中间件，ownerOf() 恒为 local，
+			// 于是"经 fnOS 账号授权进来"的设备（owner=uid）永远查不到，
+			// 表现为 NAS 设置页"已授权设备列表不显示"。
+			auth.GET("/devices", handleDevicesList(store))
+			auth.DELETE("/devices/:id", handleDeviceRevoke(store))
+			auth.GET("/owners", handleListOwners(store))
 			auth.GET("/weather", handleWeather(store))
 		}
 	}
@@ -139,11 +146,9 @@ func buildGatewayEngine(cfg config, store *Store) *gin.Engine {
 	// 传值会把注入的旧端口（被占用那个）签给插件（真机 2026-10-16 事故根因之一）。
 	r.POST("/api/ext/grant/mint", handleGrantMint(store, actualDevicePort))
 	r.GET("/api/auth/whoami", handleWhoami())
-	// 设备管理（P2-1，仅网关：Web 设置页使用）
-	r.GET("/api/devices", handleDevicesList(store))
-	r.DELETE("/api/devices/:id", handleDeviceRevoke(store))
-	// 多用户归属总览（P3-2.7，仅网关；仅统计，不提供跨用户数据操作）
-	r.GET("/api/owners", handleListOwners(store))
+	// ⚠️ 设备管理与归属总览必须挂在 **auth 组**：此前挂在裸 r 上，既没有鉴权中间件，
+	// ownerOf() 也拿不到归属（恒为 local），导致授权进来的设备在列表里查不到。
+	// grant/mint、whoami 仍留在 r 上（授权流程本身需要免鉴权）。
 	// WebSocket 实时通道（双引擎均注册）
 	r.GET("/api/ws", handleWS(store))
 
