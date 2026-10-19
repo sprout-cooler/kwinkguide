@@ -273,40 +273,40 @@ try {
   }
   ok('容器门控生效：未授权 / Docker 不可用时按钮与 Dock 均隐藏')
 
-  // ── 设置入口：必须跳 NAS 端设置中心（?settings=1），而不是扩展 options 页 ──
-  // 用 hook 记录 chrome.tabs.create 的入参：测试里没有真实 NAS，
-  // 直接看落地页 URL 会变成 chrome-error://，读不到原始地址。
-  await page.evaluate(() => {
-    window.__openedUrls = []
-    try {
-      const orig = chrome.tabs.create.bind(chrome.tabs)
-      chrome.tabs.create = (opts) => {
-        if (opts && opts.url) window.__openedUrls.push(opts.url)
-        return orig(opts)
-      }
-    } catch { /* 某些环境不可覆写，下面用兜底判定 */ }
-  })
+  // ── 设置入口：在**页内**展开个人偏好面板（WeTab 式），不再跳转 ──
   const settingsBtn = page.locator('.top-actions button', { hasText: '设置' }).first()
   if (!(await settingsBtn.count())) {
     console.error('❌ 插件新标签页没有「设置」按钮')
     process.exit(1)
   }
   await settingsBtn.click()
-  await page.waitForTimeout(1200)
-  const opened = await page.evaluate(() => window.__openedUrls || [])
-  const nasUrl = opened.find((u) => u.includes('settings=1'))
-  if (!nasUrl) {
-    console.error('❌ 设置入口没有打开 NAS 设置中心深链，实际打开：' + JSON.stringify(opened))
+  await page.waitForTimeout(600)
+  const prefs = await page.evaluate(() => {
+    const panel = document.querySelector('.prefs-panel')
+    if (!panel) return null
+    return {
+      groups: [...panel.querySelectorAll('.prefs-gtitle')].map((n) => n.textContent.trim()),
+      hasWallpaper: !!panel.querySelector('input[placeholder*="wallpaper"], input[placeholder*="wall"]'),
+      hasEngine: !!panel.querySelector('.prefs-group select'),
+      hasSwitches: panel.querySelectorAll('.switch input').length,
+      hasNasLink: !!panel.querySelector('.prefs-foot button'),
+      nasLinkText: (panel.querySelector('.prefs-foot button') || {}).textContent || '',
+    }
+  })
+  if (!prefs) {
+    console.error('❌ 点「设置」没有在页内展开偏好面板')
     process.exit(1)
   }
-  ok('插件「设置」打开 NAS 端设置中心深链：' + nasUrl)
-
-  // 关掉刚打开的标签（测试地址没有真实 NAS，会停在 chrome-error 页），
-  // 否则它会抢走焦点、让后面的截图超时
-  for (const p2 of ctx.pages()) {
-    if (p2 !== page) await p2.close().catch(() => {})
+  ok('插件「设置」在页内展开偏好面板（' + prefs.groups.join(' / ') + '）')
+  if (prefs.hasSwitches < 3) {
+    console.error('❌ 偏好面板缺少组件开关：' + JSON.stringify(prefs))
+    process.exit(1)
   }
-  await page.bringToFront()
+  if (!/NAS/.test(prefs.nasLinkText)) {
+    console.error('❌ 面板底部缺少「前往 NAS 管理」入口：' + prefs.nasLinkText)
+    process.exit(1)
+  }
+  ok('面板含组件开关（' + prefs.hasSwitches + ' 个）与「' + prefs.nasLinkText.trim() + '」入口')
 
   // ── 下线功能确已移除 ──
   const removed = await page.evaluate(() => ({

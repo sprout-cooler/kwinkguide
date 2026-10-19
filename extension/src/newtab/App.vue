@@ -104,13 +104,26 @@ async function loadSettings() {
     const list = raw ? JSON.parse(raw) : []
     customEngines.value = Array.isArray(list) ? list : []
   } catch { customEngines.value = [] }
+  defaultEngine.value = await getSetting('search.engine', 'bing')
   if (!localStorage.getItem('kwinkguide.engine')) {
-    engine.value = await getSetting('search.engine', 'bing')
+    engine.value = defaultEngine.value
   }
   try {
     const raw = await getSetting('wallpaper', '')
     wallpaper.value = raw ? JSON.parse(raw) : null
   } catch { wallpaper.value = null }
+  wallpaperPreset.value = wallpaper.value && wallpaper.value.type === 'preset' ? wallpaper.value.value : ''
+  wallpaperUrl.value = wallpaper.value && wallpaper.value.type === 'url' ? wallpaper.value.value : ''
+  // 启动默认分类：读取后立即生效（分类不存在时回落「全部」）
+  startupGroup.value = await getSetting('ui.startupGroup', '__all__')
+  try {
+    const gs = await loadGroups()
+    if (Array.isArray(gs) && gs.some((g) => g.id === startupGroup.value)) {
+      activeGroup.value = startupGroup.value
+    } else {
+      startupGroup.value = '__all__'
+    }
+  } catch { /* 分类读取失败就用「全部」 */ }
 }
 
 const visibleItems = computed(() => {
@@ -249,6 +262,79 @@ async function openNasSettings(tab = '') {
   }
 }
 
+// ---- 页内偏好面板（WeTab 式：个人偏好就地改，立即生效）----
+// 面板只放**个人偏好**（壁纸/引擎/启动分类/组件开关）——这些写的是 NAS 端同一份 settings，
+// 改完立刻生效且两端一致；NAS 资源管理（设备吊销/容器/回收策略/多用户）留在 NAS 端设置中心，
+// 面板底部给一个「前往 NAS 管理」入口。
+const showPrefs = ref(false)
+const defaultEngine = ref('bing')
+const startupGroup = ref('__all__')
+const wallpaperPreset = ref('')
+const wallpaperUrl = ref('')
+
+async function savePref(key, value, okMsg) {
+  try {
+    await setSetting(key, value)
+    say(okMsg || '已保存', true)
+    return true
+  } catch (e) {
+    say('保存失败：' + (e && e.message ? e.message : String(e)), false)
+    return false
+  }
+}
+
+async function saveWallpaperPreset(e) {
+  const v = (e && e.target && e.target.value) || ''
+  wallpaperPreset.value = v
+  const ok = await savePref('wallpaper', v ? JSON.stringify({ type: 'preset', value: v }) : '', '壁纸已更新')
+  if (ok) {
+    try { wallpaper.value = v ? { type: 'preset', value: v } : null } catch { /* noop */ }
+  }
+}
+async function saveWallpaperUrl() {
+  const u = (wallpaperUrl.value || '').trim()
+  const ok = await savePref('wallpaper', u ? JSON.stringify({ type: 'url', value: u }) : '', u ? '自定义壁纸已更新' : '已恢复预设壁纸')
+  if (ok) {
+    try { wallpaper.value = u ? { type: 'url', value: u } : (wallpaperPreset.value ? { type: 'preset', value: wallpaperPreset.value } : null) } catch { /* noop */ }
+  }
+}
+async function saveStartupGroup() {
+  await savePref('ui.startupGroup', startupGroup.value || '__all__', '启动分类已更新')
+}
+async function saveDefaultEngine() {
+  engine.value = defaultEngine.value
+  localStorage.setItem('kwinkguide.engine', defaultEngine.value)
+  await savePref('search.engine', defaultEngine.value, '默认搜索引擎已更新')
+}
+async function addCustomEngine() {
+  const name = (window.prompt('搜索引擎名称', '自定义') || '').trim()
+  if (!name) return
+  const url = (window.prompt('搜索地址（用 %s 代表关键词）', 'https://www.example.com/search?q=%s') || '').trim()
+  if (!url || !url.includes('%s')) { say('地址必须包含 %s', false); return }
+  customEngines.value = [...customEngines.value, { id: 'c' + Date.now().toString(36), name, url }]
+  await savePref('search.engines', JSON.stringify(customEngines.value), '搜索引擎已添加')
+}
+async function removeCustomEngine(id) {
+  customEngines.value = customEngines.value.filter((e) => e.id !== id)
+  await savePref('search.engines', JSON.stringify(customEngines.value), '搜索引擎已删除')
+}
+async function savePrefBool(key, value, okMsg) {
+  await savePref(key, value ? '1' : '0', okMsg)
+}
+const toggleWeather = () => {
+  weatherEnabled.value = !weatherEnabled.value
+  return savePrefBool('weather.enabled', weatherEnabled.value, weatherEnabled.value ? '已开启天气' : '已关闭天气')
+}
+const saveWeatherCity = () => savePref('weather.city', weatherCity.value || '北京', '天气城市已更新')
+const toggleAutoIcons = () => {
+  autoIcons.value = !autoIcons.value
+  return savePrefBool('icons.auto', autoIcons.value, autoIcons.value ? '已开启站点图标自动获取' : '已关闭站点图标自动获取')
+}
+const toggleDock = () => {
+  dockEnabled.value = !dockEnabled.value
+  return savePrefBool('dock.enabled', dockEnabled.value, dockEnabled.value ? '已显示底部 Dock' : '已隐藏底部 Dock')
+}
+
 function openOptions() {
   // ⚠️ 插件新标签页**没有**设置弹层（那是 Web 端才有的 SettingsPage），
   // 这里必须打开扩展设置页。此前按钮绑的是不存在的 showSettings，点击毫无反应。
@@ -346,11 +432,85 @@ onBeforeUnmount(() => clearInterval(clockTimer))
         <div class="top-actions">
           <button v-if="!readOnly" class="ghost-btn" :disabled="syncing" @click="doSync"
                   :title="syncing ? '同步中' : '从 NAS 拉取最新数据'">{{ syncing ? '同步中…' : '同步' }}</button>
-          <!-- 容器按钮按用户要求在插件端隐藏；容器条目仍可在底部 Dock / 磁贴直达 -->
-          <button v-if="!readOnly" class="ghost-btn" @click="openNasSettings()" title="打开 NAS 端设置中心">设置</button>
+          <!-- 设置：页内展开个人偏好面板（WeTab 式），不跳转 -->
+          <button v-if="!readOnly" class="ghost-btn" @click="showPrefs = !showPrefs"
+                  :class="{ active: showPrefs }" title="个人偏好（就地修改，立即生效）">设置</button>
           <span v-else class="ro-badge">只读分享</span>
         </div>
       </header>
+
+      <!-- 个人偏好面板：就地修改，改完立即生效（写 NAS 端同一份 settings，两端一致） -->
+      <section v-if="showPrefs && !readOnly" class="prefs-panel" aria-label="个人偏好">
+        <div class="prefs-head">
+          <span class="prefs-title">个人偏好</span>
+          <button class="prefs-close" title="收起" @click="showPrefs = false">✕</button>
+        </div>
+
+        <div class="prefs-grid">
+          <div class="prefs-group">
+            <div class="prefs-gtitle">外观</div>
+            <label class="prefs-row">
+              <span>壁纸</span>
+              <select class="sp-select" :value="wallpaperPreset" @change="saveWallpaperPreset">
+                <option value="">默认</option>
+                <option v-for="(name, key) in WALLPAPER_PRESETS" :key="key" :value="key">{{ name }}</option>
+              </select>
+            </label>
+            <label class="prefs-row">
+              <span>自定义壁纸</span>
+              <input v-model="wallpaperUrl" class="sp-input" type="text" placeholder="https://…/wall.jpg" @change="saveWallpaperUrl" />
+            </label>
+            <label class="prefs-row">
+              <span>启动分类</span>
+              <select class="sp-select" :value="startupGroup" @change="saveStartupGroup">
+                <option value="__all__">全部</option>
+                <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.icon || '📁' }} {{ g.name }}</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="prefs-group">
+            <div class="prefs-gtitle">搜索</div>
+            <label class="prefs-row">
+              <span>默认引擎</span>
+              <select class="sp-select" :value="defaultEngine" @change="saveDefaultEngine">
+                <option v-for="e in allEngines" :key="e.id" :value="e.id">{{ e.name }}</option>
+              </select>
+            </label>
+            <div class="prefs-row">
+              <span>自定义引擎</span>
+              <button class="mini-btn" @click="addCustomEngine">添加</button>
+            </div>
+            <div v-for="e in customEngines" :key="e.id" class="prefs-row prefs-sub">
+              <span class="prefs-ename">{{ e.name }}</span>
+              <button class="mini-btn" @click="removeCustomEngine(e.id)">删除</button>
+            </div>
+          </div>
+
+          <div class="prefs-group">
+            <div class="prefs-gtitle">组件</div>
+            <label class="prefs-row">
+              <span>天气</span>
+              <input class="sp-input prefs-city" type="text" :value="weatherCity" @change="saveWeatherCity" />
+              <label class="switch"><input type="checkbox" :checked="weatherEnabled" @change="toggleWeather" /><span class="slider"></span></label>
+            </label>
+            <label class="prefs-row">
+              <span>站点图标自动获取</span>
+              <label class="switch"><input type="checkbox" :checked="autoIcons" @change="toggleAutoIcons" /><span class="slider"></span></label>
+            </label>
+            <label class="prefs-row">
+              <span>底部容器 Dock</span>
+              <label class="switch"><input type="checkbox" :checked="dockEnabled" @change="toggleDock" /><span class="slider"></span></label>
+            </label>
+          </div>
+        </div>
+
+        <!-- NAS 资源管理（设备吊销/容器/回收策略/多用户）留在 NAS 端，这里给一个入口 -->
+        <div class="prefs-foot">
+          <span class="dim">设备吊销、容器管理、回收策略等在 NAS 端设置中心管理</span>
+          <button class="mini-btn" @click="openNasSettings()">前往 NAS 管理 →</button>
+        </div>
+      </section>
 
       <!-- 主角区：时钟 + 搜索（参考极简版：时钟居中作视觉焦点，搜索独立成条） -->
       <div class="hero">
@@ -743,6 +903,50 @@ onBeforeUnmount(() => clearInterval(clockTimer))
   .tile-icon { width: 38px; height: 38px; }
   .dock-icon { width: 34px; height: 34px; }
   .dock-label { display: none; }   /* 窄屏只留图标，靠 title 提示 */
+}
+
+/* ── 页内个人偏好面板（WeTab 式：就地改，立即生效）────────────────── */
+.prefs-panel {
+  max-width: var(--shell-width, 1120px); margin: 0 auto var(--sp-3);
+  padding: var(--sp-4);
+  background: var(--glass-bg-strong);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-card, 16px);
+  box-shadow: var(--card-shadow, 0 6px 24px rgba(31,60,105,.1));
+  -webkit-backdrop-filter: blur(var(--glass-blur, 20px)) saturate(var(--glass-saturate, 1.25));
+  backdrop-filter: blur(var(--glass-blur, 20px)) saturate(var(--glass-saturate, 1.25));
+}
+.prefs-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--sp-3); }
+.prefs-title { font-size: var(--fs-h2, 15px); font-weight: 650; }
+.prefs-close {
+  width: 26px; height: 26px; border-radius: 8px; color: var(--text-dim); font-size: 13px;
+}
+.prefs-close:hover { background: var(--accent-weak); color: var(--accent); }
+.prefs-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--sp-4); }
+.prefs-group { min-width: 0; }
+.prefs-gtitle {
+  font-size: var(--fs-label, 12px); font-weight: 650; color: var(--text-dim);
+  letter-spacing: .04em; margin-bottom: var(--sp-2);
+  padding-bottom: 6px; border-bottom: 1px solid var(--divider);
+}
+.prefs-row {
+  display: flex; align-items: center; gap: var(--sp-2);
+  min-height: 34px; font-size: var(--fs-body, 13.5px); color: var(--text);
+}
+.prefs-row > span:first-child { flex-shrink: 0; }
+.prefs-row .sp-select, .prefs-row .sp-input { margin-left: auto; min-width: 0; max-width: 58%; }
+.prefs-city { max-width: 110px !important; }
+.prefs-sub { padding-left: var(--sp-3); }
+.prefs-ename { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); font-size: var(--fs-label, 12px); }
+.prefs-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3);
+  margin-top: var(--sp-4); padding-top: var(--sp-3);
+  border-top: 1px solid var(--divider);
+  font-size: var(--fs-label, 12px);
+}
+@media (max-width: 720px) {
+  .prefs-panel { margin: 0 var(--sp-3) var(--sp-3); padding: var(--sp-3); }
+  .prefs-foot { flex-direction: column; align-items: flex-start; }
 }
 </style>
 

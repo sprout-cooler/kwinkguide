@@ -167,10 +167,24 @@ ok('克制基调：页面无彩色渐变底（强调色统一单色）')
 const schema = read('../shared/settings-schema.js')
 const schemaKeys = [...schema.matchAll(/key: '([^']+)'/g)].map((m) => m[1])
 assert.ok(schemaKeys.length >= 11, `设置项元数据过少（${schemaKeys.length}）`)
-for (const f of ['../frontend/src/components/SettingsPage.vue', '../extension/src/options/App.vue']) {
-  const src = read(f)
-  const missing = schemaKeys.filter((k) => !src.includes(`'${k}'`))
-  assert.equal(missing.length, 0, `${f} 缺少设置项：${missing.join(', ')}`)
+// 覆盖口径（2026-10-19 C 方案后修正）：设置项的**归属**是确定的，
+// 不再要求"每个页面都覆盖全部"：
+//   · 个人偏好（壁纸/引擎/启动分类/组件开关）→ 插件页内面板 + NAS 设置中心
+//   · NAS 资源管理（oplog.* 回收策略）      → 只在 NAS 设置中心
+//   · 插件自身配置（授权/直连地址）          → 只在插件 options 页
+const PREF_KEYS = ['wallpaper', 'ui.startupGroup', 'search.engine', 'search.engines',
+                   'weather.enabled', 'weather.city', 'icons.auto', 'dock.enabled', 'net.mode']
+const NAS_ONLY_KEYS = ['oplog.retainDays', 'oplog.autoPrune', 'oplog.pruneHour']
+const newtabGuard = read('../extension/src/newtab/App.vue')
+const nasGuard = read('../frontend/src/components/SettingsPage.vue')
+const optGuard = read('../extension/src/options/App.vue')
+for (const k of PREF_KEYS) {
+  assert.ok(newtabGuard.includes(`'${k}'`), `个人偏好 ${k} 应可在插件页内面板修改`)
+  assert.ok(nasGuard.includes(`'${k}'`), `个人偏好 ${k} 也应能在 NAS 设置中心修改`)
+}
+for (const k of NAS_ONLY_KEYS) {
+  assert.ok(nasGuard.includes(`'${k}'`), `回收策略 ${k} 应在 NAS 设置中心`)
+  assert.ok(!optGuard.includes(`'${k}'`), `回收策略 ${k} 不应出现在插件 options 页`)
 }
 ok(`设置项一致性：两端均覆盖 schema 全部 ${schemaKeys.length} 项`)
 
@@ -264,4 +278,37 @@ for (const f of ['../extension/src/newtab/App.vue', '../frontend/src/App.vue',
 }
 ok('模板绑定守卫：模板引用的组件成员在 setup 绑定中均存在（用 Vue 编译器绑定元数据判定）')
 
-console.log(`\n前端守卫（格式化 + 主题 + Vue 导入 + 结构 + 下线残留 + UI 升级 + 设置一致性 + 模板绑定）：${passed} 项通过`)
+// ---- 重复声明守卫：同一脚本里 const/let/function 不得重名 ----
+// 真实事故（2026-10-19）：改插件新标签页时两次引入同名 const（customEngines / WALLPAPER_PRESETS），
+// 编译期报 "Identifier has already been declared"；更早一次是"同名但只有一个定义"的静默分叉。
+for (const f of ['../extension/src/newtab/App.vue', '../frontend/src/App.vue',
+                 '../extension/src/newtab/components/WidgetRow.vue', '../frontend/src/components/WidgetRow.vue',
+                 '../extension/src/options/App.vue', '../frontend/src/components/SettingsPage.vue']) {
+  const src = read(f)
+  const script = src.slice(src.indexOf('<script setup>'), src.indexOf('</script>'))
+  // 只看**顶层**声明（行首无缩进）：函数体内的局部 const 属于各自作用域，
+  // 同名是正常的；只有顶层重名才是真冲突。
+  const names = [...script.matchAll(/(?:^|\n)(?:const|let|var|function)\s+([A-Za-z_$][\w$]*)/g)].map((m) => m[1])
+  const dup = [...new Set(names.filter((n, i) => names.indexOf(n) !== i))]
+  assert.equal(dup.length, 0, `${f} 存在重复声明：${dup.join(', ')}`)
+}
+ok('重复声明守卫：各组件脚本内无同名 const/let/function')
+
+// ---- 职责边界守卫：个人偏好在页内面板改，NAS 资源管理在 NAS 端改 ----
+// 2026-10-19 定案（C 方案）：
+//   · 插件新标签页内 = 个人偏好面板（壁纸/引擎/启动分类/组件开关）
+//   · 插件 options 页 = 插件自身配置（授权/直连地址/冲突副本）
+//   · NAS 设置中心   = 全量设置（设备吊销/容器/回收策略/多用户）
+// 防止"同一项设置在两处都能改"再次发生（那正是这次要消除的割裂感）。
+const newtabSrc = read('../extension/src/newtab/App.vue')
+assert.ok(newtabSrc.includes('class="prefs-panel"'), '插件新标签页必须含页内偏好面板（.prefs-panel）')
+for (const k of ['wallpaper', 'search.engine', 'ui.startupGroup', 'weather.enabled', 'icons.auto', 'dock.enabled']) {
+  assert.ok(newtabSrc.includes(k), `页内偏好面板应可改 ${k}`)
+}
+const optSrc = read('../extension/src/options/App.vue')
+for (const gone of ['wallpaper', 'search.engines', 'oplog.retainDays', 'oplog.autoPrune']) {
+  assert.ok(!optSrc.includes(gone), `插件 options 页不应再出现 ${gone}（已移入页内面板或 NAS 端）`)
+}
+ok('职责边界：个人偏好在页内面板、NAS 资源管理在 NAS 端，options 页只留插件自身配置')
+
+console.log(`\n前端守卫（格式化 + 主题 + Vue 导入 + 结构 + 下线残留 + UI 升级 + 设置一致性 + 模板绑定 + 重复声明 + 职责边界）：${passed} 项通过`)

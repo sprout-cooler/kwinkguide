@@ -113,15 +113,23 @@ try {
   }
   ok(`设置页无运行时错误；已渲染 ${state.titles.length} 个区块、${state.rows} 行、${state.switches} 个开关、${state.selects} 个下拉`)
 
-  // ③ 关键：授权后所有设置区块都必须出现（用户反馈它们"打不开"）
-  const need = ['连接状态', '打开偏好', '组件', '外观', '搜索', '存储与同步']
+  // ③ 关键：options 页只保留「插件自身配置」；个人偏好已移到新标签页内面板
+  const need = ['连接状态', '打开偏好', '组件（纪念日）']
   const missing = need.filter((t) => !state.titles.some((x) => x.includes(t)))
   if (missing.length) {
     console.error('❌ 以下设置区块未渲染：' + missing.join('、'))
     console.error('   实际渲染：' + JSON.stringify(state.titles))
     process.exit(1)
   }
-  ok(`全部设置区块可见：${state.titles.join(' / ')}`)
+  ok(`options 页仅保留插件自身配置：${state.titles.join(' / ')}`)
+
+  // 个人偏好类分组不应再出现在 options 页（已移到新标签页内面板）
+  const moved = ['外观', '搜索', '存储与同步'].filter((t) => state.titles.some((x) => x.includes(t)))
+  if (moved.length) {
+    console.error('❌ options 页仍含已迁移的个人偏好分组：' + moved.join('、'))
+    process.exit(1)
+  }
+  ok('个人偏好分组已从 options 页移除（避免两处可改）')
 
   // ④ 可交互性：切换一个开关并确认状态真的变了（"生效"而不只是"看得见"）
   const before = await page.evaluate(() => {
