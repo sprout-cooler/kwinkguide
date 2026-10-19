@@ -446,6 +446,75 @@ try {
   await page.locator('.prefs-close').first().click()
   await page.waitForTimeout(300)
 
+  // ── Dock 管理（个人偏好，两端同步）──
+  // 本用例默认无 NAS → 探测不到 Docker → Dock 整体不渲染（上面已断言）。
+  // 这里**临时注入** Docker 可用 + 已选条目，验证插件端的管理浮层能正常打开并写回设置。
+  // 用例一结束就撤销路由，不影响其它断言。
+  await page.route('**/api/containers', (r) => r.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ containers: [], available: true }),
+  }))
+  await page.route('**/api/settings**', async (r) => {
+    const url = r.request().url()
+    const method = (r.request().method() || 'GET').toUpperCase()
+    if (method !== 'GET') return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, rev: 1 }) })
+    if (/key=dock\.items/.test(url)) {
+      return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: '["e2e-1","e2e-c1"]', rev: 1 }) })
+    }
+    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: '', rev: 1 }) })
+  })
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.waitForTimeout(1500)
+
+  const dockCustom = await page.evaluate(() => ({
+    labels: [...document.querySelectorAll('.dock .dock-label')].map((e) => e.textContent.trim()),
+    hasManage: !!document.querySelector('.dock .dock-manage'),
+  }))
+  // 自定义模式：只显示已选的 2 条（+管理），顺序按 dock.items 而非 pos
+  if (!dockCustom.hasManage) { console.error('❌ 插件端 Dock 无管理入口'); process.exit(1) }
+  const shown = dockCustom.labels.filter((l) => l !== '管理')
+  if (shown.length !== 2 || shown[0] !== '持久化验证A' || shown[1] !== 'Jellyfin') {
+    console.error('❌ 自定义模式应按 dock.items 顺序显示已选项：' + JSON.stringify(dockCustom))
+    process.exit(1)
+  }
+  ok('插件端 Dock 自定义模式：按 dock.items 顺序显示（' + shown.join(' / ') + '）+ 管理入口')
+
+  await page.click('.dock .dock-manage')
+  await page.waitForTimeout(500)
+  const dlg = await page.evaluate(() => {
+    const m = document.querySelector('.dock-dialog')
+    if (!m) return null
+    return {
+      mode: (m.querySelector('.dock-mode') || {}).innerText || '',
+      rows: [...m.querySelectorAll('.dock-row .dock-row-name')].map((e) => e.textContent.trim()),
+      // 自定义模式应放开类型限制：link 也能进 Dock
+      chips: [...m.querySelectorAll('.dock-chip .dock-chip-name')].map((e) => e.textContent.trim()),
+      hasMax: !!m.querySelector('.dock-max-input'),
+      hasReset: [...m.querySelectorAll('.btn')].some((b) => /恢复自动/.test(b.textContent)),
+      fixed: getComputedStyle(document.querySelector('.dock-mask')).position,
+      inDialog: !!m.closest('.kg-controls'),
+    }
+  })
+  if (!dlg) { console.error('❌ 插件端 Dock 管理浮层未打开'); process.exit(1) }
+  if (!/自定义/.test(dlg.mode)) { console.error('❌ 未识别为自定义模式：' + dlg.mode); process.exit(1) }
+  if (dlg.rows.length !== 2) { console.error('❌ 已选列表应 2 行：' + JSON.stringify(dlg.rows)); process.exit(1) }
+  // 自定义模式下候选必须含普通链接（否则用户没法把常用书签放进 Dock）
+  if (!dlg.chips.includes('持久化验证B')) {
+    console.error('❌ 自定义模式候选应放开类型限制：' + JSON.stringify(dlg.chips)); process.exit(1)
+  }
+  if (!dlg.hasMax || !dlg.hasReset || dlg.fixed !== 'fixed' || !dlg.inDialog) {
+    console.error('❌ Dock 管理浮层结构不全：' + JSON.stringify(dlg)); process.exit(1)
+  }
+  ok('插件端 Dock 管理浮层：数量上限 + 恢复自动 + fixed 浮层，自定义模式候选含普通链接')
+
+  await page.screenshot({ path: 'releases/e2e-dock-manage-ext.png' })
+  ok('已产出插件端 Dock 管理截图（releases/e2e-dock-manage-ext.png）')
+  await page.evaluate(() => {
+    const b = [...document.querySelectorAll('.dock-dialog-foot .btn')].find((x) => /完成/.test(x.textContent))
+    if (b) b.click()
+  })
+  await page.waitForTimeout(300)
+
   // 留一张真实截图（浅色 + 深色各一张），便于人工核对卡片边界
   // ⚠️ 上面的滚轮断言会把页面滚下去，截图前必须回到顶部，否则拍不到时钟与搜索条
   await page.evaluate(() => window.scrollTo(0, 0))

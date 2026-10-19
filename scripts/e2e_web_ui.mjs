@@ -68,8 +68,19 @@ try {
     { id: 'w5', type: 'link', title: 'V2EX', url: 'https://v2ex.com', icon: '', lan_url: '', wan_url: '', group_id: '', pos: 5, rev: 1, updated_at: '', deleted: 0, container_id: '' },
   ]
   await page.route('**/api/items', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items, max_seq: 5 }) }))
+  // Dock 设置：默认跑"自动模式"（空 = 收录全部容器），需要验证自定义模式时用环境变量注入
+  const SETTINGS = {
+    dockItems: process.env.E2E_DOCK_ITEMS || '',
+    dockMax: process.env.E2E_DOCK_MAX || '',
+  }
   await page.route('**/api/settings?key=nav.groups**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: JSON.stringify([{ id: 'g1', name: '常用', icon: '⭐️' }, { id: 'g2', name: '开发', icon: '🧩' }]), rev: 1 }) }))
-  await page.route('**/api/settings?key=**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: '', rev: 1 }) }))
+  await page.route('**/api/settings?key=**', (r) => {
+    // Dock 管理断言需要能注入 dock.items / dock.max；其余设置项一律返回空
+    const u = r.request().url()
+    if (/key=dock\.items/.test(u)) return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: SETTINGS.dockItems, rev: 1 }) })
+    if (/key=dock\.max/.test(u)) return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: SETTINGS.dockMax, rev: 1 }) })
+    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: '', rev: 1 }) })
+  })
   await page.route('**/api/system', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ cpuPercent: 18.4, memUsedMb: 5120, memTotalMb: 16384, memPercent: 31.3, load1: 0.62, load5: 0.55, uptimeSec: 372000, containers: { running: 6, total: 8 }, sampledAt: new Date().toISOString(), ok: true }) }))
   await page.route('**/api/hot', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sources: [{ key: 'baidu', name: '百度热搜', items: Array.from({ length: 8 }, (_, i) => ({ rank: i + 1, title: '示例热点标题 ' + (i + 1), url: 'https://example.com/' + (i + 1), hot: String(100000 - i * 1000) })) }], fetchedAt: new Date().toISOString(), ageSec: 120, stale: false, ttlSec: 1800, empty: false }) }))
   // 容器可用性由测试参数控制：'yes' 正常 / 'no' 模拟 Docker 不可用（socket 无权限等）
@@ -317,6 +328,103 @@ try {
 
   await page.evaluate(() => {
     const b = [...document.querySelectorAll('.modal .actions .btn')].find((x) => /关闭/.test(x.textContent))
+    if (b) b.click()
+  })
+  await page.waitForTimeout(400)
+
+  // ── 底部 Dock 管理（个人偏好，两端同步）──
+  // 记录设置写入，才能验证"挑选/排序真的存回去了"而不只是界面变了
+  await page.evaluate(() => {
+    window.__dockWrites = []
+    const orig = window.fetch
+    window.fetch = function (input, init) {
+      const url = typeof input === 'string' ? input : (input && input.url) || ''
+      if (/api\/settings/.test(url) && init && init.method === 'PUT') {
+        try { window.__dockWrites.push(JSON.parse(init.body)) } catch (e) { /* 忽略非 JSON */ }
+      }
+      return orig.apply(this, arguments)
+    }
+  })
+
+  const dockDefault = await page.evaluate(() => ({
+    labels: [...document.querySelectorAll('.dock .dock-label')].map((e) => e.textContent.trim()),
+    hasManage: !!document.querySelector('.dock .dock-manage'),
+  }))
+  if (!dockDefault.hasManage) { console.error('❌ Dock 上没有管理入口'); process.exit(1) }
+  if (!dockDefault.labels.includes('Jellyfin') || !dockDefault.labels.includes('qBittorrent')) {
+    console.error('❌ 默认模式应自动收录容器：' + JSON.stringify(dockDefault)); process.exit(1)
+  }
+  ok(`Dock 默认模式：自动收录容器（${dockDefault.labels.join('/')}）+ 管理入口`)
+
+  await page.click('.dock .dock-manage')
+  await page.waitForTimeout(500)
+  const dlg = await page.evaluate(() => {
+    const m = document.querySelector('.dock-dialog')
+    if (!m) return null
+    return {
+      mode: (m.querySelector('.dock-mode') || {}).innerText || '',
+      chips: [...m.querySelectorAll('.dock-chip')].map((c) => c.querySelector('.dock-chip-name').textContent.trim()),
+      hasMax: !!m.querySelector('.dock-max-input'),
+      maxVal: (m.querySelector('.dock-max-input') || {}).value || '',
+      hasReset: [...m.querySelectorAll('.btn')].some((b) => /恢复自动/.test(b.textContent)),
+      isMask: (() => { const s = getComputedStyle(document.querySelector('.dock-mask')); return s.position })(),
+    }
+  })
+  if (!dlg) { console.error('❌ Dock 管理浮层未打开'); process.exit(1) }
+  if (!/自动收录全部容器/.test(dlg.mode)) { console.error('❌ 默认模式标识不对：' + dlg.mode); process.exit(1) }
+  // 默认模式候选**只列容器**（与默认行为一致），链接不该出现
+  if (!dlg.chips.includes('Jellyfin') || dlg.chips.includes('GitHub')) {
+    console.error('❌ 默认模式候选应只含容器：' + JSON.stringify(dlg.chips)); process.exit(1)
+  }
+  if (!dlg.hasMax) { console.error('❌ 缺数量上限输入：' + JSON.stringify(dlg)); process.exit(1) }
+  if (!/恢复自动/.test(dlg.mode) && dlg.hasReset) { console.error('❌ 默认模式不该出现「恢复自动」'); process.exit(1) }
+  if (dlg.isMask !== 'fixed') { console.error('❌ 遮罩必须是 fixed（悬浮不挤压页面）'); process.exit(1) }
+  ok(`Dock 管理面板：数量上限（默认 ${dlg.maxVal}）+ 遮罩 ${dlg.isMask}，默认候选只列容器（${dlg.chips.join('/')}）`)
+
+  // 点候选加入 → 应写入 dock.items，且面板切到自定义模式
+  await page.evaluate(() => {
+    const c = [...document.querySelectorAll('.dock-chip')].find((x) => /Jellyfin/.test(x.textContent))
+    if (c) c.click()
+  })
+  await page.waitForTimeout(600)
+  const afterAdd = await page.evaluate(() => ({
+    mode: (document.querySelector('.dock-mode') || {}).innerText || '',
+    rows: [...document.querySelectorAll('.dock-row .dock-row-name')].map((e) => e.textContent.trim()),
+    writes: (window.__dockWrites || []).map((w) => w.key + '=' + w.value),
+    labels: [...document.querySelectorAll('.dock .dock-label')].map((e) => e.textContent.trim()),
+  }))
+  if (!/自定义/.test(afterAdd.mode)) { console.error('❌ 加入后未切到自定义模式'); process.exit(1) }
+  if (!afterAdd.rows.includes('Jellyfin')) { console.error('❌ 已选列表缺 Jellyfin：' + JSON.stringify(afterAdd.rows)); process.exit(1) }
+  if (!afterAdd.writes.some((w) => /dock\.items=\["w3"\]/.test(w))) {
+    console.error('❌ 未把挑选结果写回 dock.items：' + JSON.stringify(afterAdd.writes)); process.exit(1)
+  }
+  // 自定义模式下 Dock 只显示已选的那一个（+管理）
+  if (afterAdd.labels.filter((l) => l !== '管理').length !== 1) {
+    console.error('❌ 自定义模式应只显示已选条目：' + JSON.stringify(afterAdd.labels)); process.exit(1)
+  }
+  ok('Dock 自定义模式：加入条目后只显示已选项，且 dock.items 已写回 ' + afterAdd.writes.find((w) => /dock\.items/.test(w)))
+
+  // 面板截图（人工核对视觉）
+  await page.screenshot({ path: 'releases/e2e-dock-manage.png' })
+  ok('已产出 Dock 管理面板截图（releases/e2e-dock-manage.png）')
+
+  // 恢复自动 → 回到"全部容器"
+  await page.evaluate(() => {
+    const b = [...document.querySelectorAll('.dock-dialog .btn')].find((x) => /恢复自动/.test(x.textContent))
+    if (b) b.click()
+  })
+  await page.waitForTimeout(600)
+  const afterReset = await page.evaluate(() => ({
+    mode: (document.querySelector('.dock-mode') || {}).innerText || '',
+    labels: [...document.querySelectorAll('.dock .dock-label')].map((e) => e.textContent.trim()),
+    maxValid: !document.querySelector('.dock-warn'),
+  }))
+  if (!/自动收录全部容器/.test(afterReset.mode)) { console.error('❌ 恢复自动失败：' + afterReset.mode); process.exit(1) }
+  if (!afterReset.labels.includes('qBittorrent')) { console.error('❌ 恢复后应重新收录容器'); process.exit(1) }
+  ok('Dock「恢复自动」可还原默认收录（挑乱了也能一键退回）')
+
+  await page.evaluate(() => {
+    const b = [...document.querySelectorAll('.dock-dialog-foot .btn')].find((x) => /完成/.test(x.textContent))
     if (b) b.click()
   })
   await page.waitForTimeout(400)

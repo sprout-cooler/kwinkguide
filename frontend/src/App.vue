@@ -17,6 +17,10 @@ import {
   setChangeApplier, initCursorFrom,
 } from './sync.js'
 import { setConflictRefresh } from './api.js'
+import {
+  computeDockItems, parseDockIds, parseDockMax, dockCandidates, dockInitial,
+  DOCK_MAX_DEFAULT, DOCK_MAX_LIMIT,
+} from '../../shared/dock.js'
 
 // ---- 状态 ----
 const items = ref([])
@@ -169,6 +173,8 @@ async function loadSettings() {
   netMode.value = await getServerSetting('net.mode', 'auto')
   autoIcons.value = (await getServerSetting('icons.auto', '1')) === '1'
   dockEnabled.value = (await getServerSetting('dock.enabled', '1')) !== '0'
+  dockIdsRaw.value = await getServerSetting('dock.items', '')
+  dockMaxRaw.value = await getServerSetting('dock.max', '')
   try {
     const raw = await getServerSetting('wallpaper', '')
     wallpaper.value = raw ? JSON.parse(raw) : null
@@ -195,16 +201,77 @@ async function probeDocker() {
   }
 }
 
-// 底部容器 Dock：把容器条目提到页面底部，一键直达（对应"容器速览"）
-// 只取容器类型，最多 12 个，超出按 pos 排序取前；不显示没有地址的容器（点了也没反应）
+// 底部容器 Dock：把条目提到页面底部，一键直达。
+// 计算逻辑收敛到 shared/dock.js（两端同源）：默认模式=全部容器按 pos，
+// 自定义模式=用户挑选的条目与顺序；showDockManage 控制管理面板浮层。
 const dockEnabled = ref(true)
-const dockItems = computed(() => {
-  if (!dockEnabled.value || !dockerAvailable.value || readOnly.value) return []
-  return items.value
-    .filter((i) => i.type === 'container' && i.url)
-    .sort((a, b) => (a.pos || 0) - (b.pos || 0))
-    .slice(0, 12)
-})
+const dockIdsRaw = ref('')
+const dockMaxRaw = ref('')
+const dockItems = computed(() => computeDockItems({
+  items: items.value,
+  enabled: dockEnabled.value,
+  available: dockerAvailable.value,
+  readOnly: readOnly.value,
+  idsRaw: dockIdsRaw.value,
+  maxRaw: dockMaxRaw.value,
+}))
+
+// ---- Dock 管理（个人偏好，两端同步）----
+// 挑选哪些条目进 Dock + 排序 + 数量上限，全部写回同一份 settings。
+const showDockManage = ref(false)
+const dockPicked = computed(() => parseDockIds(dockIdsRaw.value))
+const dockCustom = computed(() => dockPicked.value.length > 0)
+// 候选：自定义模式下放开类型限制（常用书签也能进 Dock），默认模式仍只列容器
+const dockCandidatesList = computed(() => dockCandidates(items.value, dockCustom.value))
+const dockMax = computed(() => (dockMaxRaw.value === '' ? DOCK_MAX_DEFAULT : parseDockMax(dockMaxRaw.value)))
+const dockMaxValid = computed(() => parseDockMax(dockMaxRaw.value) === Number(dockMaxRaw.value))
+
+function dockPickedItem(id) {
+  return items.value.find((i) => i.id === id) || null
+}
+
+async function persistDockIds(next, okMsg) {
+  // ⚠️ 必须先留旧值：失败回滚要恢复的是"改之前"的值，不是改之后的。
+  const prev = dockIdsRaw.value
+  dockIdsRaw.value = JSON.stringify(next)
+  try {
+    await setServerSetting('dock.items', dockIdsRaw.value)
+  } catch (e) {
+    dockIdsRaw.value = prev
+    toast.value = '保存失败：' + (e && e.message ? e.message : String(e))
+    setTimeout(() => { toast.value = '' }, 2400)
+    return
+  }
+  toast.value = okMsg
+  setTimeout(() => { toast.value = '' }, 1600)
+}
+
+function toggleDockPick(id) {
+  const cur = dockPicked.value
+  const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]
+  return persistDockIds(next, cur.includes(id) ? '已从 Dock 移除' : '已加入 Dock')
+}
+
+function moveDock(id, dir) {
+  const cur = dockPicked.value
+  const i = cur.indexOf(id)
+  const j = i + dir
+  if (i < 0 || j < 0 || j >= cur.length) return
+  const next = cur.slice()
+  next.splice(j, 0, next.splice(i, 1)[0])
+  return persistDockIds(next, '顺序已保存')
+}
+
+function resetDockAuto() {
+  // 清空 = 回到"自动收录全部容器"，这是 escape hatch：用户挑乱了要能一键还原
+  return persistDockIds([], '已恢复为自动收录全部容器')
+}
+
+async function saveDockMax() {
+  await setServerSetting('dock.max', String(dockMax.value))
+  toast.value = 'Dock 数量上限已保存'
+  setTimeout(() => { toast.value = '' }, 1600)
+}
 
 const activeGroupName = computed(() => {
   if (activeGroup.value === '__all__') return '全部'
@@ -575,9 +642,9 @@ onBeforeUnmount(() => {
         </div>
         </template>
 
-      <!-- 底部中央容器 Dock（保留参考 A 的底部 dock 形态）：容器一键直达 -->
-      <div v-if="dockItems.length" class="dock-wrap">
-        <nav class="dock" aria-label="容器快捷栏">
+      <!-- 底部中央 Dock：条目一键直达。空态也保留（否则清空后就没有任何入口再打开管理） -->
+      <div v-if="(dockItems.length || (dockEnabled && dockerAvailable && !readOnly))" class="dock-wrap">
+        <nav class="dock" aria-label="底部快捷栏">
           <button
             v-for="d in dockItems"
             :key="d.id"
@@ -586,10 +653,15 @@ onBeforeUnmount(() => {
             @click="openItem(d)"
           >
             <span class="dock-icon">
-              <img v-if="iconSrc(d) && !brokenIcons.has(d.id)" :src="iconSrc(d)" alt="" @error="brokenIcons.has(d.id)" />
+              <img v-if="iconSrc(d) && !brokenIcons.has(d.id)" :src="iconSrc(d)" alt="" @error="brokenIcons.add(d.id)" />
               <span v-else class="dock-letter">{{ initial(d.title) }}</span>
             </span>
             <span class="dock-label">{{ d.title }}</span>
+          </button>
+          <!-- 管理入口贴在 Dock 内，不另开顶栏按钮（它本来就常驻可见） -->
+          <button class="dock-item dock-manage" title="管理底部 Dock" @click="showDockManage = true">
+            <span class="dock-icon dock-gear" aria-hidden="true">⚙</span>
+            <span class="dock-label">管理</span>
           </button>
         </nav>
       </div>
@@ -607,6 +679,87 @@ onBeforeUnmount(() => {
       @saved="onSaved"
     />
     <DockerPanel v-if="showDocker && dockerAvailable" @close="showDocker = false" @changed="onDockerChanged" />
+
+    <!-- Dock 管理浮层（个人偏好，两端同步）：挑选条目 + 排序 + 数量上限 -->
+    <div v-if="showDockManage" class="dock-mask" @click.self="showDockManage = false">
+      <section class="dock-dialog kg-controls" role="dialog" aria-modal="true" aria-label="管理底部 Dock">
+        <header class="dock-dialog-head">
+          <h3>管理底部 Dock</h3>
+          <button class="mini-btn" @click="showDockManage = false" aria-label="关闭">✕</button>
+        </header>
+
+        <div class="row">
+          <div class="row-info">
+            <div class="row-name">最多显示</div>
+            <div class="row-desc">上限 {{ DOCK_MAX_LIMIT }} 个；底部条太宽会盖住磁贴</div>
+          </div>
+          <input
+            class="sp-input dock-max-input"
+            type="number"
+            min="1"
+            :max="DOCK_MAX_LIMIT"
+            :value="dockMaxRaw === '' ? String(dockMax) : dockMaxRaw"
+            @change="dockMaxRaw = $event.target.value; saveDockMax()"
+          />
+        </div>
+        <p v-if="!dockMaxValid" class="dim dock-warn">
+          已按 {{ DOCK_MAX_DEFAULT }} 处理：数量必须是 1–{{ DOCK_MAX_LIMIT }} 的整数
+        </p>
+
+        <div class="dock-mode">
+          <span class="row-desc">
+            当前：<b>{{ dockCustom ? '自定义（按下面顺序）' : '自动收录全部容器' }}</b>
+          </span>
+          <button v-if="dockCustom" class="btn" @click="resetDockAuto">恢复自动</button>
+        </div>
+
+        <div v-if="dockPicked.length" class="dock-section">
+          <div class="sec-title">已选条目（按此顺序显示）</div>
+          <div v-for="(id, idx) in dockPicked" :key="id" class="dock-row">
+            <span class="dock-idx">{{ idx + 1 }}</span>
+            <span class="dock-row-icon">
+              <img v-if="dockPickedItem(id) && iconSrc(dockPickedItem(id)) && !brokenIcons.has(id)"
+                   :src="iconSrc(dockPickedItem(id))" alt="" @error="brokenIcons.add(id)" />
+              <span v-else>{{ dockInitial(dockPickedItem(id)?.title) }}</span>
+            </span>
+            <span class="dock-row-name">{{ dockPickedItem(id)?.title || '（条目已删除）' }}</span>
+            <button class="mini-btn" :disabled="idx === 0" title="上移" @click="moveDock(id, -1)">↑</button>
+            <button class="mini-btn" :disabled="idx === dockPicked.length - 1" title="下移" @click="moveDock(id, 1)">↓</button>
+            <button class="mini-btn" title="移出 Dock" @click="toggleDockPick(id)">✕</button>
+          </div>
+          <p v-if="dockPicked.length > dockMax" class="dim dock-warn">
+            已选 {{ dockPicked.length }} 个，但上限 {{ dockMax }} 个——底部只显示前 {{ dockMax }} 个
+          </p>
+        </div>
+
+        <div class="dock-section">
+          <div class="sec-title">{{ dockCustom ? '可添加的条目' : '可添加的容器' }}</div>
+          <div class="dock-grid">
+            <button
+              v-for="c in dockCandidatesList"
+              :key="c.id"
+              class="dock-chip"
+              :class="{ picked: dockPicked.includes(c.id) }"
+              @click="toggleDockPick(c.id)"
+            >
+              <span class="dock-chip-icon">
+                <img v-if="iconSrc(c) && !brokenIcons.has(c.id)" :src="iconSrc(c)" alt="" @error="brokenIcons.add(c.id)" />
+                <span v-else>{{ dockInitial(c.title) }}</span>
+              </span>
+              <span class="dock-chip-name">{{ c.title }}</span>
+            </button>
+          </div>
+          <p v-if="!dockCandidatesList.length" class="dim">
+            还没有可放进 Dock 的条目——先在 NAS 端收录容器或添加带地址的导航
+          </p>
+        </div>
+
+        <footer class="dock-dialog-foot">
+          <span class="row-desc">改动即时生效，并同步到你的其他设备</span>
+          <button class="btn primary" @click="showDockManage = false">完成</button>
+        </footer>
+      </section>
+    </div>
     <SettingsPage
       v-if="showSettings"
       :initial-tab="settingsTab"
@@ -821,6 +974,30 @@ onBeforeUnmount(() => {
 .dock-label {
   font-size: var(--fs-caption); color: var(--text-dim);
   max-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* 管理按钮：与条目同尺寸，用虚线边框区分"这是设置不是导航" */
+.dock-manage {
+  border: 1px dashed var(--border); background: transparent; cursor: pointer;
+}
+.dock-manage:hover { border-style: solid; border-color: var(--accent); }
+
+/* ── Dock 管理浮层 ──────────────────────────────────────────────
+   遮罩 fixed + blur：与插件端偏好浮层同一形态，悬浮在页面之上不挤压内容。 */
+.dock-mask {
+  position: fixed; inset: 0; z-index: 60;
+  background: var(--mask);
+  -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
+  display: flex; align-items: center; justify-content: center;
+  padding: var(--sp-4);
+}
+.dock-dialog {
+  width: min(640px, 100%); max-height: 86vh; overflow-y: auto;
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: var(--radius-card); box-shadow: var(--shadow);
+  padding: var(--sp-5);
+}
+@media (max-width: 760px) {
+  .dock-dialog { width: 100vw; max-height: 100vh; height: 100vh; border-radius: 0; padding: var(--sp-4); }
 }
 
 /* ── 轻提示 ──────────────────────────────────────────────────── */

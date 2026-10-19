@@ -126,3 +126,59 @@
 .kg-controls .wp-violet { background: var(--wp-violet); }
 .kg-controls .wp-sakura { background: var(--wp-sakura); }
 .kg-controls .wp-midnight { background: var(--wp-midnight); }
+
+/* ── Dock 管理面板（底部 Dock 的挑选/排序/上限，两端同源）─────────
+   ⚠️ 必须放共享文件：NAS 端与插件端各有一套设置 UI，Dock 管理是同一个功能的
+   两个入口，样式分叉就会出现"NAS 上排好的顺序到插件里长得不一样"。 */
+.kg-controls .dock-dialog { display: flex; flex-direction: column; gap: var(--sp-3); }
+.kg-controls .dock-dialog-head {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3);
+}
+.kg-controls .dock-dialog-head h3 { margin: 0; font-size: var(--fs-body); font-weight: 650; }
+.kg-controls .dock-dialog-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3);
+  padding-top: var(--sp-3); border-top: 1px solid var(--divider);
+}
+.kg-controls .dock-max-input { width: 88px; }
+/* grid 的 1fr 最小尺寸是 min-content：窄列必须写 minmax(0,1fr)，
+   否则长标题会撑破列宽并压到相邻列（文字重叠）。 */
+.kg-controls .dock-mode {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-control);
+  background: var(--accent-weak);
+}
+.kg-controls .dock-section { display: flex; flex-direction: column; }
+.kg-controls .dock-row {
+  display: grid; grid-template-columns: 22px 28px minmax(0, 1fr) auto auto auto;
+  align-items: center; gap: var(--sp-2);
+  padding: 6px 0; border-bottom: 1px solid var(--divider);
+}
+.kg-controls .dock-row:last-child { border-bottom: 0; }
+.kg-controls .dock-idx { font-size: var(--fs-label); color: var(--text-dim); text-align: center; }
+.kg-controls .dock-row-icon, .kg-controls .dock-chip-icon {
+  display: flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; border-radius: var(--radius-control);
+  background: var(--accent-weak); color: var(--accent);
+  font-size: var(--fs-label); font-weight: 700; overflow: hidden;
+}
+.kg-controls .dock-row-icon img, .kg-controls .dock-chip-icon img {
+  width: 100%; height: 100%; object-fit: cover;
+}
+.kg-controls .dock-row-name {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.kg-controls .dock-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: var(--sp-2);
+}
+.kg-controls .dock-chip {
+  display: flex; align-items: center; gap: var(--sp-2);
+  min-width: 0; padding: 6px 8px; cursor: pointer;
+  border: 1px solid var(--border); border-radius: var(--radius-control);
+  background: var(--input-bg); color: var(--text-dim); text-align: left;
+}
+.kg-controls .dock-chip:hover { border-color: var(--accent); color: var(--accent); }
+.kg-controls .dock-chip.picked { border-color: var(--accent); background: var(--accent-weak); color: var(--accent); }
+.kg-controls .dock-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kg-controls .dock-warn { margin: 0; }
+.kg-controls .dock-gear { font-size: var(--fs-label); }

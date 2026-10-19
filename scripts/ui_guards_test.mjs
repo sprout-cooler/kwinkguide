@@ -365,4 +365,39 @@ assert.ok(/async function saveWallpaperPreset\(key\)/.test(ntSrc),
 assert.ok(!/saveWallpaperPreset\(e\)/.test(ntSrc), 'saveWallpaperPreset 不得按事件对象取 e.target.value')
 ok('壁纸预设：映射只存显示名、背景走 class、页面背景规则齐全、保存函数按 key 入参')
 
-console.log(`\n前端守卫（格式化 + 主题 + Vue 导入 + 结构 + 下线残留 + UI 升级 + 设置一致性 + 模板绑定 + 重复声明 + 职责边界 + 控件同源 + 壁纸预设）：${passed} 项通过`)
+// ---- Dock 逻辑同源守卫（2026-10-19）----
+// Dock 是个人偏好（两端同步），此前两端各写一份内联 computed（只取容器 + 按 pos +
+// 硬编码 12 个），规则天生会分叉。这里守住三条：
+//   ① 两端都必须调用 shared/dock.js 的 computeDockItems，不得再写内联筛选；
+//   ② 不得出现硬编码的 slice(0, 12)（上限必须走 dock.max 设置）；
+//   ③ 两端都必须有 dock.items / dock.max 的读取与管理浮层。
+const dockLogic = read('../shared/dock.js')
+assert.ok(dockLogic.includes('export function computeDockItems'), 'shared/dock.js 必须导出 computeDockItems')
+assert.ok(dockLogic.includes('export function parseDockIds'), 'shared/dock.js 必须导出 parseDockIds')
+for (const f of ['../frontend/src/App.vue', '../extension/src/newtab/App.vue']) {
+  const src = read(f)
+  assert.ok(/from '(\.\.\/)*(\.\.\/)*shared\/dock\.js'/.test(src) || src.includes('shared/dock.js'),
+    `${f} 必须从 shared/dock.js 引入 Dock 逻辑`)
+  assert.ok(src.includes('computeDockItems('), `${f} 必须用共享的 computeDockItems 计算 Dock`)
+  // 内联的老实现：filter(container) + sort(pos) + slice(0, 12)
+  const code = src.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n')
+  assert.ok(!/slice\(\s*0\s*,\s*12\s*\)/.test(code),
+    `${f} 不得硬编码 Dock 上限 12（必须走 dock.max 设置项）`)
+  assert.ok(src.includes("getServerSetting('dock.items'") || src.includes("getSetting('dock.items'"),
+    `${f} 必须读取 dock.items 设置`)
+  assert.ok(src.includes('showDockManage'), `${f} 必须有 Dock 管理浮层状态`)
+  assert.ok(src.includes('dock-dialog'), `${f} 必须渲染 Dock 管理面板`)
+}
+// 共享样式必须含面板关键类（两端不再各写一份）
+for (const cls of ['.kg-controls .dock-row', '.kg-controls .dock-chip', '.kg-controls .dock-grid',
+                   '.kg-controls .dock-max-input']) {
+  assert.ok(ctrlCss.includes(cls), `shared/controls.css 缺少 ${cls}`)
+}
+// 设置项单一来源必须登记 Dock 的三项
+const schemaSrc = read('../shared/settings-schema.js')
+for (const k of ['dock.enabled', 'dock.items', 'dock.max']) {
+  assert.ok(schemaSrc.includes(`'${k}'`), `shared/settings-schema.js 缺少 ${k}`)
+}
+ok('Dock：两端共用 shared/dock.js（无硬编码上限）、管理浮层齐全、样式与设置项同源')
+
+console.log(`\n前端守卫（格式化 + 主题 + Vue 导入 + 结构 + 下线残留 + UI 升级 + 设置一致性 + 模板绑定 + 重复声明 + 职责边界 + 控件同源 + 壁纸预设 + Dock 同源）：${passed} 项通过`)
