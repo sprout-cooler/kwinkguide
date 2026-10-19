@@ -227,7 +227,17 @@ async function save() {
   await loadItems()
   showToast('已保存（将同步到 NAS）')
 }
-function openOptions() { chrome.runtime.openOptionsPage() }
+function openOptions() {
+  // ⚠️ 插件新标签页**没有**设置弹层（那是 Web 端才有的 SettingsPage），
+  // 这里必须打开扩展设置页。此前按钮绑的是不存在的 showSettings，点击毫无反应。
+  try {
+    chrome.runtime.openOptionsPage()
+  } catch (e) {
+    // 极少数环境 openOptionsPage 不可用 → 兜底直接开标签页
+    chrome.tabs.create({ url: chrome.runtime.getURL('options.html') })
+    showToast('已打开扩展设置页')
+  }
+}
 
 // ---- 手动同步刷新（与 Web 端/插件设置页同一套措辞与状态）----
 // syncNow 内部单飞：连点/与后台轮询并发都不会发起第二次请求；12s 超时后报错可重试。
@@ -315,7 +325,7 @@ onBeforeUnmount(() => clearInterval(clockTimer))
           <button v-if="!readOnly" class="ghost-btn" :disabled="syncing" @click="doSync"
                   :title="syncing ? '同步中' : '从 NAS 拉取最新数据'">{{ syncing ? '同步中…' : '同步' }}</button>
           <!-- 容器按钮按用户要求在插件端隐藏；容器条目仍可在底部 Dock / 磁贴直达 -->
-          <button v-if="!readOnly" class="ghost-btn" @click="showSettings = true" title="设置">设置</button>
+          <button v-if="!readOnly" class="ghost-btn" @click="openOptions" title="打开扩展设置页">设置</button>
           <span v-else class="ro-badge">只读分享</span>
         </div>
       </header>

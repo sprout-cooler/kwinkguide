@@ -195,4 +195,73 @@ assert.equal(bare.length, 0, `仍有裸 setSetting 调用（失败会被静默�
 assert.ok(opt.includes('nasReachable'), '插件设置页缺少 NAS 连通性状态')
 ok('设置生效链路：写入统一走 saveSetting（失败弹原因）+ NAS 连通性横幅')
 
-console.log(`\n前端守卫（格式化 + 主题 + Vue 导入 + 结构 + 下线残留 + UI 升级 + 设置一致性）：${passed} 项通过`)
+// ---- 模板绑定守卫：模板引用的组件成员必须在 setup 绑定里存在 ----
+// 真实事故（2026-10-19）：UI 重排时把 Web 端的 `@click="showSettings = true"` 照搬到插件新标签页，
+// 而插件端根本没有设置弹层（那个变量只存在于 Web 端）→ 点「设置」毫无反应，也不报错。
+// 构建期不报错、运行时静默失败，只能靠静态校验挡住。
+// 判定依据用 **Vue 编译器给出的 setup 绑定元数据**（含 props / setup 变量 / import），
+// 而不是自己猜"哪些词是组件成员"——后者会误报表达式里的局部变量。
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
+const _require = createRequire(import.meta.url)
+// 直接指向项目内已安装的编译器产物（不依赖 paths 解析规则）
+const _sfcPath = new URL('../extension/node_modules/@vue/compiler-sfc/dist/compiler-sfc.cjs.js', import.meta.url)
+const _sfc = _require(fileURLToPath(_sfcPath))
+const { parse: parseSFC, compileScript } = _sfc
+
+const VUE_GLOBALS = new Set([
+  'props', 'emit', 'slots', 'attrs',
+  '$event', '$refs', '$emit', '$props', '$attrs', '$slots', '$el', '$parent', '$root',
+  'true', 'false', 'null', 'undefined', 'new', 'Math', 'Date', 'JSON', 'Object', 'Array', 'String', 'Number', 'Boolean',
+])
+
+for (const f of ['../extension/src/newtab/App.vue', '../frontend/src/App.vue',
+                 '../extension/src/newtab/components/WidgetRow.vue', '../extension/src/options/App.vue',
+                 '../frontend/src/components/WidgetRow.vue']) {
+  const src = read(f)
+  const { descriptor, errors } = parseSFC(src, { filename: f })
+  assert.equal(errors.length, 0, `${f} SFC 解析失败：${errors[0] && errors[0].message}`)
+  const id = 'guard-' + Math.random().toString(36).slice(2)
+  const script = compileScript(descriptor, { id })
+  const bound = new Set(Object.keys(script.bindings || {}))
+  // 模板局部变量：v-for 的循环变量、slot 作用域、箭头函数参数
+  const tplRaw = descriptor.template ? descriptor.template.content : ''
+  const locals = new Set()
+  // v-for 变量：(item) / (item, index) / item
+  for (const m of tplRaw.matchAll(/v-for="\(?\s*([A-Za-z_$][\w$]*)(?:\s*,\s*([A-Za-z_$][\w$]*))?/g)) {
+    locals.add(m[1]); if (m[2]) locals.add(m[2])
+  }
+  for (const m of tplRaw.matchAll(/v-slot="\{?\s*([A-Za-z_$][\w$]*)/g)) locals.add(m[1])
+  for (const m of tplRaw.matchAll(/\(\s*([A-Za-z_$][\w$]*)\s*\)\s*=>/g)) locals.add(m[1])
+  for (const m of tplRaw.matchAll(/\(\s*([A-Za-z_$][\w$]*)\s*,\s*([A-Za-z_$][\w$]*)\s*\)\s*=>/g)) { locals.add(m[1]); locals.add(m[2]) }
+
+  // 只从**表达式**里取标识符：{{ 插值 }} 与 :prop / @event 的属性值。
+  // 整个模板文本会把 HTML 属性名、类名、文本节点都算进来（大量误报）。
+  const tpl = (descriptor.template ? descriptor.template.content : '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+  const used = new Set()
+  const exprs = []
+  for (const m of tpl.matchAll(/\{\{([\s\S]*?)\}\}/g)) exprs.push(m[1])
+  for (const m of tpl.matchAll(/(?::|v-bind:|@|v-on:)[\w:.-]+="([^"]*)"/g)) exprs.push(m[1])
+  for (const e of exprs) {
+    // 去掉字符串字面量，避免把文案里的词当标识符
+    // 去掉三种字符串字面量（单引号/双引号/反引号模板串）
+    const cleaned = e.replace(/'[^']*'/g, '').replace(/"[^"]*"/g, '').replace(/`[^`]*`/g, '')
+    // 只保留**顶层自由变量**：点号后面的是属性名（it.title 的 title），
+    // 不是组件成员；去掉它们后剩下的才是"引用了组件里不存在的东西"。
+    // 再去掉对象字面量的键（{ background: ... } 里的 background 是键，不是变量）
+    const withoutProps = cleaned
+      .replace(/\.\s*[A-Za-z_$][\w$]*/g, '')
+      .replace(/([{,]\s*)[A-Za-z_$][\w$]*\s*:/g, '$1')
+    for (const m of withoutProps.matchAll(/[A-Za-z_$][\w$]*/g)) used.add(m[0])
+  }
+
+  const missing = [...used].filter((id2) =>
+    !bound.has(id2) && !locals.has(id2) && !VUE_GLOBALS.has(id2) &&
+    // 组件/标签名（首字母大写）由 Vue 解析为组件，不算成员
+    !/^[A-Z]/.test(id2))
+  assert.equal(missing.length, 0, `${f} 模板引用了未定义的成员：${missing.join(', ')}`)
+}
+ok('模板绑定守卫：模板引用的组件成员在 setup 绑定中均存在（用 Vue 编译器绑定元数据判定）')
+
+console.log(`\n前端守卫（格式化 + 主题 + Vue 导入 + 结构 + 下线残留 + UI 升级 + 设置一致性 + 模板绑定）：${passed} 项通过`)

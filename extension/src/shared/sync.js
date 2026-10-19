@@ -81,7 +81,31 @@ export async function loadLocalRows() {
 export async function getConfig() {
   const { nasOrigin = '', gatewayBase = '', auth = null, cursor = 0, lastSync = '' } =
     await chrome.storage.local.get(['nasOrigin', 'gatewayBase', 'auth', 'cursor', 'lastSync'])
+  // ⚠️ 兼容旧版令牌键名：早期版本把令牌存在 auth.access_token，
+  //    新代码只读 auth.token → 升级后 auth 对象在、token 却是 undefined，
+  //    所有请求都在前置检查处抛"未连接 NAS"，表现成"授权还在但什么都用不了"。
+  //    这里做一次幂等迁移，把旧键补齐。
+  if (auth && !auth.token && (auth.access_token || auth.accessToken)) {
+    const fixed = { ...auth, token: auth.access_token || auth.accessToken }
+    console.warn('[kwinkguide:config] 检测到旧版令牌键名，已迁移为 auth.token')
+    try { await chrome.storage.local.set({ auth: fixed }) } catch { /* 忽略写失败 */ }
+    return { nasOrigin, gatewayBase, auth: fixed, cursor, lastSync }
+  }
   return { nasOrigin, gatewayBase, auth, cursor, lastSync }
+}
+
+// 连接状态快照：一行看清"到底缺什么"，避免所有故障都笼统报"未连接 NAS"
+export function connState(c) {
+  const { nasOrigin = '', gatewayBase = '', auth = null, lastSync = '' } = c || {}
+  return {
+    hasDirect: !!nasOrigin,
+    hasGateway: !!gatewayBase,
+    hasToken: !!(auth && auth.token),
+    tokenLen: (auth && auth.token) ? String(auth.token).length : 0,
+    deviceId: (auth && auth.device_id) || '',
+    username: (auth && auth.username) || '',
+    lastSync: lastSync || '',
+  }
 }
 
 // ---- NAS 地址解析与探测 ----
@@ -456,10 +480,28 @@ async function reqOnce(base, path, opts) {
   return data
 }
 
-async function req(path, opts = {}, retried = false, healed = false) {
+// 导出 req：排障与自动化测试需要直接看到「未连接」的具体原因
+// （getSetting 按设计会回落缓存、不向外抛错）
+export async function req(path, opts = {}, retried = false, healed = false) {
   const { nasOrigin, gatewayBase, auth } = await getConfig()
-  if (!nasOrigin && !gatewayBase) throw new Error('未连接 NAS（请完成账号授权或配对）')
-  if (!auth || !auth.token) throw new Error('未连接 NAS（请完成账号授权或配对）')
+  const st = connState({ nasOrigin, gatewayBase, auth })
+  // ⚠️ 前置检查曾经把"缺设备令牌"当成一票否决（两条检查抛同一句话），后果是：
+  //    插件明明还有网关通道（fnOS 登录态，不需要 Bearer）却被判为"未连接 NAS"，
+  //    所有设置/条目读取全部失败，用户只看到一句无法定位的告警。
+  //    现在按"缺什么"分别报错，并附带状态快照。
+  if (!st.hasDirect && !st.hasGateway) {
+    const err = new Error('未配置 NAS 地址：请先完成「NAS 账号授权」或「配对码」连接')
+    err.code = 'NO_ADDRESS'
+    err.state = st
+    throw err
+  }
+  if (!st.hasToken && !st.hasGateway) {
+    // 只有直连通道时缺令牌确实无解（直连是 Bearer-only）
+    const err = new Error('缺少设备令牌（直连通道需要）：请重新授权或配对')
+    err.code = 'NO_TOKEN'
+    err.state = st
+    throw err
+  }
 
   let primaryErr = null
   let wrongService = false
@@ -475,15 +517,23 @@ async function req(path, opts = {}, retried = false, healed = false) {
       if (!netFail && e.status === 401) {
         wrongService = !(await healthAt(nasOrigin, { timeout: 2000 }))
       }
-      if (!netFail && !wrongService) throw e
+      // 401（令牌失效/认错服务）也**继续尝试网关**：网关走 fnOS 会话、不依赖设备令牌，
+      // 直接抛出等于把唯一还能用的通道堵死。仅当没有网关时才在此终止。
+      if (!netFail && !wrongService && !gatewayBase) throw e
     }
   }
   if (gatewayBase && !retried) {
     try {
-      // 网关入口：带 fnOS 会话 cookie（credentials include），网关校验登录态后转发
+      // 网关入口：带 fnOS 会话 cookie（credentials include），网关校验登录态后转发。
+      // ⚠️ 这里**不要求设备令牌**：网关凭 fnOS 登录态鉴权，令牌只在直连通道必需。
       return await reqOnce(gatewayBase, path, { ...opts, credentials: 'include' })
     } catch (e) {
-      if (!nasOrigin) throw e
+      if (!nasOrigin) {
+        const err = new Error('网关通道也未成功：' + (e && e.message ? e.message : String(e)))
+        err.code = e && e.code ? e.code : 'GATEWAY_FAILED'
+        err.state = st
+        throw err
+      }
     }
   }
   // 两条路都不通：服务端很可能已经换过端口（升级后 fnOS 仍注入旧端口 → 自动换埠兜底）。

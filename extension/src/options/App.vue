@@ -7,7 +7,7 @@ import {
   ensureOriginPermission, ensureDevicePermissions, hostOf, healthAt,
   describeSyncResult, conflictCount, listConflicts, resolveConflict, clearConflicts, mergeItem,
   loadMemorials, saveMemorials, getSetting, setSetting, loadGroups,
-  probeSettingsHealth, setSettingErrorHandler,
+  probeSettingsHealth, setSettingErrorHandler, connState,
 } from '../shared/sync.js'
 
 const gwInput = ref('')        // 方式一：NAS 网页地址
@@ -72,6 +72,12 @@ function onSettingReadError(issue, detail, key) {
 }
 const lastReadError = ref('')
 const failedKeys = ref([])
+// 连接状态快照：把"有没有地址/有没有令牌/令牌长度"摊开给用户看
+const conn = ref({ hasDirect: false, hasGateway: false, hasToken: false, tokenLen: 0, deviceId: '', username: '', lastSync: '' })
+function refreshConn() {
+  const c = getConfig()
+  return c.then((cfg) => { conn.value = connState(cfg); return conn.value })
+}
 
 async function saveSetting(key, value, okMsg) {
   savingCount++
@@ -108,6 +114,7 @@ function howText(via) {
 async function load() {
   setSettingErrorHandler(onSettingReadError)
   const c = await getConfig()
+  conn.value = connState(c)
   try { gwInput.value = c.gatewayBase ? new URL(c.gatewayBase).origin : gwInput.value } catch { /* keep */ }
   origin.value = c.nasOrigin || origin.value
   manualOrigin.value = c.nasOrigin || manualOrigin.value
@@ -488,6 +495,29 @@ onMounted(load)
       </div>
     </div>
 
+    <!-- 连接状态明细：把"缺什么"直接写出来（不再让用户猜） -->
+    <div class="conn-card">
+      <div class="conn-row">
+        <span>直连地址</span>
+        <b :class="conn.hasDirect ? 'ok' : 'miss'">{{ conn.hasDirect ? '已配置' : '未配置' }}</b>
+      </div>
+      <div class="conn-row">
+        <span>网关地址</span>
+        <b :class="conn.hasGateway ? 'ok' : 'miss'">{{ conn.hasGateway ? '已配置' : '未配置' }}</b>
+      </div>
+      <div class="conn-row">
+        <span>设备令牌</span>
+        <b :class="conn.hasToken ? 'ok' : 'miss'">{{ conn.hasToken ? '已保存（' + conn.tokenLen + ' 字符）' : '缺失' }}</b>
+      </div>
+      <div class="conn-row">
+        <span>上次同步</span>
+        <b>{{ conn.lastSync || '从未同步' }}</b>
+      </div>
+      <div v-if="!conn.hasToken" class="conn-note">
+        令牌缺失时，只有网关通道可用（需浏览器保持 fnOS 登录态）。若网关也不通，请重新授权。
+      </div>
+    </div>
+
     <!-- 已连接：状态卡 -->
     <section v-if="paired" class="card">
       <div class="sec-title">连接状态</div>
@@ -827,6 +857,18 @@ h1 { font-size: 20px; color: #1f2d3d; margin-bottom: 18px; }
   outline: none; font-size: 13px; background: #fbfcfe; color: #1f2d3d; }
 .msg { margin-top: 12px; font-size: 13px; color: #e5484d; word-break: break-all; }
 .msg.ok { color: #2fa96e; }
+
+/* 连接状态明细卡片 */
+.conn-card {
+  margin: 0 0 12px; padding: 10px 14px; border-radius: 10px;
+  background: var(--card, rgba(255,255,255,.7)); border: 1px solid var(--border, rgba(0,0,0,.08));
+  font-size: 12.5px; line-height: 1.8;
+}
+.conn-row { display: flex; justify-content: space-between; gap: 12px; }
+.conn-row b { font-weight: 600; }
+.conn-row b.ok { color: var(--ok, #1f9d63); }
+.conn-row b.miss { color: var(--danger, #d64545); }
+.conn-note { margin-top: 6px; color: var(--text-dim, #6b7a90); font-size: 11.5px; line-height: 1.6; }
 
 /* 连通性横幅 */
 .banner { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; font-size: 12.5px; line-height: 1.6; }
