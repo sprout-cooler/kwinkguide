@@ -72,7 +72,14 @@ try {
   await page.route('**/api/settings?key=**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: '', rev: 1 }) }))
   await page.route('**/api/system', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ cpuPercent: 18.4, memUsedMb: 5120, memTotalMb: 16384, memPercent: 31.3, load1: 0.62, load5: 0.55, uptimeSec: 372000, containers: { running: 6, total: 8 }, sampledAt: new Date().toISOString(), ok: true }) }))
   await page.route('**/api/hot', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sources: [{ key: 'baidu', name: '百度热搜', items: Array.from({ length: 8 }, (_, i) => ({ rank: i + 1, title: '示例热点标题 ' + (i + 1), url: 'https://example.com/' + (i + 1), hot: String(100000 - i * 1000) })) }], fetchedAt: new Date().toISOString(), ageSec: 120, stale: false, ttlSec: 1800, empty: false }) }))
-  await page.route('**/api/containers', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ containers: [] }) }))
+  // 容器可用性由测试参数控制：'yes' 正常 / 'no' 模拟 Docker 不可用（socket 无权限等）
+  const dockerUp = (process.env.E2E_DOCKER || 'yes') === 'yes'
+  await page.route('**/api/containers', (r) => r.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify(dockerUp
+      ? { containers: [{ id: 'jellyfin', name: 'jellyfin', state: 'running', ports: '8096' }], available: true }
+      : { containers: [], available: false, reason: 'docker.sock 权限不足' }),
+  }))
   await page.route('**/api/devices', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ devices: [] }) }))
   await page.route('**/api/owners', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ owners: [{ owner: 'local', isSelf: true, items: 5, devices: 1, shares: 0 }], self: 'local', admin: false }) }))
   // 授权链路：Web 端挂载时先 ensureAuth，失败就不会去取条目（必须 mock）
@@ -148,6 +155,24 @@ try {
   ok('已无蓝紫渐变底（强调色统一为单色主色）')
   if (ui.accentArea > 5) fail(`强调色面积 ${ui.accentArea}% 超过 5% 上限`)
   ok(`强调色面积克制（${ui.accentArea}%，上限 5%）`)
+
+  // 容器入口：可用时显示按钮与 Dock，不可用时必须整体隐藏（不点了报空）
+  const dockerUi = await page.evaluate(() => ({
+    hasBtn: [...document.querySelectorAll('.top-actions button')].some((b) => b.textContent.trim() === '容器'),
+    hasDock: !!document.querySelector('.dock'),
+  }))
+  if (process.env.E2E_DOCKER === 'no') {
+    if (dockerUi.hasBtn || dockerUi.hasDock) {
+      console.error('❌ Docker 不可用时容器入口仍显示：', JSON.stringify(dockerUi))
+      process.exit(1)
+    }
+    ok('Docker 不可用：容器按钮与底部 Dock 均已隐藏')
+  } else if (!dockerUi.hasBtn) {
+    console.error('❌ Docker 可用但容器按钮未显示')
+    process.exit(1)
+  } else {
+    ok(`Docker 可用：容器按钮${dockerUi.hasDock ? '与底部 Dock 均显示' : '已显示（Dock 未满足条件）'}`)
+  }
 
   // 深浅两套主题各出一张真实截图
   await page.screenshot({ path: 'releases/e2e-web-light.png' })

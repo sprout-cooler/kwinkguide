@@ -220,19 +220,13 @@ try {
       srOnly: !!document.querySelector('.sr-only'),
     }
   })
-  if (ui.dockItems < 2) {
-    console.error('❌ 底部 Dock 未渲染容器条目：', JSON.stringify(ui))
+  // ⚠️ 本用例不连 NAS → 探测不到 Docker，入口应整体隐藏（这才是正确行为）。
+  //    「Docker 可用时 Dock 正常显示并贴底」由 e2e_web_ui.mjs 覆盖（那边有 mock 后端）。
+  if (ui.dockItems !== 0) {
+    console.error('❌ 未授权状态下不应出现 Dock 条目：', JSON.stringify(ui))
     process.exit(1)
   }
-  ok(`底部容器 Dock 正常（${ui.dockItems} 个：${ui.dockLabels.join(' / ')}）`)
-
-  // Dock 必须贴在视口底部且水平居中（fixed 语义；sticky 在内容不足一屏时会跑偏）
-  const dockGap = ui.viewportH - ui.dockBottom
-  if (dockGap < 8 || dockGap > 60) {
-    console.error('❌ Dock 未贴在视口底部：', JSON.stringify(ui))
-    process.exit(1)
-  }
-  ok(`Dock 贴于视口底部中央（距底 ${Math.round(dockGap)}px）`)
+  ok('未授权状态下底部 Dock 不渲染（探测不到 Docker 时不显示入口）')
 
   // 玻璃质感：半透明底 + 背景模糊
   const alpha = /rgba?\(([^)]+)\)/.exec(ui.panelAlpha || '')
@@ -256,6 +250,18 @@ try {
     process.exit(1)
   }
   ok(`时钟升为主角（${ui.clockSize}，居中独立成区）`)
+
+  // ── 容器门控：Docker 不可用时按钮与 Dock 必须整体隐藏 ──
+  // 本用例默认未连 NAS（无授权），等价于"探测不到" → 入口必须不出现
+  const gate = await page.evaluate(() => ({
+    hasBtn: [...document.querySelectorAll('.top-actions button')].some((b) => b.textContent.trim() === '容器'),
+    hasDock: !!document.querySelector('.dock'),
+  }))
+  if (gate.hasBtn || gate.hasDock) {
+    console.error('❌ 未连 NAS / Docker 不可用时容器入口仍显示：', JSON.stringify(gate))
+    process.exit(1)
+  }
+  ok('容器门控生效：未授权 / Docker 不可用时按钮与 Dock 均隐藏')
 
   // ── 下线功能确已移除 ──
   const removed = await page.evaluate(() => ({

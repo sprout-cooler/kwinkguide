@@ -4,7 +4,7 @@ import { ref, computed, reactive, onMounted, onBeforeUnmount, nextTick } from 'v
 import * as db from '../shared/db.js'
 import {
   localUpsert, localDelete, syncNow, getConfig, isConfigured,
-  describeSyncResult, apiBase, loadLocalRows, saveItemsSnapshot,
+  describeSyncResult, apiBase, loadLocalRows, saveItemsSnapshot, dockerStatus,
   loadGroups, loadMemorials, getSetting,
 } from '../shared/sync.js'
 import Sidebar from './components/Sidebar.vue'
@@ -38,6 +38,14 @@ const engines = {
   baidu: { name: '百度', url: 'https://www.baidu.com/s?wd=%s' },
   google: { name: '谷歌', url: 'https://www.google.com/search?q=%s' },
 }
+// 自定义引擎（settings search.engines）与内置合并；
+// ⚠️ 此前模板里用了 allEngines 却没定义 → 插件的搜索引擎下拉一直是空的
+const customEngines = ref([])
+const allEngines = computed(() => {
+  const out = { ...engines }
+  for (const e of customEngines.value) out[e.id] = { name: e.name, url: e.url }
+  return out
+})
 const engine = ref(localStorage.getItem('kwinkguide.engine') || 'bing')
 const keyword = ref('')
 
@@ -90,6 +98,15 @@ async function loadSettings() {
   netMode.value = await getSetting('net.mode', 'auto')
   autoIcons.value = (await getSetting('icons.auto', '1')) === '1'
   dockEnabled.value = (await getSetting('dock.enabled', '1')) !== '0'
+  // 默认引擎与自定义引擎都跟 NAS 端共用同一份 settings（两端一致，改一处生效）
+  try {
+    const raw = await getSetting('search.engines', '[]')
+    const list = raw ? JSON.parse(raw) : []
+    customEngines.value = Array.isArray(list) ? list : []
+  } catch { customEngines.value = [] }
+  if (!localStorage.getItem('kwinkguide.engine')) {
+    engine.value = await getSetting('search.engine', 'bing')
+  }
   try {
     const raw = await getSetting('wallpaper', '')
     wallpaper.value = raw ? JSON.parse(raw) : null
@@ -108,11 +125,20 @@ const activeGroupName = computed(() => {
   return g ? (g.name || '未命名') : '全部'
 })
 
+// Docker 可用性：容器按钮 / Dock 在不可用时整体隐藏（数据来自系统状态接口，已在 30s 轮询里）
+const dockerAvailable = ref(false)
+const dockerReason = ref('')
+async function probeDocker() {
+  const r = await dockerStatus()
+  dockerAvailable.value = r.available
+  dockerReason.value = r.reason || ''
+}
+
 // 底部容器 Dock：容器条目一键直达（最多 12 个；无地址的容器不显示，点了没反应）
 const dockEnabled = ref(true)
 const dockItems = computed(() => {
   // 插件端没有"只读分享视图"概念，故不判断 readOnly（那是 Web 端专有）
-  if (!dockEnabled.value) return []
+  if (!dockEnabled.value || !dockerAvailable.value) return []
   return items.value
     .filter((i) => i.type === 'container' && i.url)
     .sort((a, b) => (a.pos || 0) - (b.pos || 0))
@@ -173,7 +199,7 @@ function setEngine(e) { engine.value = e; localStorage.setItem('kwinkguide.engin
 function search() {
   const q = keyword.value.trim()
   if (!q) return
-  const tpl = (engines[engine.value] || engines.bing).url
+  const tpl = (allEngines.value[engine.value] || engines.bing).url
   window.open(tpl.replace('%s', encodeURIComponent(q)), '_blank')
 }
 function openNew() { editing.value = { _title: '', _url: '', _icon: '' } }
@@ -256,6 +282,7 @@ onMounted(async () => {
   if (configured) {
     await syncNow().catch(() => {})
     await Promise.all([loadItems(), loadSettings().catch(() => {})])
+    probeDocker()
   }
 })
 onBeforeUnmount(() => clearInterval(clockTimer))
@@ -287,7 +314,7 @@ onBeforeUnmount(() => clearInterval(clockTimer))
         <div class="top-actions">
           <button v-if="!readOnly" class="ghost-btn" :disabled="syncing" @click="doSync"
                   :title="syncing ? '同步中' : '从 NAS 拉取最新数据'">{{ syncing ? '同步中…' : '同步' }}</button>
-          <button v-if="!readOnly" class="ghost-btn" @click="showDocker = true" title="管理 Docker 容器">容器</button>
+          <button v-if="dockerAvailable" class="ghost-btn" @click="showDocker = true" title="管理 Docker 容器">容器</button>
           <button v-if="!readOnly" class="ghost-btn" @click="showSettings = true" title="设置">设置</button>
           <span v-else class="ro-badge">只读分享</span>
         </div>

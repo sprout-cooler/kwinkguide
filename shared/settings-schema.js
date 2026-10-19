@@ -1,0 +1,75 @@
+// 设置项单一来源（2026-10-19）
+//
+// 【为什么要有它】NAS 端（frontend/src）与插件端（extension/src）各有一套设置页，
+// 此前两边各写各的：插件端只有 5 个设置项，NAS 端有 11 个，用户在插件里根本调不到
+// 搜索引擎/壁纸/启动分类/回收策略。**再加字段只会继续分叉**，所以把"有哪些设置、
+// 叫什么、什么类型、默认值、归哪一组"抽到这里，两端共用。
+//
+// 规则：
+//   1. 新增设置项只改本文件，两端 UI 各自渲染；
+//   2. `ui_guards_test.mjs` 会校验两端都覆盖了这里列出的 key，防止再漏；
+//   3. `default` 是服务端 settings 缺省时的兜底值，两端必须一致，否则同一账号
+//      在不同端打开会看到不同默认值。
+
+export const SETTINGS_SCHEMA = [
+  {
+    group: '外观',
+    items: [
+      { key: 'wallpaper', label: '壁纸', type: 'wallpaper', default: '',
+        desc: '预设渐变或自定义图片地址；跨端同步，不填恢复默认' },
+      { key: 'ui.startupGroup', label: '启动默认分类', type: 'group', default: '__all__',
+        desc: '打开页面时默认停在哪个分类' },
+    ],
+  },
+  {
+    group: '搜索',
+    items: [
+      { key: 'search.engines', label: '搜索引擎列表', type: 'engines', default: '[]',
+        desc: '自定义搜索源（url 里的 %s 会被替换成关键词）' },
+      { key: 'search.engine', label: '默认搜索引擎', type: 'engine', default: 'baidu',
+        desc: '搜索框左侧默认选中的引擎' },
+    ],
+  },
+  {
+    group: '组件',
+    items: [
+      { key: 'weather.enabled', label: '天气', type: 'bool', default: '0',
+        desc: 'NAS 侧代理公开天气源（wttr.in，30 分钟缓存），无需 API Key' },
+      { key: 'weather.city', label: '天气城市', type: 'text', default: '北京', desc: '' },
+      { key: 'icons.auto', label: '站点图标自动获取', type: 'bool', default: '1',
+        desc: '未填图标的条目由 NAS 抓 favicon 并缓存；关闭后不产生外网请求' },
+      { key: 'dock.enabled', label: '底部容器 Dock', type: 'bool', default: '1',
+        desc: '页面底部居中的容器快捷栏；Docker 不可用时自动隐藏' },
+      { key: 'net.mode', label: '地址模式', type: 'netmode', default: 'auto',
+        desc: '自动判断内外网，或强制内网 / 强制外网' },
+    ],
+  },
+  {
+    group: '存储与同步',
+    items: [
+      { key: 'oplog.retainDays', label: '变更历史保留天数', type: 'int', default: '90',
+        desc: '下限 7 天：只清理所有活跃设备都同步过的部分' },
+      { key: 'oplog.autoPrune', label: '每日定时自动清理', type: 'bool', default: '0',
+        desc: '不可撤销，默认关闭；开启后按下面时刻清理过期历史' },
+      { key: 'oplog.pruneHour', label: '自动清理时刻', type: 'hour', default: '4',
+        desc: '0–23 点，整点执行' },
+    ],
+  },
+]
+
+/** 所有设置项 key（守卫用）。 */
+export const SETTINGS_KEYS = SETTINGS_SCHEMA.flatMap((g) => g.items.map((i) => i.key))
+
+/** 默认值表：key → string */
+export const SETTINGS_DEFAULTS = Object.fromEntries(
+  SETTINGS_SCHEMA.flatMap((g) => g.items.map((i) => [i.key, i.default])),
+)
+
+/** 按 key 查元信息 */
+export function metaOf(key) {
+  for (const g of SETTINGS_SCHEMA) {
+    const it = g.items.find((i) => i.key === key)
+    if (it) return it
+  }
+  return null
+}

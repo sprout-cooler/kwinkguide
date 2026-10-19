@@ -161,4 +161,27 @@ const gradientHits = [...webApp.matchAll(/linear-gradient\([^)]*#[0-9a-fA-F]{3,8
 assert.equal(gradientHits.length, 0, `页面仍存在彩色渐变底：${gradientHits.map((m) => m[0]).join(' | ')}`)
 ok('克制基调：页面无彩色渐变底（强调色统一单色）')
 
-console.log(`\n前端守卫（格式化 + 主题 + Vue 导入 + 结构 + 下线残留 + UI 升级）：${passed} 项通过`)
+// ---- 设置项一致性守卫（2026-10-19）----
+// 事故：插件端只有 5 个设置项，NAS 端有 11 个，用户在插件里根本调不到引擎/壁纸/回收策略。
+// 单一来源 = shared/settings-schema.js，两端都必须覆盖全部 key。
+const schema = read('../shared/settings-schema.js')
+const schemaKeys = [...schema.matchAll(/key: '([^']+)'/g)].map((m) => m[1])
+assert.ok(schemaKeys.length >= 11, `设置项元数据过少（${schemaKeys.length}）`)
+for (const f of ['../frontend/src/components/SettingsPage.vue', '../extension/src/options/App.vue']) {
+  const src = read(f)
+  const missing = schemaKeys.filter((k) => !src.includes(`'${k}'`))
+  assert.equal(missing.length, 0, `${f} 缺少设置项：${missing.join(', ')}`)
+}
+ok(`设置项一致性：两端均覆盖 schema 全部 ${schemaKeys.length} 项`)
+
+// 容器入口必须受 dockerAvailable 约束（不可用时隐藏按钮，而不是点了报空）
+for (const f of ['../frontend/src/App.vue', '../extension/src/newtab/App.vue']) {
+  const src = read(f)
+  assert.ok(src.includes('dockerAvailable'), `${f} 缺少 dockerAvailable 门控`)
+  assert.ok(/v-if="[^"]*dockerAvailable/.test(src), `${f} 的容器按钮未按可用性隐藏`)
+  assert.ok(/v-if="[^"]*dockItems/.test(src), `${f} 的 Dock 未按可用性隐藏`)
+  assert.ok(!/showDocker = true"\s*>/.test(src), `${f} 容器按钮不应无条件显示`)
+}
+ok('容器门控：按钮 / Dock / 面板均按 dockerAvailable 隐藏')
+
+console.log(`\n前端守卫（格式化 + 主题 + Vue 导入 + 结构 + 下线残留 + UI 升级 + 设置一致性）：${passed} 项通过`)

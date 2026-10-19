@@ -32,8 +32,11 @@ type sysSample struct {
 		Running int `json:"running"`
 		Total   int `json:"total"`
 	} `json:"containers"`
-	SampledAt string `json:"sampledAt"`
-	OK        bool   `json:"ok"`
+	// DockerAvailable=false 时前端应隐藏"容器"按钮与底部 Dock（而不是点了报空）
+	DockerAvailable bool   `json:"dockerAvailable"`
+	DockerReason    string `json:"dockerReason,omitempty"`
+	SampledAt       string `json:"sampledAt"`
+	OK              bool   `json:"ok"`
 }
 
 var (
@@ -98,9 +101,14 @@ func collectSystem(sock string) {
 		s.UptimeSec = int64(up.Seconds())
 	}
 
-	// 容器数：复用既有 Docker 探测（sock 不可用时静默为 0，不影响其他指标）
+	// 容器数：复用既有 Docker 探测；不可用时明确标记，前端据此隐藏容器相关入口
 	if sock != "" {
-		if cs, err := listContainers(sock); err == nil {
+		cs, err := listContainers(sock)
+		if err != nil {
+			s.DockerAvailable = false
+			s.DockerReason = err.Error()
+		} else {
+			s.DockerAvailable = true
 			s.Containers.Total = len(cs)
 			for _, c := range cs {
 				if c.State == "running" {
@@ -108,6 +116,9 @@ func collectSystem(sock string) {
 				}
 			}
 		}
+	} else {
+		s.DockerAvailable = false
+		s.DockerReason = "未配置 Docker socket"
 	}
 
 	// 非 Linux（无 /proc）或全部指标读不到时显式标记失败：

@@ -1,12 +1,12 @@
 <script setup>
 // 扩展设置页：方式一「NAS 账号授权登录」（推荐）/ 方式二「配对码」；设备直连地址管理。
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import {
   pair, unpair, syncNow, getConfig, isConfigured,
   accountAuth, probeDevice, resolveDevice, recheckDevice,
   ensureOriginPermission, ensureDevicePermissions, hostOf, healthAt,
   describeSyncResult, conflictCount, listConflicts, resolveConflict, clearConflicts, mergeItem,
-  loadMemorials, saveMemorials, getSetting, setSetting,
+  loadMemorials, saveMemorials, getSetting, setSetting, loadGroups,
 } from '../shared/sync.js'
 
 const gwInput = ref('')        // 方式一：NAS 网页地址
@@ -33,6 +33,26 @@ const weatherEnabled = ref(false)
 const weatherCity = ref('北京')
 const autoIcons = ref(true)
 const dockEnabled = ref(true)
+// 以下设置此前只有 NAS 端有，插件里调不到（2026-10-19 补齐，元数据见 shared/settings-schema.js）
+const groups = ref([])   // 启动默认分类要用
+const engines = {
+  bing: { name: '必应', url: 'https://www.bing.com/search?q=%s' },
+  baidu: { name: '百度', url: 'https://www.baidu.com/s?wd=%s' },
+  google: { name: '谷歌', url: 'https://www.google.com/search?q=%s' },
+}
+const allEngines = computed(() => {
+  const out = { ...engines }
+  for (const e of engines_custom.value) out[e.id] = { name: e.name, url: e.url }
+  return out
+})
+const wallpaper = ref(null)
+const wallpaperUrl = ref('')
+const startupGroup = ref('__all__')
+const engines_custom = ref([])
+const engine = ref('baidu')
+const retainDays = ref(90)
+const autoPrune = ref(false)
+const pruneHour = ref(4)
 const netMode = ref('auto')
 
 function say(text, ok = false) {
@@ -67,6 +87,24 @@ async function load() {
   weatherCity.value = await getSetting('weather.city', '北京')
   autoIcons.value = (await getSetting('icons.auto', '1')) === '1'
   dockEnabled.value = (await getSetting('dock.enabled', '1')) !== '0'
+  groups.value = await loadGroups()
+  // 补齐项：默认值统一取自 shared/settings-schema.js，两端一致
+  startupGroup.value = await getSetting('ui.startupGroup', '__all__')
+  engine.value = await getSetting('search.engine', 'baidu')
+  retainDays.value = Number(await getSetting('oplog.retainDays', '90')) || 90
+  autoPrune.value = (await getSetting('oplog.autoPrune', '0')) === '1'
+  pruneHour.value = Number(await getSetting('oplog.pruneHour', '4')) || 0
+  try {
+    const raw = await getSetting('wallpaper', '')
+    const w = raw ? JSON.parse(raw) : null
+    wallpaper.value = w
+    wallpaperUrl.value = w && w.type === 'url' ? w.value : ''
+  } catch { wallpaper.value = null }
+  try {
+    const raw = await getSetting('search.engines', '[]')
+    const list = raw ? JSON.parse(raw) : []
+    engines.value = Array.isArray(list) ? list : []
+  } catch { engines.value = [] }
   netMode.value = await getSetting('net.mode', 'auto')
   // NAS 服务版本（/api/health 公开接口）：直连优先，网关兜底（需带 fnOS 会话 cookie）
   nasVersion.value = ''
@@ -324,6 +362,53 @@ async function saveWeather() {
   await setSetting('weather.city', weatherCity.value || '北京')
   say('天气组件设置已保存', true)
 }
+// ---- 外观：壁纸 / 启动默认分类 ----
+async function saveWallpaperPreset(e) {
+  const v = (e && e.target && e.target.value) || ''
+  await setSetting('wallpaper', v ? JSON.stringify({ type: 'preset', value: v }) : '')
+  say(v ? '壁纸已更新' : '壁纸已恢复默认', true)
+}
+async function saveWallpaperUrl() {
+  const u = wallpaperUrl.value.trim()
+  await setSetting('wallpaper', u ? JSON.stringify({ type: 'url', value: u }) : '')
+  say(u ? '自定义壁纸已更新' : '已清除自定义壁纸', true)
+}
+async function saveStartupGroup() {
+  await setSetting('ui.startupGroup', startupGroup.value || '__all__')
+  const g = startupGroup.value === '__all__' ? '全部' : (groups.value.find((x) => x.id === startupGroup.value)?.name || '全部分类')
+  say('打开时默认显示「' + g + '」', true)
+}
+
+// ---- 搜索：默认引擎 + 自定义引擎列表 ----
+async function saveEngine() {
+  await setSetting('search.engine', engine.value)
+  say('默认搜索引擎已更新', true)
+}
+async function addEngine() {
+  const name = (window.prompt('搜索引擎名称', '自定义') || '').trim()
+  if (!name) return
+  const url = (window.prompt('搜索地址（用 %s 代表关键词）', 'https://www.example.com/search?q=%s') || '').trim()
+  if (!url || !url.includes('%s')) { say('地址必须包含 %s', false); return }
+  engines_custom.value.push({ id: 'c' + Date.now().toString(36), name, url })
+  await saveEngines()
+}
+async function removeEngine(idx) {
+  engines_custom.value.splice(idx, 1)
+  await saveEngines()
+}
+async function saveEngines() {
+  await setSetting('search.engines', JSON.stringify(engines_custom.value))
+  say('搜索引擎列表已保存', true)
+}
+
+// ---- 存储与同步：变更历史回收策略（与 NAS 端同一套 settings）----
+async function savePrunePolicy() {
+  await setSetting('oplog.retainDays', String(Math.max(7, retainDays.value | 0)))
+  await setSetting('oplog.autoPrune', autoPrune.value ? '1' : '0')
+  await setSetting('oplog.pruneHour', String(pruneHour.value | 0))
+  say('回收策略已保存', true)
+}
+
 async function saveDockEnabled() {
   await setSetting('dock.enabled', dockEnabled.value ? '1' : '0')
   say(dockEnabled.value ? '已显示底部容器 Dock' : '已隐藏底部容器 Dock', true)
@@ -425,6 +510,93 @@ onMounted(load)
           <option value="lan">内网优先</option>
           <option value="wan">外网优先</option>
         </select>
+      </div>
+    </section>
+
+<!-- 外观：壁纸 + 启动默认分类（与 NAS 端同一套 settings，跨端同步） -->
+    <section v-if="paired" class="card">
+      <div class="sec-title">外观</div>
+      <div class="row">
+        <div class="row-info"><div class="row-name">壁纸</div>
+          <div class="dim">预设渐变或自定义图片地址；与 NAS 网页端共用同一份设置，改一处两端都生效</div></div>
+        <select class="sp-select" :value="wallpaper && wallpaper.type === 'preset' ? wallpaper.value : ''" @change="saveWallpaperPreset">
+          <option value="">默认</option>
+          <option value="sky">晨空</option>
+          <option value="dawn">晨曦</option>
+          <option value="mint">薄荷</option>
+          <option value="violet">紫罗兰</option>
+          <option value="sakura">樱粉</option>
+          <option value="midnight">午夜</option>
+        </select>
+      </div>
+      <div class="row">
+        <div class="row-info"><div class="row-name">自定义壁纸地址</div>
+          <div class="dim">填写图片 URL 覆盖预设；留空并保存即恢复预设</div></div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <input v-model="wallpaperUrl" class="sp-input" type="text" placeholder="https://…/wallpaper.jpg" />
+          <button class="btn" @click="saveWallpaperUrl">保存</button>
+        </div>
+      </div>
+      <div class="row">
+        <div class="row-info"><div class="row-name">启动默认分类</div>
+          <div class="dim">打开新标签页时默认停在哪个分类</div></div>
+        <select v-model="startupGroup" class="sp-select" @change="saveStartupGroup">
+          <option value="__all__">全部</option>
+          <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.icon || '📁' }} {{ g.name }}</option>
+        </select>
+      </div>
+    </section>
+
+    <!-- 搜索：默认引擎 + 自定义引擎列表 -->
+    <section v-if="paired" class="card">
+      <div class="sec-title">搜索</div>
+      <div class="row">
+        <div class="row-info"><div class="row-name">默认搜索引擎</div>
+          <div class="dim">搜索框左侧默认选中的引擎</div></div>
+        <select v-model="engine" class="sp-select" @change="saveEngine">
+          <option v-for="e in allEngines" :key="e.id" :value="e.id">{{ e.name }}</option>
+        </select>
+      </div>
+      <div class="row">
+        <div class="row-info"><div class="row-name">自定义搜索引擎</div>
+          <div class="dim">地址里的 %s 会被替换成关键词；与 NAS 端共用列表</div></div>
+        <button class="btn" @click="addEngine">添加</button>
+      </div>
+      <div v-if="engines_custom.length" class="row" style="flex-direction:column;align-items:stretch;gap:6px">
+        <div v-for="(e, i) in engines_custom" :key="e.id" class="dev-row" style="justify-content:space-between">
+          <span class="dev-name">{{ e.name }}<span class="dev-meta"> {{ e.url }}</span></span>
+          <button class="mini-btn" @click="removeEngine(i)">删除</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 存储与同步：变更历史回收策略（与 NAS 端同一套 settings） -->
+    <section v-if="paired" class="card">
+      <div class="sec-title">存储与同步</div>
+      <div class="row">
+        <div class="row-info"><div class="row-name">变更历史保留天数</div>
+          <div class="dim">下限 7 天；只清理所有活跃设备都已同步过的部分</div></div>
+        <input v-model.number="retainDays" class="sp-input num" type="number" min="7" max="3650" style="width:96px" />
+      </div>
+      <div class="row">
+        <div class="row-info"><div class="row-name">每日定时自动清理</div>
+          <div class="dim">不可撤销，默认关闭；开启后按下面时刻清理过期历史</div></div>
+        <label class="switch">
+          <input type="checkbox" v-model="autoPrune" @change="savePrunePolicy" />
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="row">
+        <div class="row-info"><div class="row-name">自动清理时刻</div>
+          <div class="dim">NAS 端按此时钟执行</div></div>
+        <select v-model.number="pruneHour" class="sp-select" :disabled="!autoPrune" @change="savePrunePolicy">
+          <option v-for="h in 24" :key="h" :value="h - 1">{{ String(h - 1).padStart(2, '0') }}:00</option>
+        </select>
+      </div>
+      <div class="row">
+        <div class="row-name" style="font-size:12px">⚠️ 自动清理默认关闭。开启后每天 {{ String(pruneHour).padStart(2, '0') }}:00
+          清理超过 {{ Math.max(7, retainDays | 0) }} 天的历史，不可撤销。</div>
+        <button class="btn" @click="savePrunePolicy">保存</button>
       </div>
     </section>
 

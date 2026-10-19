@@ -181,11 +181,23 @@ const visibleItems = computed(() => {
   if (activeGroup.value === '__all__') return items.value
   return items.value.filter((i) => i.group_id === activeGroup.value)
 })
+// Docker 可用性：容器按钮 / Dock / 容器面板在不可用时**整体隐藏**，
+// 而不是让用户点了看到空面板。数据来自系统状态接口（30s 已在轮询，不额外发请求）。
+const dockerAvailable = ref(false)
+async function probeDocker() {
+  try {
+    const r = await api.containers()
+    dockerAvailable.value = !!(r && r.available)
+  } catch {
+    dockerAvailable.value = false
+  }
+}
+
 // 底部容器 Dock：把容器条目提到页面底部，一键直达（对应"容器速览"）
 // 只取容器类型，最多 12 个，超出按 pos 排序取前；不显示没有地址的容器（点了也没反应）
 const dockEnabled = ref(true)
 const dockItems = computed(() => {
-  if (!dockEnabled.value || readOnly.value) return []
+  if (!dockEnabled.value || !dockerAvailable.value || readOnly.value) return []
   return items.value
     .filter((i) => i.type === 'container' && i.url)
     .sort((a, b) => (a.pos || 0) - (b.pos || 0))
@@ -397,6 +409,7 @@ onMounted(async () => {
     auth.value = getAuth()
     api.health().then((h) => { if (h && h.version) appVersion.value = h.version }).catch(() => {})
     await Promise.all([loadItems(), loadSettings()])
+    probeDocker()
     // 实时通道：必须在 ensureAuth 之后启动（wsUrl 需要设备令牌）。
     // ⚠️ 早期版本漏了这行调用 → Web 端 WS 从未连接，服务端广播永远送不到。
     wsConnect()
@@ -445,7 +458,7 @@ onBeforeUnmount(() => {
         <div class="top-actions">
           <button v-if="!readOnly" class="ghost-btn" :disabled="syncing" @click="doSync"
                   :title="syncing ? '同步中' : '从 NAS 拉取最新数据'">{{ syncing ? '同步中…' : '同步' }}</button>
-          <button v-if="!readOnly" class="ghost-btn" @click="showDocker = true" title="管理 Docker 容器">容器</button>
+          <button v-if="!readOnly && dockerAvailable" class="ghost-btn" @click="showDocker = true" title="管理 Docker 容器">容器</button>
           <button v-if="!readOnly" class="ghost-btn" @click="showSettings = true" title="设置">设置</button>
           <span v-else class="ro-badge">只读分享</span>
         </div>
@@ -570,7 +583,7 @@ onBeforeUnmount(() => {
       @close="editing = null"
       @saved="onSaved"
     />
-    <DockerPanel v-if="showDocker" @close="showDocker = false" @changed="onDockerChanged" />
+    <DockerPanel v-if="showDocker && dockerAvailable" @close="showDocker = false" @changed="onDockerChanged" />
     <SettingsPage
       v-if="showSettings"
       @close="showSettings = false"

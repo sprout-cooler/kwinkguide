@@ -680,6 +680,16 @@ export async function loadHot() {
   }
 }
 
+// dockerStatus 探测 Docker 是否可用（不可用时前端隐藏容器按钮与底部 Dock）
+export async function dockerStatus() {
+  try {
+    const r = await req('/api/containers')
+    return { available: !!(r && r.available), reason: (r && r.reason) || '' }
+  } catch (e) {
+    return { available: false, reason: (e && e.message) || String(e) }
+  }
+}
+
 // 系统监控（2.4）：只读服务端 30s 后台采样缓存；失败静默返回 null（组件显示"暂时读不到"）
 export async function loadSystem() {
   const key = 'system'
