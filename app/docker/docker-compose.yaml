@@ -9,7 +9,7 @@ services:
     # ⚠️ image 标签带版本号：build.sh 每次构建把 manifest 版本烧入此处。
     # 升级 fpk 后新标签本地不存在 → 任何 compose up 都会强制重新构建镜像，
     # 杜绝"升级后仍跑旧镜像"（0.5.x 授权修复不生效的根因）。
-    image: kwinkguide:0.5.42
+    image: kwinkguide:0.5.43
     build:
       context: ..
       dockerfile: docker/Dockerfile

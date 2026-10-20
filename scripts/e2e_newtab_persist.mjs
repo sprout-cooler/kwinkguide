@@ -540,8 +540,27 @@ try {
   if (!/dock-pos-bottom/.test(lookExt.classes)) { console.error('❌ 默认位置 class 缺失：' + lookExt.classes); process.exit(1) }
   if (lookExt.gap !== '12px') { console.error('❌ 默认间隙应为 12px：' + lookExt.gap); process.exit(1) }
   if (lookExt.radius !== '16px') { console.error('❌ 默认圆角应为 16px：' + lookExt.radius); process.exit(1) }
-  if (lookExt.nums !== 4 || lookExt.sels !== 2) { console.error('❌ 外观控件数量不对：' + JSON.stringify(lookExt)); process.exit(1) }
-  ok(`插件端 Dock 外观默认值生效：间隙 ${lookExt.gap}、圆角 ${lookExt.radius}、背景 ${lookExt.bg}，4 数值 + 2 下拉控件`)
+  if (lookExt.nums !== 4 || lookExt.sels !== 3) { console.error('❌ 外观控件数量不对（4 数值 + 3 下拉）：' + JSON.stringify(lookExt)); process.exit(1) }
+  // 条目按钮不得带浏览器默认边框/背景（插件端曾因缺全局 button reset 而出现灰框）
+  const extBtn = await page.evaluate(() => {
+    const it = document.querySelector('.dock-item')
+    const ic = document.querySelector('.dock-icon')
+    const c = it ? getComputedStyle(it) : null
+    const icc = ic ? getComputedStyle(ic) : null
+    return { itemBorder: c ? c.borderTopWidth + ' ' + c.borderTopStyle : null,
+             itemBg: c ? c.backgroundColor : null,
+             iconBorder: icc ? icc.borderTopWidth + ' ' + icc.borderTopStyle : null }
+  })
+  if (!/^0px none/.test(extBtn.itemBorder)) {
+    console.error('❌ 插件端 Dock 条目按钮带浏览器默认边框：' + JSON.stringify(extBtn)); process.exit(1)
+  }
+  if (extBtn.itemBg !== 'rgba(0, 0, 0, 0)') {
+    console.error('❌ 插件端 Dock 条目按钮带背景：' + JSON.stringify(extBtn)); process.exit(1)
+  }
+  if (!/^0px none/.test(extBtn.iconBorder)) {
+    console.error('❌ 插件端 Dock 图标默认应无描边：' + JSON.stringify(extBtn)); process.exit(1)
+  }
+  ok(`插件端 Dock 外观默认值生效：间隙 ${lookExt.gap}、圆角 ${lookExt.radius}、背景 ${lookExt.bg}，4 数值 + 3 下拉控件；条目按钮与图标均无浏览器默认边框`)
 
   // 改间隙 → 即时生效（插件端无需 NAS 往返也能立刻看到）
   await page.evaluate(() => {

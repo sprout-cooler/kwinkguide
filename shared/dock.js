@@ -68,6 +68,35 @@ export const DOCK_OFFSET_DEFAULT = 16
 export const DOCK_OFFSET_MIN = 0
 export const DOCK_OFFSET_MAX = 200
 
+// ── 图标外观（2026-10-20）─────────────────────────────────────
+// 起因：插件端 Dock 图标外面套了一圈灰边框（用户实机截图），
+// 根因是**插件端没有 NAS 端那份全局 button reset**，
+// `<button class="dock-item">` 带着浏览器默认 border/background。
+// 处理分两步：
+//   ① shared/dock.css 里显式重置 button 样式 → 两端观感一致（这是"修 bug"）；
+//   ② 再把「图标是否要描边」做成可配置项（这是"给用户的选择"）。
+//
+// 图标描边档位：
+//   none   = 不描边（与 NAS 端一致，图标直接铺满）
+//   soft   = 极淡描边（1px 主题分隔色，弱边界）
+//   solid  = 明显描边（1px 主题边框色 + 轻微阴影）
+
+/** 图标描边档位枚举。 */
+export const DOCK_ICON_STYLES = ['none', 'soft', 'solid']
+export const DOCK_ICON_STYLE_DEFAULT = 'none'
+
+/** 解析 dock.iconStyle（非枚举值回落默认）。 */
+export function parseDockIconStyle(raw) {
+  const v = String(raw || '').trim().toLowerCase()
+  return DOCK_ICON_STYLES.includes(v) ? v : DOCK_ICON_STYLE_DEFAULT
+}
+
+/** 图标描边档位的中文标签（两端共用文案）。 */
+export function dockIconStyleLabel(style) {
+  const map = { none: '无描边', soft: '淡描边', solid: '实描边' }
+  return map[style] || map[DOCK_ICON_STYLE_DEFAULT]
+}
+
 /**
  * 通用整数解析 + 区间夹取。非法/越界一律回落默认值，
  * 绝不让一个手改坏的设置把 Dock 撑爆或消失。
@@ -122,6 +151,7 @@ export function parseDockAppearance(o = {}) {
     position: parseDockPosition(o.position),
     align: parseDockAlign(o.align),
     offset: parseDockOffset(o.offset),
+    iconStyle: parseDockIconStyle(o.iconStyle),
   }
 }
 
@@ -140,8 +170,9 @@ export function dockAppearance(a = {}) {
   return {
     position: pos,
     align: p.align,
+    iconStyle: p.iconStyle,
     vertical,
-    classes: ['dock-pos-' + pos, 'dock-align-' + p.align],
+    classes: ['dock-pos-' + pos, 'dock-align-' + p.align, 'dock-icon-' + p.iconStyle],
     style: {
       '--dock-gap': p.gap + 'px',
       '--dock-radius': p.radius + 'px',

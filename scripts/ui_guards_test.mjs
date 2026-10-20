@@ -6,7 +6,12 @@
 //    保留的每一项都是**代码层面的硬约束**，构建通过并不代表它们成立（见各守卫注释）。
 
 import assert from 'node:assert'
+import fs from 'node:fs'
+import path from 'node:path'
 import { fmtPercent, barWidth } from '../frontend/src/format.js'
+
+// 项目根目录（本脚本位于 scripts/ 下，根目录是它的上一级）
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 let passed = 0
 const ok = (m) => { console.log('✅ ' + m); passed++ }
@@ -584,5 +589,46 @@ for (const f of ['../frontend/src/main.js', '../extension/src/newtab/main.js']) 
   assert.ok(read(f).includes('shared/dock.css'), `${f} 必须 import shared/dock.css`)
 }
 ok('Dock 外观参数：样式与解析同源、无写死值、四个位置齐备、透明度不依赖 color-mix')
+
+// ---- Dock 条目按钮基线守卫（2026-10-20 真实故障）----
+// 现象：插件端 Dock 每个图标外面套了一圈**灰边框 + 白底**（用户实机截图），
+//       NAS 端没有 —— 两端观感不一致。
+// 根因：NAS 端 style.css 有全局 `button { border: none; background: none }`，
+//       **插件端没有这份全局 reset**；shared/controls.css 的按钮基线重置
+//       只在 `.kg-controls` 作用域内，而 Dock 条目按钮**不在**里面
+//       → 插件端 <button class="dock-item"> 带着浏览器默认 border/background。
+// 修法：shared/dock.css 的 .dock-item 显式重置 button 样式（两端同源生效）。
+// 守卫：dock-item 必须自带 border/background 重置；且两端产物必须一致。
+{
+  // 取 .dock-item 的**基础块**（行首就是 `.dock-item {`）。
+  // 注意不能取"第一条匹配"——文件里前面还有 `.dock-pos-right .dock-item`（纵向块）。
+  const baseBlock = dockCss.match(/^\.dock-item\s*\{([\s\S]*?)\n\}/m)
+  assert.ok(baseBlock, 'shared/dock.css 缺少 .dock-item 基础规则')
+  const dockItemRule = baseBlock[1]
+  for (const decl of ['border: none', 'background: none', 'color: inherit', 'font: inherit', 'cursor: pointer']) {
+    assert.ok(dockItemRule.includes(decl),
+      `shared/dock.css 的 .dock-item 必须显式重置 button 样式（缺 ${decl}）——` +
+      `插件端没有全局 button reset，不重置就会带浏览器默认边框`)
+  }
+  // 两端产物一致性：构建产物里的 .dock-item 规则必须逐字节相同
+  const webCssFiles = fs.readdirSync(path.join(rootDir, 'app/www/assets')).filter((f) => f.endsWith('.css'))
+  const extCssFiles = fs.readdirSync(path.join(rootDir, 'extension/dist-chrome/assets')).filter((f) => f.endsWith('.css'))
+  assert.ok(webCssFiles.length > 0, '未找到 NAS 端构建产物 CSS')
+  assert.ok(extCssFiles.length > 0, '未找到插件端构建产物 CSS')
+  const pickRule = (dir, files) => {
+    for (const f of files) {
+      const css = fs.readFileSync(path.join(dir, f), 'utf8')
+      const m = css.match(/\.dock-item\{display:flex[^}]*\}/)
+      if (m) return m[0]
+    }
+    return ''
+  }
+  const webRule = pickRule(path.join(rootDir, 'app/www/assets'), webCssFiles)
+  const extRule = pickRule(path.join(rootDir, 'extension/dist-chrome/assets'), extCssFiles)
+  assert.ok(webRule && extRule, '两端产物都应含 .dock-item 规则')
+  assert.equal(extRule, webRule,
+    `两端 .dock-item 规则不一致（观感会分叉）\n   NAS: ${webRule}\n   插件: ${extRule}`)
+  ok('Dock 条目按钮：基线重置齐全（插件端无全局 reset 时的兜底），两端产物规则逐字节一致')
+}
 
 console.log(`\n前端守卫（格式化 + 主题 + Vue 导入 + 结构 + 下线残留 + UI 升级 + 设置一致性 + 模板绑定 + 重复声明 + 职责边界 + 控件同源 + 壁纸预设 + Dock 同源 + Dock 添加现有导航）：${passed} 项通过`)

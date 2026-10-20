@@ -56,6 +56,8 @@ export const SETTINGS_SCHEMA = [
         desc: '沿主轴方向对齐：居中 / 靠前 / 靠后' },
       { key: 'dock.offset', label: 'Dock 边距偏移', type: 'int', default: '16',
         desc: '距离视口边缘的距离（px），0–200' },
+      { key: 'dock.iconStyle', label: 'Dock 图标描边', type: 'dockiconstyle', default: 'none',
+        desc: '无描边（与 NAS 端一致）/ 淡描边 / 实描边' },
       { key: 'net.mode', label: '地址模式', type: 'netmode', default: 'auto',
         desc: '自动判断内外网，或强制内网 / 强制外网' },
     ],

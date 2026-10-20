@@ -20,6 +20,7 @@ import {
   DOCK_OPACITY_DEFAULT, DOCK_OPACITY_MIN, DOCK_OPACITY_MAX,
   DOCK_OFFSET_DEFAULT, DOCK_OFFSET_MIN, DOCK_OFFSET_MAX,
   DOCK_POSITIONS, DOCK_ALIGNS,
+  parseDockIconStyle, dockIconStyleLabel, DOCK_ICON_STYLES,
 } from '../../../shared/dock.js'
 
 const items = ref([])
@@ -129,6 +130,7 @@ async function loadSettings() {
   dockPositionRaw.value = await getSetting('dock.position', '')
   dockAlignRaw.value = await getSetting('dock.align', '')
   dockOffsetRaw.value = await getSetting('dock.offset', '')
+  dockIconStyleRaw.value = await getSetting('dock.iconStyle', '')
   // 默认引擎与自定义引擎都跟 NAS 端共用同一份 settings（两端一致，改一处生效）
   try {
     const raw = await getSetting('search.engines', '[]')
@@ -190,6 +192,7 @@ const dockOpacityRaw = ref('')
 const dockPositionRaw = ref('')
 const dockAlignRaw = ref('')
 const dockOffsetRaw = ref('')
+const dockIconStyleRaw = ref('')
 const dockItems = computed(() => computeDockItems({
   items: items.value,
   enabled: dockEnabled.value,
@@ -201,6 +204,7 @@ const dockItems = computed(() => computeDockItems({
 const dockLook = computed(() => parseDockAppearance({
   gap: dockGapRaw.value, radius: dockRadiusRaw.value, opacity: dockOpacityRaw.value,
   position: dockPositionRaw.value, align: dockAlignRaw.value, offset: dockOffsetRaw.value,
+  iconStyle: dockIconStyleRaw.value,
 }))
 const dockAppearanceState = computed(() => dockAppearance(dockLook.value))
 
@@ -247,6 +251,7 @@ const dockLookRefs = {
   'dock.position': dockPositionRaw,
   'dock.align': dockAlignRaw,
   'dock.offset': dockOffsetRaw,
+  'dock.iconStyle': dockIconStyleRaw,
 }
 
 async function persistDockLook(key, nextValue, okMsg) {
@@ -935,6 +940,19 @@ onBeforeUnmount(() => clearInterval(clockTimer))
           </select>
         </div>
 
+        <div class="row">
+          <div class="row-info">
+            <div class="row-name">图标描边</div>
+            <div class="row-desc">默认无描边（图标直接铺满）；也可加淡描边或实描边</div>
+          </div>
+          <select
+            class="sp-select dock-sel-input"
+            :value="dockLook.iconStyle"
+            @change="persistDockLook('dock.iconStyle', $event.target.value, 'Dock 图标描边已更新')"
+          >
+            <option v-for="st in DOCK_ICON_STYLES" :key="st" :value="st">{{ dockIconStyleLabel(st) }}</option>
+          </select>
+        </div>
         <div class="row">
           <div class="row-info">
             <div class="row-name">边距偏移</div>

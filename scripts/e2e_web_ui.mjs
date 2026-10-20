@@ -475,13 +475,65 @@ try {
   })
   if (!lookUi) { console.error('❌ 管理浮层未打开'); process.exit(1) }
   if (lookUi.nums.length !== 4) { console.error('❌ 数值控件应有 4 个（间隙/圆角/透明度/偏移）：' + JSON.stringify(lookUi)); process.exit(1) }
-  if (lookUi.sels.length !== 2) { console.error('❌ 下拉应有 2 个（位置/对齐）'); process.exit(1) }
+  if (lookUi.sels.length !== 3) { console.error('❌ 下拉应有 3 个（位置/对齐/图标描边）：' + JSON.stringify(lookUi)); process.exit(1) }
   // 取值范围限制必须落到 DOM 上
   const gapInput = lookUi.nums[0]
   if (gapInput.min !== '0' || gapInput.max !== '32') { console.error('❌ 间隙取值范围不对：' + JSON.stringify(gapInput)); process.exit(1) }
   if (lookUi.sels[0].join(',') !== 'bottom,top,left,right') { console.error('❌ 位置枚举不对：' + lookUi.sels[0]); process.exit(1) }
   if (lookUi.sels[1].join(',') !== 'center,start,end') { console.error('❌ 对齐枚举不对：' + lookUi.sels[1]); process.exit(1) }
-  ok('Dock 外观设置区：4 个数值控件（带 min/max 限制）+ 位置/对齐两个下拉（枚举完整）')
+  if (lookUi.sels[2].join(',') !== 'none,soft,solid') { console.error('❌ 图标描边枚举不对：' + lookUi.sels[2]); process.exit(1) }
+  ok('Dock 外观设置区：4 个数值控件（带 min/max 限制）+ 位置/对齐/图标描边三个下拉（枚举完整）')
+
+  // 图标描边：三个档位的下拉 + 默认无描边（两端一致的基线）
+  const iconStyleUi = await page.evaluate(() => {
+    const sels = [...document.querySelectorAll('.dock-sel-input')]
+    const styleSel = sels.find((s) => [...s.options].some((o) => o.value === 'soft'))
+    const icon = document.querySelector('.dock-icon')
+    const item = document.querySelector('.dock-item')
+    const ic = icon ? getComputedStyle(icon) : null
+    const it = item ? getComputedStyle(item) : null
+    return {
+      hasStyleSel: !!styleSel,
+      options: styleSel ? [...styleSel.options].map((o) => o.value) : [],
+      value: styleSel ? styleSel.value : null,
+      iconBorder: ic ? ic.borderTopWidth + ' ' + ic.borderTopStyle : null,
+      iconShadow: ic ? ic.boxShadow : null,
+      // 条目按钮本身不能带浏览器默认边框/背景（插件端曾因缺全局 reset 而出现灰框）
+      itemBorder: it ? it.borderTopWidth + ' ' + it.borderTopStyle : null,
+      itemBg: it ? it.backgroundColor : null,
+    }
+  })
+  if (!iconStyleUi.hasStyleSel) { console.error('❌ 缺「图标描边」下拉：' + JSON.stringify(iconStyleUi)); process.exit(1) }
+  if (iconStyleUi.options.join(',') !== 'none,soft,solid') {
+    console.error('❌ 图标描边枚举不对：' + JSON.stringify(iconStyleUi.options)); process.exit(1)
+  }
+  // 默认「无描边」→ 图标容器无边框无阴影
+  if (!/^0px none/.test(iconStyleUi.iconBorder)) {
+    console.error('❌ 默认图标应无描边：' + iconStyleUi.iconBorder); process.exit(1)
+  }
+  // 条目按钮不得带浏览器默认边框/背景（两端一致性的关键）
+  if (!/^0px none/.test(iconStyleUi.itemBorder)) {
+    console.error('❌ Dock 条目按钮带边框（应显式重置 button 样式）：' + iconStyleUi.itemBorder); process.exit(1)
+  }
+  if (iconStyleUi.itemBg !== 'rgba(0, 0, 0, 0)') {
+    console.error('❌ Dock 条目按钮带背景：' + iconStyleUi.itemBg); process.exit(1)
+  }
+  ok('Dock 图标描边：默认无描边、条目按钮无浏览器默认边框/背景（两端一致基线）')
+
+  // 切到「实描边」→ 图标容器应出现边框
+  await page.selectOption('.dock-dialog .dock-sel-input >> nth=2', 'solid')
+  await page.waitForTimeout(700)
+  const solidIcon = await page.evaluate(() => {
+    const ic = document.querySelector('.dock-icon')
+    const c = ic ? getComputedStyle(ic) : null
+    return { border: c ? c.borderTopWidth + ' ' + c.borderTopStyle : null, shadow: c ? c.boxShadow : null }
+  })
+  if (!/^1px solid/.test(solidIcon.border)) {
+    console.error('❌ 切「实描边」后图标应出现 1px 实线边框：' + JSON.stringify(solidIcon)); process.exit(1)
+  }
+  ok('Dock 图标描边可切换为「实描边」（1px 实线 + 轻微阴影）')
+  await page.selectOption('.dock-dialog .dock-sel-input >> nth=2', 'none')
+  await page.waitForTimeout(500)
 
   // 改间隙 → 立即生效（不需要刷新）
   await page.evaluate(() => {

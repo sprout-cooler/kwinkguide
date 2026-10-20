@@ -114,12 +114,24 @@
 }
 
 /* ── 条目 ─────────────────────────────────────────────────────── */
+/* ⚠️ 必须显式清掉 button 的浏览器默认样式（border/background/padding）：
+   NAS 端 style.css 有全局 `button { border: none; background: none }`，
+   插件端**没有**这个全局 reset（shared/controls.css 的基线重置只在
+   .kg-controls 作用域内，而 Dock 条目不在里面）→
+   插件端每个 Dock 按钮都带着浏览器默认的**灰边框 + 圆角 + 背景**，
+   表现为"图标外面套了一圈框"（2026-10-20 用户实机截图确认）。
+   这里显式重置，两端观感一致。 */
 .dock-item {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 2px;
   padding: var(--sp-1) var(--sp-2);
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
   border-radius: var(--radius-control);
   flex-shrink: 0;
   transition: transform .15s, background .15s;
@@ -141,6 +153,25 @@
 }
 .dock-icon img { width: 100%; height: 100%; object-fit: cover; }
 .dock-letter { font-size: 18px; font-weight: 700; color: var(--accent); }
+
+/* ── 图标描边档位（可配置，dock.iconStyle）───────────────────────
+   默认 none = 不描边（与 NAS 端一致，图标直接铺满在圆角框里）。
+   soft  = 极淡描边（主题分隔色），弱边界。
+   solid = 明显描边 + 轻微阴影。
+   描边画在 .dock-icon 上（图标容器），不是 .dock-item（条目按钮）——
+   后者是整条按钮的边框，会把文字也框进去。
+   ⚠️ 档位 class 挂在 **.dock-wrap** 上（与位置 class 同一处），
+      所以这里必须用**后代选择器**（.dock-wrap.dock-icon-solid .dock-icon），
+      写成 .dock-icon-solid 不会命中 —— 元素上没有这个类。 */
+.dock-wrap.dock-icon-none .dock-icon { border: 0; box-shadow: none; }
+.dock-wrap.dock-icon-soft .dock-icon {
+  border: 1px solid var(--divider);
+  box-shadow: none;
+}
+.dock-wrap.dock-icon-solid .dock-icon {
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 2px 6px var(--mask);
+}
 .dock-label {
   font-size: var(--fs-caption);
   color: var(--text-dim);

@@ -12,6 +12,7 @@ import {
   parseDockGap, parseDockRadius, parseDockOpacity, parseDockOffset,
   parseDockPosition, parseDockAlign, parseDockAppearance, dockAppearance,
   dockPositionLabel, dockAlignLabel,
+  parseDockIconStyle, dockIconStyleLabel, DOCK_ICON_STYLES,
   DOCK_MAX_DEFAULT, DOCK_MAX_LIMIT,
   DOCK_GAP_DEFAULT, DOCK_GAP_MIN, DOCK_GAP_MAX,
   DOCK_RADIUS_DEFAULT, DOCK_RADIUS_MIN, DOCK_RADIUS_MAX,
@@ -181,7 +182,7 @@ const ITEMS = [
   const a = dockAppearance({ gap: '20', radius: '4', opacity: '50', position: 'left', align: 'end', offset: '30' })
   eq(a.position, 'left', '位置解析')
   eq(a.vertical, true, '左侧/右侧应为纵向排列')
-  eq(a.classes, ['dock-pos-left', 'dock-align-end'], '位置/对齐 class 正确')
+  eq(a.classes, ['dock-pos-left', 'dock-align-end', 'dock-icon-none'], '位置/对齐/图标描边 class 正确')
   eq(a.style['--dock-gap'], '20px', '间隙变量带 px')
   eq(a.style['--dock-radius'], '4px', '圆角变量带 px')
   eq(a.style['--dock-opacity'], '0.5', '透明度转为 0–1 小数')
@@ -212,6 +213,33 @@ const ITEMS = [
   eq(dockAlignLabel('center'), '居中', '居中文案')
   eq(dockAlignLabel('start'), '靠前', '靠前文案')
   ok('位置 / 对齐文案共用且有兜底')
+}
+
+// ⑰ 图标描边档位（2026-10-20 新增）
+{
+  eq(parseDockIconStyle('none'), 'none', '合法档位 none')
+  eq(parseDockIconStyle('soft'), 'soft', '合法档位 soft')
+  eq(parseDockIconStyle('solid'), 'solid', '合法档位 solid')
+  eq(parseDockIconStyle('SOFT'), 'soft', '大小写不敏感')
+  eq(parseDockIconStyle('weird'), 'none', '未知档位回落默认（无描边）')
+  eq(parseDockIconStyle(''), 'none', '空值回落默认')
+  eq(dockIconStyleLabel('none'), '无描边', 'none 文案')
+  eq(dockIconStyleLabel('soft'), '淡描边', 'soft 文案')
+  eq(dockIconStyleLabel('solid'), '实描边', 'solid 文案')
+  eq(dockIconStyleLabel('???'), '无描边', '未知档位文案兜底')
+  ok('图标描边：只接受三个枚举值，未知值回落无描边，文案有兜底')
+}
+
+// ⑱ 图标描边档位要进外观计算（class + 整组解析）
+{
+  const a = dockAppearance({ iconStyle: 'solid' })
+  eq(a.iconStyle, 'solid', '解析结果透出')
+  if (!a.classes.includes('dock-icon-solid')) fail('class 应含 dock-icon-solid：' + JSON.stringify(a.classes))
+  const b = dockAppearance({})
+  if (!b.classes.includes('dock-icon-none')) fail('缺省应含 dock-icon-none：' + JSON.stringify(b.classes))
+  const p = parseDockAppearance({ iconStyle: 'nope' })
+  eq(p.iconStyle, 'none', '整组解析里非法值单独回落')
+  ok('图标描边档位进入外观计算（class 驱动）')
 }
 
 console.log(`\nDock 共享逻辑单测：${pass} 项全部通过`)
