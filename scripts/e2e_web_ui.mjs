@@ -364,6 +364,9 @@ try {
     return {
       mode: (m.querySelector('.dock-mode') || {}).innerText || '',
       chips: [...m.querySelectorAll('.dock-chip')].map((c) => c.querySelector('.dock-chip-name').textContent.trim()),
+      tagCount: m.querySelectorAll('.dock-chip .dock-chip-tag').length,
+      autoCount: m.querySelectorAll('.dock-chip.auto').length,
+      hasSearch: !!m.querySelector('.dock-search input[type="search"]'),
       hasMax: !!m.querySelector('.dock-max-input'),
       maxVal: (m.querySelector('.dock-max-input') || {}).value || '',
       hasReset: [...m.querySelectorAll('.btn')].some((b) => /恢复自动/.test(b.textContent)),
@@ -372,18 +375,59 @@ try {
   })
   if (!dlg) { console.error('❌ Dock 管理浮层未打开'); process.exit(1) }
   if (!/自动收录全部容器/.test(dlg.mode)) { console.error('❌ 默认模式标识不对：' + dlg.mode); process.exit(1) }
-  // 默认模式候选**只列容器**（与默认行为一致），链接不该出现
-  if (!dlg.chips.includes('Jellyfin') || dlg.chips.includes('GitHub')) {
-    console.error('❌ 默认模式候选应只含容器：' + JSON.stringify(dlg.chips)); process.exit(1)
+  // 候选必须**同时含容器与普通导航**（2026-10-20 新增「添加现有导航」）：
+  // 默认模式下的候选若只列容器，用户想加书签必须先乱挑一个容器解锁，看不到任何链接。
+  if (!dlg.chips.includes('Jellyfin')) { console.error('❌ 候选缺容器：' + JSON.stringify(dlg.chips)); process.exit(1) }
+  if (!dlg.chips.includes('GitHub')) { console.error('❌ 默认模式下应能直接看到普通导航项：' + JSON.stringify(dlg.chips)); process.exit(1) }
+  // 类型标签：容器/链接要能区分
+  if (!dlg.tagCount || dlg.tagCount !== dlg.chips.length) {
+    console.error('❌ 候选缺少类型标签：' + JSON.stringify(dlg)); process.exit(1)
   }
+  if (!dlg.hasSearch) { console.error('❌ 候选区缺检索框'); process.exit(1) }
   if (!dlg.hasMax) { console.error('❌ 缺数量上限输入：' + JSON.stringify(dlg)); process.exit(1) }
   if (!/恢复自动/.test(dlg.mode) && dlg.hasReset) { console.error('❌ 默认模式不该出现「恢复自动」'); process.exit(1) }
   if (dlg.isMask !== 'fixed') { console.error('❌ 遮罩必须是 fixed（悬浮不挤压页面）'); process.exit(1) }
-  ok(`Dock 管理面板：数量上限（默认 ${dlg.maxVal}）+ 遮罩 ${dlg.isMask}，默认候选只列容器（${dlg.chips.join('/')}）`)
+  ok(`Dock 管理面板：数量上限（默认 ${dlg.maxVal}）+ 遮罩 ${dlg.isMask} + 检索框，候选含容器与普通导航（${dlg.chips.length} 项，均带类型标签）`)
 
-  // 点候选加入 → 应写入 dock.items，且面板切到自定义模式
+  // 候选检索：按标题过滤
+  await page.fill('.dock-search input[type="search"]', 'git')
+  await page.waitForTimeout(300)
+  const searched = await page.evaluate(() => ({
+    chips: [...document.querySelectorAll('.dock-chip .dock-chip-name')].map((e) => e.textContent.trim()),
+    counter: (document.querySelector('.dock-search .dim') || {}).textContent || '',
+  }))
+  if (searched.chips.length !== 1 || searched.chips[0] !== 'GitHub') {
+    console.error('❌ 候选检索无效：' + JSON.stringify(searched)); process.exit(1)
+  }
+  ok('Dock 候选检索生效（git → 1 项，计数 ' + searched.counter.trim() + '）')
+
+  // 按地址检索
+  await page.fill('.dock-search input[type="search"]', 'v2ex.com')
+  await page.waitForTimeout(300)
+  const byUrl = await page.$$eval('.dock-chip .dock-chip-name', (els) => els.map((e) => e.textContent.trim()))
+  if (byUrl.length !== 1 || byUrl[0] !== 'V2EX') {
+    console.error('❌ 按地址检索无效：' + JSON.stringify(byUrl)); process.exit(1)
+  }
+  ok('Dock 候选支持按地址检索（v2ex.com → V2EX）')
+
+  // 无结果时要有明确空态，不能是空白面板
+  await page.fill('.dock-search input[type="search"]', 'zzz-not-exist')
+  await page.waitForTimeout(300)
+  const emptyState = await page.evaluate(() => {
+    const m = document.querySelector('.dock-dialog')
+    return (m ? m.innerText : '')
+  })
+  if (!/没有匹配/.test(emptyState)) { console.error('❌ 检索无结果时缺少空态提示'); process.exit(1) }
+  ok('Dock 检索无结果时给出空态提示')
+
+  await page.fill('.dock-search input[type="search"]', '')
+  await page.waitForTimeout(300)
+
+  // 从默认模式加入一个**普通导航**（GitHub）——这是本轮新增能力的核心场景。
+  // 期望：原本自动收录的两个容器**必须保留**，新条目追加到末尾。
+  // （若把 dock.items 直接写成 ["w1"]，Jellyfin/qBittorrent 会集体消失。）
   await page.evaluate(() => {
-    const c = [...document.querySelectorAll('.dock-chip')].find((x) => /Jellyfin/.test(x.textContent))
+    const c = [...document.querySelectorAll('.dock-chip')].find((x) => /GitHub/.test(x.textContent))
     if (c) c.click()
   })
   await page.waitForTimeout(600)
@@ -394,19 +438,49 @@ try {
     labels: [...document.querySelectorAll('.dock .dock-label')].map((e) => e.textContent.trim()),
   }))
   if (!/自定义/.test(afterAdd.mode)) { console.error('❌ 加入后未切到自定义模式'); process.exit(1) }
-  if (!afterAdd.rows.includes('Jellyfin')) { console.error('❌ 已选列表缺 Jellyfin：' + JSON.stringify(afterAdd.rows)); process.exit(1) }
-  if (!afterAdd.writes.some((w) => /dock\.items=\["w3"\]/.test(w))) {
-    console.error('❌ 未把挑选结果写回 dock.items：' + JSON.stringify(afterAdd.writes)); process.exit(1)
+  // 基底保留：两个原自动收录的容器都还在，且新加的 GitHub 也在
+  for (const want of ['Jellyfin', 'qBittorrent', 'GitHub']) {
+    if (!afterAdd.rows.includes(want)) {
+      console.error('❌ 已选列表缺 ' + want + '：' + JSON.stringify(afterAdd.rows)); process.exit(1)
+    }
   }
-  // 自定义模式下 Dock 只显示已选的那一个（+管理）
-  if (afterAdd.labels.filter((l) => l !== '管理').length !== 1) {
-    console.error('❌ 自定义模式应只显示已选条目：' + JSON.stringify(afterAdd.labels)); process.exit(1)
+  const write = afterAdd.writes.find((w) => /dock\.items/.test(w)) || ''
+  if (!/dock\.items=\["w3","w4","w1"\]/.test(write)) {
+    console.error('❌ dock.items 应为「原容器基底 + 新增条目」：' + write); process.exit(1)
   }
-  ok('Dock 自定义模式：加入条目后只显示已选项，且 dock.items 已写回 ' + afterAdd.writes.find((w) => /dock\.items/.test(w)))
+  const shownNow = afterAdd.labels.filter((l) => l !== '管理')
+  if (shownNow.length !== 3 || !shownNow.includes('GitHub') || !shownNow.includes('Jellyfin')) {
+    console.error('❌ Dock 应显示基底容器 + 新增项：' + JSON.stringify(afterAdd.labels)); process.exit(1)
+  }
+  ok('Dock「添加现有导航」：默认模式下加入普通导航，' + write + '（原自动收录的容器一个没丢）')
 
   // 面板截图（人工核对视觉）
   await page.screenshot({ path: 'releases/e2e-dock-manage.png' })
   ok('已产出 Dock 管理面板截图（releases/e2e-dock-manage.png）')
+
+  // 已添加边界：已选过的条目在候选区必须标 picked，且再点一次是**移除**而不是追加重复项
+  const dupCheck = await page.evaluate(() => {
+    const chip = [...document.querySelectorAll('.dock-chip')].find((x) => /GitHub/.test(x.textContent))
+    const wasPicked = chip ? chip.classList.contains('picked') : false
+    if (chip) chip.click()
+    return { wasPicked }
+  })
+  await page.waitForTimeout(600)
+  const afterUnpick = await page.evaluate(() => ({
+    rows: [...document.querySelectorAll('.dock-row .dock-row-name')].map((e) => e.textContent.trim()),
+    writes: (window.__dockWrites || []).map((w) => w.key + '=' + w.value),
+  }))
+  if (!dupCheck.wasPicked) { console.error('❌ 已添加的条目在候选区未标 picked'); process.exit(1) }
+  if (afterUnpick.rows.includes('GitHub')) {
+    console.error('❌ 再次点击应移除而非重复添加：' + JSON.stringify(afterUnpick.rows)); process.exit(1)
+  }
+  // 移除只影响该条目，两个容器基底必须还在
+  for (const keep of ['Jellyfin', 'qBittorrent']) {
+    if (!afterUnpick.rows.includes(keep)) {
+      console.error('❌ 移除一个条目不应影响其他：' + JSON.stringify(afterUnpick.rows)); process.exit(1)
+    }
+  }
+  ok('Dock 已添加/重复点击：标 picked，再点=移除且不影响其它条目')
 
   // 恢复自动 → 回到"全部容器"
   await page.evaluate(() => {

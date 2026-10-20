@@ -11,7 +11,8 @@ import Sidebar from './components/Sidebar.vue'
 import WidgetRow from './components/WidgetRow.vue'
 // Dock 逻辑与 NAS 端共用同一份（shared/dock.js）——顺序/上限/挑选规则不允许分叉
 import {
-  computeDockItems, parseDockIds, parseDockMax, dockCandidates, dockInitial,
+  computeDockItems, parseDockIds, parseDockMax, dockCandidates, searchDockCandidates,
+  dockAddFromBaseline, dockInitial, dockTypeLabel,
   DOCK_MAX_DEFAULT, DOCK_MAX_LIMIT,
 } from '../../../shared/dock.js'
 
@@ -169,11 +170,18 @@ const dockItems = computed(() => computeDockItems({
 
 // ---- Dock 管理（个人偏好，与 NAS 端同一份 settings，双端同步）----
 const showDockManage = ref(false)
+const dockSearch = ref('')
+// 候选含容器与普通导航（"添加现有导航"的入口），与 NAS 端同一份计算
+const dockCandidatesAll = computed(() => dockCandidates(items.value))
+const dockCandidatesList = computed(() => searchDockCandidates(dockCandidatesAll.value, dockSearch.value))
 const dockPicked = computed(() => parseDockIds(dockIdsRaw.value))
 const dockCustom = computed(() => dockPicked.value.length > 0)
-const dockCandidatesList = computed(() => dockCandidates(items.value, dockCustom.value))
 const dockMax = computed(() => (dockMaxRaw.value === '' ? DOCK_MAX_DEFAULT : parseDockMax(dockMaxRaw.value)))
 const dockMaxValid = computed(() => parseDockMax(dockMaxRaw.value) === Number(dockMaxRaw.value))
+// 默认模式下自动收录的容器 id（用于候选上的"自动"标记）
+const dockAutoIds = computed(() => (dockCustom.value ? [] : computeDockItems({
+  items: items.value, enabled: true, available: true, idsRaw: '', maxRaw: dockMaxRaw.value,
+}).map((i) => i.id)))
 
 function dockPickedItem(id) {
   return items.value.find((i) => i.id === id) || null
@@ -189,6 +197,15 @@ async function persistDockIds(next, okMsg) {
 }
 
 async function toggleDockPick(id) {
+  // 默认模式下点"加入"：先把自动收录的容器快照成基底再追加，
+  // 否则"只想加一个书签"会把整排容器挤掉（与 NAS 端同一条规则）
+  if (!dockCustom.value) {
+    const base = dockAddFromBaseline(id, items.value, dockMaxRaw.value)
+    if (base.includes(id)) {
+      await persistDockIds(base, '已加入 Dock（原自动收录的容器保留）')
+      return
+    }
+  }
   const cur = dockPicked.value
   const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]
   await persistDockIds(next, cur.includes(id) ? '已从 Dock 移除' : '已加入 Dock')
@@ -799,13 +816,25 @@ onBeforeUnmount(() => clearInterval(clockTimer))
         </div>
 
         <div class="dock-section">
-          <div class="sec-title">{{ dockCustom ? '可添加的条目' : '可添加的容器' }}</div>
+          <div class="sec-title">从现有导航中添加</div>
+          <div class="dock-search">
+            <input
+              class="sp-input"
+              type="search"
+              :value="dockSearch"
+              placeholder="搜索标题或地址…"
+              aria-label="搜索现有导航"
+              @input="dockSearch = $event.target.value"
+            />
+            <span v-if="dockSearch" class="dim">{{ dockCandidatesList.length }} / {{ dockCandidatesAll.length }}</span>
+          </div>
           <div class="dock-grid">
             <button
               v-for="c in dockCandidatesList"
               :key="c.id"
               class="dock-chip"
-              :class="{ picked: dockPicked.includes(c.id) }"
+              :class="{ picked: dockPicked.includes(c.id), auto: !dockCustom && dockAutoIds.includes(c.id) }"
+              :title="c.title + ' · ' + c.url"
               @click="toggleDockPick(c.id)"
             >
               <span class="dock-chip-icon">
@@ -813,11 +842,13 @@ onBeforeUnmount(() => clearInterval(clockTimer))
                 <span v-else>{{ dockInitial(c.title) }}</span>
               </span>
               <span class="dock-chip-name">{{ c.title }}</span>
+              <span class="dock-chip-tag">{{ dockTypeLabel(c.dockType) }}</span>
             </button>
           </div>
           <p v-if="!dockCandidatesList.length" class="dim">
-            还没有可放进 Dock 的条目——先添加带地址的导航，或在 NAS 端收录容器
+            {{ dockSearch ? '没有匹配的导航，换个关键词试试' : '还没有可放进 Dock 的条目——先添加带地址的导航，或在 NAS 端收录容器' }}
           </p>
+          <p v-else-if="dockSearch" class="dim">共 {{ dockCandidatesAll.length }} 个可添加条目，已按关键词过滤</p>
         </div>
 
         <footer class="dock-dialog-foot">

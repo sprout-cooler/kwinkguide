@@ -182,3 +182,19 @@
 .kg-controls .dock-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kg-controls .dock-warn { margin: 0; }
 .kg-controls .dock-gear { font-size: var(--fs-label); }
+
+/* ── Dock「从现有导航中添加」：检索框 + 类型标签（2026-10-20）──────
+   候选含容器与普通导航两类，需要视觉区分；「自动」态标出默认模式下
+   已自动收录的容器，避免用户误以为点它=删除。 */
+.kg-controls .dock-search {
+  display: flex; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2);
+}
+.kg-controls .dock-search .sp-input { flex: 1; min-width: 0; }
+.kg-controls .dock-chip { position: relative; }
+.kg-controls .dock-chip-tag {
+  margin-left: auto; flex-shrink: 0; padding: 1px 6px;
+  font-size: var(--fs-caption); color: var(--text-dim);
+  border: 1px solid var(--divider); border-radius: 999px;
+}
+.kg-controls .dock-chip.auto { border-style: dashed; }
+.kg-controls .dock-chip.auto .dock-chip-tag { color: var(--accent); border-color: var(--accent); }

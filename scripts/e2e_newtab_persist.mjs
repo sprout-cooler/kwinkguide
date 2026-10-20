@@ -487,8 +487,10 @@ try {
     return {
       mode: (m.querySelector('.dock-mode') || {}).innerText || '',
       rows: [...m.querySelectorAll('.dock-row .dock-row-name')].map((e) => e.textContent.trim()),
-      // 自定义模式应放开类型限制：link 也能进 Dock
+      // 候选应含容器与普通导航（"添加现有导航"能力）
       chips: [...m.querySelectorAll('.dock-chip .dock-chip-name')].map((e) => e.textContent.trim()),
+      tagCount: m.querySelectorAll('.dock-chip .dock-chip-tag').length,
+      hasSearch: !!m.querySelector('.dock-search input[type="search"]'),
       hasMax: !!m.querySelector('.dock-max-input'),
       hasReset: [...m.querySelectorAll('.btn')].some((b) => /恢复自动/.test(b.textContent)),
       fixed: getComputedStyle(document.querySelector('.dock-mask')).position,
@@ -498,14 +500,26 @@ try {
   if (!dlg) { console.error('❌ 插件端 Dock 管理浮层未打开'); process.exit(1) }
   if (!/自定义/.test(dlg.mode)) { console.error('❌ 未识别为自定义模式：' + dlg.mode); process.exit(1) }
   if (dlg.rows.length !== 2) { console.error('❌ 已选列表应 2 行：' + JSON.stringify(dlg.rows)); process.exit(1) }
-  // 自定义模式下候选必须含普通链接（否则用户没法把常用书签放进 Dock）
+  // 候选必须含普通链接（否则用户没法把常用书签放进 Dock）
   if (!dlg.chips.includes('持久化验证B')) {
-    console.error('❌ 自定义模式候选应放开类型限制：' + JSON.stringify(dlg.chips)); process.exit(1)
+    console.error('❌ 候选应含普通导航：' + JSON.stringify(dlg.chips)); process.exit(1)
   }
+  // 类型标签：容器/链接要能区分
+  if (dlg.tagCount !== dlg.chips.length) { console.error('❌ 候选缺类型标签：' + JSON.stringify(dlg)); process.exit(1) }
+  if (!dlg.hasSearch) { console.error('❌ 插件端候选区缺检索框'); process.exit(1) }
   if (!dlg.hasMax || !dlg.hasReset || dlg.fixed !== 'fixed' || !dlg.inDialog) {
     console.error('❌ Dock 管理浮层结构不全：' + JSON.stringify(dlg)); process.exit(1)
   }
-  ok('插件端 Dock 管理浮层：数量上限 + 恢复自动 + fixed 浮层，自定义模式候选含普通链接')
+  ok('插件端 Dock 管理浮层：数量上限 + 恢复自动 + 检索框 + fixed 浮层，候选含普通导航且均带类型标签')
+
+  // 插件端候选检索同样生效（与 NAS 端同一份 searchDockCandidates）
+  await page.fill('.dock-search input[type="search"]', '验证B')
+  await page.waitForTimeout(300)
+  const extSearch = await page.$$eval('.dock-chip .dock-chip-name', (els) => els.map((e) => e.textContent.trim()))
+  if (extSearch.length !== 1 || extSearch[0] !== '持久化验证B') {
+    console.error('❌ 插件端候选检索无效：' + JSON.stringify(extSearch)); process.exit(1)
+  }
+  ok('插件端 Dock 候选检索生效（验证B → 1 项）')
 
   await page.screenshot({ path: 'releases/e2e-dock-manage-ext.png' })
   ok('已产出插件端 Dock 管理截图（releases/e2e-dock-manage-ext.png）')

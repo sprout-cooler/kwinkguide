@@ -400,4 +400,37 @@ for (const k of ['dock.enabled', 'dock.items', 'dock.max']) {
 }
 ok('Dock：两端共用 shared/dock.js（无硬编码上限）、管理浮层齐全、样式与设置项同源')
 
-console.log(`\n前端守卫（格式化 + 主题 + Vue 导入 + 结构 + 下线残留 + UI 升级 + 设置一致性 + 模板绑定 + 重复声明 + 职责边界 + 控件同源 + 壁纸预设 + Dock 同源）：${passed} 项通过`)
+// ---- 「添加现有导航」守卫（2026-10-20）----
+// 三条真实踩过的坑，固化成断言：
+//   ① 候选不得按类型过滤 —— 此前 `custom ? list : list.filter(container)`，
+//      导致新用户处于默认模式时一个普通导航都看不到，想加书签必须先乱挑一个容器；
+//   ② 默认模式首次添加必须走 dockAddFromBaseline —— 否则"加一个书签"会把
+//      整排自动收录的容器挤掉（改了 A 结果 B 也变了）；
+//   ③ 候选检索必须是共享函数，两端不能各写一份 filter。
+for (const f of ['../frontend/src/App.vue', '../extension/src/newtab/App.vue']) {
+  const src = read(f)
+  assert.ok(src.includes('searchDockCandidates('), `${f} 必须用共享的 searchDockCandidates 做候选检索`)
+  assert.ok(src.includes('dockAddFromBaseline('), `${f} 默认模式首次添加必须走 dockAddFromBaseline（否则会挤掉自动收录的容器）`)
+  assert.ok(src.includes('dockTypeLabel('), `${f} 必须用共享的 dockTypeLabel 标注候选类型`)
+  assert.ok(src.includes('dockSearch'), `${f} 必须有候选检索状态 dockSearch`)
+  // 不得再出现按类型过滤候选的写法
+  assert.ok(!/dockCandidates\([^)]*,\s*dockCustom/.test(src),
+    `${f} 不得按模式过滤候选（默认模式下用户看不到普通导航）`)
+}
+assert.ok(dockLogic.includes('export function dockAddFromBaseline'), 'shared/dock.js 必须导出 dockAddFromBaseline')
+assert.ok(dockLogic.includes('export function searchDockCandidates'), 'shared/dock.js 必须导出 searchDockCandidates')
+assert.ok(dockLogic.includes('export function dockTypeLabel'), 'shared/dock.js 必须导出 dockTypeLabel')
+// dockCandidates 必须无条件包含非容器条目
+const candBody = (dockLogic.match(/export function dockCandidates\([\s\S]*?\n\}/) || [''])[0]
+assert.ok(!/filter\((i) => i\.type === 'container'\)/.test(candBody),
+  'dockCandidates 不得按 container 过滤（否则默认模式下加不了普通导航）')
+assert.ok(candBody.includes('dockType'), 'dockCandidates 必须给候选带上 dockType 标记')
+// 基底逻辑必须包含"当前可见条目"
+const baselineBody = (dockLogic.match(/export function dockBaselineIds\([\s\S]*?\n\}/) || [''])[0]
+assert.ok(baselineBody.includes('computeDockItems'), 'dockBaselineIds 必须以当前可见条目为基底')
+for (const cls of ['.kg-controls .dock-search', '.kg-controls .dock-chip-tag', '.kg-controls .dock-chip.auto']) {
+  assert.ok(ctrlCss.includes(cls), `shared/controls.css 缺少 ${cls}`)
+}
+ok('Dock 添加现有导航：候选含普通导航、检索同源、默认模式首加保留容器、类型标签样式齐全')
+
+console.log(`\n前端守卫（格式化 + 主题 + Vue 导入 + 结构 + 下线残留 + UI 升级 + 设置一致性 + 模板绑定 + 重复声明 + 职责边界 + 控件同源 + 壁纸预设 + Dock 同源 + Dock 添加现有导航）：${passed} 项通过`)

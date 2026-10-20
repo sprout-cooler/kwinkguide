@@ -11,6 +11,13 @@
 //   2. 自定义模式（dock.items 非空）：**完全按用户挑选的条目与顺序**显示，
 //      不限容器类型（常用书签也能进 Dock），同样受 dock.max 上限约束。
 //      用户一旦手动挑过就不再回退默认，否则"我刚拖的顺序又被打乱"。
+//      ⚠️ 从默认模式**首次**添加时，必须先把当前可见条目快照成基底
+//      （dockBaselineIds / dockAddFromBaseline），否则"加一个书签"会让
+//      原本自动收录的那一排容器全部消失。
+//
+// 【候选一律包含普通导航】2026-10-20 起 `dockCandidates` 不再按类型过滤：
+// 新用户从未挑过东西时处于默认模式，若候选只列容器，就一个书签都看不到，
+// 必须先乱挑一个容器才能"解锁"，与"添加现有导航"的需求直接冲突。
 //
 // 【为什么属于个人偏好】Dock 决定的是"这台设备页面底部摆什么"，
 // 不触碰 NAS 上任何进程、不改数据归属，纯粹是本机展示偏好 → 应双端同步。
@@ -100,16 +107,68 @@ export function computeDockItems({ items = [], enabled = true, available = true,
 
 /**
  * Dock 管理面板用：可勾选的候选条目。
- * 默认模式只列容器（与默认行为一致），自定义模式下把有地址的条目全列出来，
- * 否则用户想"加个常用书签进 Dock"却根本看不到候选。
+ *
+ * 【2026-10-20 修正】此前默认模式只列容器（`custom ? list : list.filter(container)`），
+ * 后果是：新用户从未挑过任何东西 → dock.items 为空 = 默认模式 → 候选区里
+ * **一个普通导航项都看不到**，想加书签必须先随便挑个容器"进自定义模式"才找得到。
+ * 这与"添加现有导航"的需求直接冲突，现改为**一律列出所有有地址的条目**，
+ * 并带上类型标记（容器 / 链接）供 UI 区分。
+ *
+ * 候选一律要求：有地址（url 非空）且未被软删 —— 无地址的条目点了没反应，
+ * 放进 Dock 只是占位置。
  */
-export function dockCandidates(items = [], custom = false) {
-  const list = items.filter((i) => i && i.url && !i.deleted)
-  return custom ? list : list.filter((i) => i.type === 'container')
+export function dockCandidates(items = []) {
+  return items
+    .filter((i) => i && i.url && !i.deleted)
+    .map((i) => ({ ...i, dockType: i.type === 'container' ? 'container' : 'link' }))
+}
+
+/**
+ * 候选检索（标题 + 地址，大小写不敏感；空关键词返回全部）。
+ * 与"添加容器"流程共用同一个候选数组，不另建数据源。
+ */
+export function searchDockCandidates(candidates = [], keyword = '') {
+  const kw = String(keyword || '').trim().toLowerCase()
+  if (!kw) return candidates
+  return candidates.filter((i) =>
+    String(i.title || '').toLowerCase().includes(kw) ||
+    String(i.url || '').toLowerCase().includes(kw))
+}
+
+/**
+ * 默认模式下的"当前可见条目 id"快照 —— **从默认模式首次添加时用作基底**。
+ *
+ * 【为什么必须有这个】默认模式（dock.items 为空）显示的是"全部容器"。
+ * 如果用户此时只是点一个"加 GitHub"就直接把 dock.items 写成 ["GitHub的id"]，
+ * 原本自动收录的那一排容器会**全部从 Dock 消失** —— 用户只想加一个书签，
+ * 结果整排都没了，这是很典型的"改了 A 结果 B 也变了"。
+ * 正确做法：首次挑中时先把当前可见条目按现有顺序**快照成基底**，
+ * 再把新条目追加进去。这样"加一个"就真的只是"加一个"。
+ */
+export function dockBaselineIds(items = [], maxRaw = '') {
+  return computeDockItems({ items, idsRaw: '', maxRaw }).map((i) => i.id)
+}
+
+/**
+ * 从默认模式首次添加一个条目时，算出新的 dock.items 数组。
+ * @param {string} id 要添加的条目 id
+ * @param {Array} items 全部导航条目
+ * @param {string} maxRaw dock.max 原始值
+ * @returns {string[]} 有序 id 列表（新条目追加到末尾，不打断原有顺序）
+ */
+export function dockAddFromBaseline(id, items = [], maxRaw = '') {
+  const base = dockBaselineIds(items, maxRaw)
+  if (base.includes(id)) return base
+  return [...base, id]
 }
 
 /** Dock 条目标题兜底：取首字（两端渲染字母头像用）。 */
 export function dockInitial(title) {
   const s = String(title || '').trim()
   return s ? s.slice(0, 1).toUpperCase() : '?'
+}
+
+/** 候选类型的中文标签（两端 UI 共用，避免各写一份文案）。 */
+export function dockTypeLabel(type) {
+  return type === 'container' ? '容器' : '链接'
 }
