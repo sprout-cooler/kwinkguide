@@ -28,6 +28,142 @@ export const DOCK_MAX_DEFAULT = 12
 /** Dock 条目上限（防止设置被手改成几百个导致底部条撑破视口）。 */
 export const DOCK_MAX_LIMIT = 30
 
+// ── 视觉与布局参数（2026-10-20）───────────────────────────────
+// Dock 的"间隙 / 圆角 / 背景透明度 / 位置"提取为可配置项。
+// ⚠️ 全部收敛在本文件，两端不得各写一份范围判断 —— 取值范围一旦分叉，
+//    就会出现"NAS 上调到最大、插件端解析成非法值"这类难查的问题。
+//
+// 为什么用**数值 + 固定档位**而不是任意自由值：
+//   · 间隙：连续 px，过大 Dock 会撑出视口 → 限定 0–32
+//   · 圆角：连续 px，过大会变成"药丸"失去边界感 → 限定 0–32
+//   · 透明度：百分比 0–100；过低玻璃底会消失、过高会盖住内容 → 限定 20–100
+//   · 位置：固定枚举（bottom/top/left/right）+ 偏移量 + 对齐方式
+// 偏移量：限定 0–200 px（贴边但不越界）。
+
+/** 间隙默认值（px）：比原先 --sp-1(4px) 明显更松，视觉上各组件更独立。 */
+export const DOCK_GAP_DEFAULT = 12
+export const DOCK_GAP_MIN = 0
+export const DOCK_GAP_MAX = 32
+
+/** 圆角默认值（px）：0=直角，32=完全药丸。 */
+export const DOCK_RADIUS_DEFAULT = 16
+export const DOCK_RADIUS_MIN = 0
+export const DOCK_RADIUS_MAX = 32
+
+/** 背景透明度默认值（%）：对应原 --glass-bg-strong 的 0.80。 */
+export const DOCK_OPACITY_DEFAULT = 80
+export const DOCK_OPACITY_MIN = 20
+export const DOCK_OPACITY_MAX = 100
+
+/** 位置枚举：bottom=底部（默认，历史行为）/ top=顶部 / left=左侧 / right=右侧。 */
+export const DOCK_POSITIONS = ['bottom', 'top', 'left', 'right']
+export const DOCK_POSITION_DEFAULT = 'bottom'
+
+/** 对齐方式：主轴方向上的对齐（底部/顶部时=左右，左侧/右侧时=上下）。 */
+export const DOCK_ALIGNS = ['center', 'start', 'end']
+export const DOCK_ALIGN_DEFAULT = 'center'
+
+/** 距离视口边缘的偏移量（px）默认值与范围。 */
+export const DOCK_OFFSET_DEFAULT = 16
+export const DOCK_OFFSET_MIN = 0
+export const DOCK_OFFSET_MAX = 200
+
+/**
+ * 通用整数解析 + 区间夹取。非法/越界一律回落默认值，
+ * 绝不让一个手改坏的设置把 Dock 撑爆或消失。
+ */
+function clampInt(raw, min, max, def) {
+  const n = parseInt(raw, 10)
+  if (!Number.isFinite(n)) return def
+  return Math.min(max, Math.max(min, n))
+}
+
+/** 解析 dock.gap（px）。 */
+export function parseDockGap(raw) {
+  return clampInt(raw, DOCK_GAP_MIN, DOCK_GAP_MAX, DOCK_GAP_DEFAULT)
+}
+
+/** 解析 dock.radius（px）。 */
+export function parseDockRadius(raw) {
+  return clampInt(raw, DOCK_RADIUS_MIN, DOCK_RADIUS_MAX, DOCK_RADIUS_DEFAULT)
+}
+
+/** 解析 dock.opacity（%）。 */
+export function parseDockOpacity(raw) {
+  return clampInt(raw, DOCK_OPACITY_MIN, DOCK_OPACITY_MAX, DOCK_OPACITY_DEFAULT)
+}
+
+/** 解析 dock.offset（px）。 */
+export function parseDockOffset(raw) {
+  return clampInt(raw, DOCK_OFFSET_MIN, DOCK_OFFSET_MAX, DOCK_OFFSET_DEFAULT)
+}
+
+/** 解析 dock.position（非枚举值回落默认，绝不把未知位置塞进 class）。 */
+export function parseDockPosition(raw) {
+  const v = String(raw || '').trim().toLowerCase()
+  return DOCK_POSITIONS.includes(v) ? v : DOCK_POSITION_DEFAULT
+}
+
+/** 解析 dock.align（非枚举值回落默认）。 */
+export function parseDockAlign(raw) {
+  const v = String(raw || '').trim().toLowerCase()
+  return DOCK_ALIGNS.includes(v) ? v : DOCK_ALIGN_DEFAULT
+}
+
+/**
+ * 把一组原始设置值解析成完整的 Dock 视觉/布局参数对象。
+ * 两端都用它，保证"同一份 settings 在两端解析出同样的结果"。
+ */
+export function parseDockAppearance(o = {}) {
+  return {
+    gap: parseDockGap(o.gap),
+    radius: parseDockRadius(o.radius),
+    opacity: parseDockOpacity(o.opacity),
+    position: parseDockPosition(o.position),
+    align: parseDockAlign(o.align),
+    offset: parseDockOffset(o.offset),
+  }
+}
+
+/**
+ * 由参数算出 Dock 容器的 class 列表与内联 CSS 变量。
+ *
+ * 【为什么用 class + CSS 变量而不是纯内联 style】
+ *   · 位置差异（底部/顶部/左侧/右侧）涉及 flex 主轴方向、换行、
+ *     贴边方式等成套规则，用 class 表达才能复用媒体查询与主题；
+ *   · 内联只承担"数值"（gap/radius/alpha/offset），避免样式分叉。
+ */
+export function dockAppearance(a = {}) {
+  const p = parseDockAppearance(a)
+  const pos = p.position
+  const vertical = pos === 'left' || pos === 'right'
+  return {
+    position: pos,
+    align: p.align,
+    vertical,
+    classes: ['dock-pos-' + pos, 'dock-align-' + p.align],
+    style: {
+      '--dock-gap': p.gap + 'px',
+      '--dock-radius': p.radius + 'px',
+      '--dock-opacity': String(p.opacity / 100),
+      '--dock-offset': p.offset + 'px',
+    },
+  }
+}
+
+/** 位置的中文标签（两端共用文案）。 */
+export function dockPositionLabel(pos) {
+  const map = { bottom: '底部', top: '顶部', left: '左侧', right: '右侧' }
+  return map[pos] || map[DOCK_POSITION_DEFAULT]
+}
+
+/** 对齐方式的中文标签。 */
+export function dockAlignLabel(align) {
+  const map = { center: '居中', start: '靠前', end: '靠后' }
+  return map[align] || map[DOCK_ALIGN_DEFAULT]
+}
+
+
 /**
  * 解析 dock.items（存的是 JSON 字符串，可能为空/非法/非数组）。
  * @returns {string[]} 有序、去重、剔空的条目 id 列表

@@ -135,14 +135,23 @@ ok('下线守卫：滚轮切分类与今日资讯无任何残留引用')
 
 // ---- UI 升级守卫（2026-10-19）----
 // 1) 两端关键 class / 设计体系必须一致（改一端忘另一端是本项目最常见的分叉来源）
+//    ⚠️ 2026-10-20 起 Dock 的基础样式（.dock-wrap/.dock/...）抽到了 shared/dock.css，
+//    因此这些 class 不再要求"两端组件内各有一份"，改为校验**共享文件 + 两端都引用**。
 const webApp = read('../frontend/src/App.vue')
 const extApp = read('../extension/src/newtab/App.vue')
-const keyClasses = ['.hero', '.clock', '.search', '.dock-wrap', '.dock', '.tiles-panel', '.grid', '.tile', '.sr-only', ':focus-visible', 'prefers-reduced-motion']
+const keyClasses = ['.hero', '.clock', '.search', '.tiles-panel', '.grid', '.tile', '.sr-only', ':focus-visible', 'prefers-reduced-motion']
 for (const cls of keyClasses) {
   assert.ok(webApp.includes(cls), `Web 端缺少关键样式/结构：${cls}`)
   assert.ok(extApp.includes(cls), `插件端缺少关键样式/结构：${cls}`)
 }
-ok('两端一致性：hero/dock/tiles-panel/focus-visible/reduced-motion 均在两端存在')
+// Dock 相关 class 现在只要求"共享文件里有 + 两端模板里用了"
+const sharedDockCss = read('../shared/dock.css')
+for (const [cssSel, tplCls] of [['.dock-wrap', 'dock-wrap'], ['.dock', 'class="dock"'], ['.dock-item', 'dock-item']]) {
+  assert.ok(sharedDockCss.includes(cssSel), `shared/dock.css 缺少 ${cssSel}`)
+  assert.ok(webApp.includes(tplCls), `Web 端模板未使用 ${tplCls}`)
+  assert.ok(extApp.includes(tplCls), `插件端模板未使用 ${tplCls}`)
+}
+ok('两端一致性：hero/tiles-panel/focus-visible/reduced-motion 均在两端存在；Dock 样式已同源到 shared/dock.css')
 
 // 2) 组件里禁止硬编码色值（白名单：磁贴字母头像的 hsl 生成色）
 for (const f of ['../frontend/src/App.vue', '../extension/src/newtab/App.vue',
@@ -294,6 +303,52 @@ for (const f of ['../extension/src/newtab/App.vue', '../frontend/src/App.vue',
 }
 ok('重复声明守卫：各组件脚本内无同名 const/let/function')
 
+// ---- 自由函数调用守卫：脚本里调用的本地函数必须已定义 ----
+// 真实事故（2026-10-20）：插件新标签页有 6 处 `say(...)` 调用，
+// 但 `say` **从未定义** → 运行时 "ReferenceError: say is not defined"，
+// 表现为**插件端所有设置保存的提示都不显示**（用户点开关"没反应"）。
+// 模板绑定守卫查不到它（模板没引用 say），构建期也不报错 —— 必须静态拦。
+// 判定：脚本里出现的 `名字(` 调用，名字既不是顶层声明、也不是 import、也不是 JS 内置 → 报错。
+const JS_BUILTINS = new Set([
+  'if', 'for', 'while', 'switch', 'catch', 'return', 'typeof', 'new', 'delete', 'void', 'await',
+  'function', 'require', 'console', 'Number', 'String', 'Boolean', 'Array', 'Object', 'JSON', 'Math', 'Date',
+  'parseInt', 'parseFloat', 'isNaN', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval',
+  'structuredClone', 'encodeURIComponent', 'decodeURIComponent', 'fetch', 'Promise', 'Error', 'RegExp', 'Map', 'Set',
+])
+for (const f of ['../extension/src/newtab/App.vue', '../frontend/src/App.vue',
+                 '../extension/src/options/App.vue', '../frontend/src/components/SettingsPage.vue',
+                 '../frontend/src/components/DockerPanel.vue']) {
+  const src = read(f)
+  const script = src.slice(src.indexOf('<script setup>'), src.indexOf('</script>'))
+  // 顶层声明 + import 的名字 = 已定义
+  const defined = new Set(
+    [...script.matchAll(/(?:^|\n)(?:const|let|var|function|async function)\s+([A-Za-z_$][\w$]*)/g)].map((m) => m[1])
+  )
+  // import 的具名导入：可能跨多行（`import {\n a, b\n} from '...'`），
+  // 因此正则要允许换行，且要覆盖 `as` 别名
+  for (const m of script.matchAll(/import\s*\{([\s\S]*?)\}\s*from/g)) {
+    for (const part of m[1].split(',')) {
+      const n = part.trim().split(/\s+as\s+/).pop().trim()
+      if (n) defined.add(n)
+    }
+  }
+  for (const m of script.matchAll(/import\s+([A-Za-z_$][\w$]*)\s*[,}]?\s*from/g)) defined.add(m[1])
+  for (const m of script.matchAll(/import\s+\*\s+as\s+([A-Za-z_$][\w$]*)\s+from/g)) defined.add(m[1])
+  // 调用点：排除声明处、属性访问（obj.fn）、字符串/注释
+  const code = script
+    .split('\n').filter((l) => !l.trim().startsWith('//')).join('\n')
+    .replace(/`[^`]*`/g, '``').replace(/'[^']*'/g, "''").replace(/"[^"]*"/g, '""')
+  const called = new Set()
+  for (const m of code.matchAll(/(^|[^.\w$'"`])([a-z][\w$]*)\s*\(/g)) called.add(m[2])
+  const missing = [...called].filter((n) =>
+    !defined.has(n) && !JS_BUILTINS.has(n) &&
+    // Vue 组合式 API 由编译器按需引入
+    !/^(ref|computed|reactive|watch|onMounted|onBeforeUnmount|onUnmounted|nextTick|defineProps|defineEmits|toRef|toRefs|shallowRef)$/.test(n))
+  assert.equal(missing.length, 0,
+    `${f} 调用了未定义的函数：${missing.join(', ')}（运行时会 ReferenceError，表现为"点了没反应"）`)
+}
+ok('自由函数调用守卫：各组件调用的本地函数均已定义（防 ReferenceError 静默失败）')
+
 // ---- 职责边界守卫：个人偏好在页内面板改，NAS 资源管理在 NAS 端改 ----
 // 2026-10-19 定案（C 方案）：
 //   · 插件新标签页内 = 个人偏好面板（壁纸/引擎/启动分类/组件开关）
@@ -432,5 +487,102 @@ for (const cls of ['.kg-controls .dock-search', '.kg-controls .dock-chip-tag', '
   assert.ok(ctrlCss.includes(cls), `shared/controls.css 缺少 ${cls}`)
 }
 ok('Dock 添加现有导航：候选含普通导航、检索同源、默认模式首加保留容器、类型标签样式齐全')
+
+// ---- Dock 视觉与布局参数守卫（2026-10-20）----
+// 本次把「间隙/圆角/透明度/位置」四项做成可配置。三类分叉风险，固化成断言：
+//   ① 基础样式必须同源 —— 此前 .dock-wrap/.dock/.dock-item 在两端各写一份，
+//      参数一多必然分叉（NAS 端调了间隙、插件端没跟上）；
+//   ② 参数解析必须共用 shared/dock.js —— 两端各写一份范围判断，
+//      会出现"NAS 调到最大、插件端解析成非法值"；
+//   ③ 不得再出现写死的 gap/圆角/透明度 —— 必须走 CSS 变量。
+const dockCss = read('../shared/dock.css')
+for (const f of ['../frontend/src/App.vue', '../extension/src/newtab/App.vue']) {
+  const src = read(f)
+  // ① 基础样式不在组件里重复定义（只允许管理浮层遮罩等页面级样式）
+  const style = src.slice(src.indexOf('<style'))
+  for (const sel of ['.dock-wrap {', '.dock {', '.dock-item {', '.dock-icon {', '.dock-label {']) {
+    assert.ok(!style.includes(sel),
+      `${f} 不应重复定义 ${sel}（Dock 基础样式已抽到 shared/dock.css，两端共用）`)
+  }
+  // ② 参数解析与计算必须走共享模块
+  assert.ok(src.includes('parseDockAppearance('), `${f} 必须用共享的 parseDockAppearance 解析外观参数`)
+  assert.ok(src.includes('dockAppearance('), `${f} 必须用共享的 dockAppearance 计算 class 与 CSS 变量`)
+  assert.ok(src.includes('dockAppearanceState'), `${f} 必须把外观状态绑定到 DOM`)
+  // ③ 不得写死 gap / 圆角 / 透明度
+  //    ⚠️ 只看 **Dock 栏本体**（.dock / .dock-wrap / .dock-item），
+  //    不能扫全文件：.dock-dialog（管理浮层面板）的圆角是面板自己的，
+  //    用 --radius-card 是对的；.tile-ops 等无关选择器同样会误报。
+  const styleLines = style.split('\n')
+  let inDockBlock = false
+  const DOCK_BAR_SELECTORS = /^\.dock(-wrap|-item)?\s*[,{]/
+  for (const line of styleLines) {
+    if (DOCK_BAR_SELECTORS.test(line.trim())) inDockBlock = true
+    if (inDockBlock) {
+      assert.ok(!/gap:\s*var\(--sp-1\)/.test(line),
+        `${f} 不得写死 Dock 间隙（必须走 --dock-gap）：${line.trim()}`)
+      assert.ok(!/border-radius:\s*var\(--radius-card\)/.test(line),
+        `${f} 不得写死 Dock 圆角（必须走 --dock-radius）：${line.trim()}`)
+    }
+    if (inDockBlock && /^\}/.test(line.trim())) inDockBlock = false
+  }
+  // 六项参数都要能读、都要能存
+  for (const k of ['dock.gap', 'dock.radius', 'dock.opacity', 'dock.position', 'dock.align', 'dock.offset']) {
+    assert.ok(src.includes(`'${k}'`), `${f} 必须处理设置项 ${k}`)
+  }
+}
+// 共享样式必须包含四个位置的 class 与 CSS 变量契约
+for (const cls of ['.dock-pos-bottom', '.dock-pos-top', '.dock-pos-left', '.dock-pos-right',
+                   '.dock-align-center', '.dock-align-start', '.dock-align-end']) {
+  assert.ok(dockCss.includes(cls), `shared/dock.css 缺少 ${cls}`)
+}
+for (const v of ['--dock-gap', '--dock-radius', '--dock-opacity', '--dock-offset']) {
+  assert.ok(dockCss.includes(v), `shared/dock.css 缺少变量 ${v}`)
+}
+// 透明度必须用"本色 + 独立 alpha"组合，不能依赖 color-mix（老浏览器会整条失效）
+// ⚠️ 只看**声明行**（含 `:` 的行）：注释里会提到 color-mix 做说明，不能算违规
+assert.ok(dockCss.includes('var(--dock-rgb'), 'shared/dock.css 必须用 --dock-rgb 与独立 alpha 组合透明度')
+const dockDeclLines = dockCss.split('\n').filter((l) => l.includes(':') && !l.trim().startsWith('*'))
+assert.ok(!dockDeclLines.some((l) => l.includes('color-mix(')),
+  'shared/dock.css 不应依赖 color-mix（老浏览器整条声明失效，Dock 会变全透明）')
+// ⚠️ 必须用 rgba(逗号语法)：实测 rgb(255, 255, 255 / 0.8) 逗号+斜杠混用会整条失效，
+//    背景变 rgba(0,0,0,0) → Dock 看起来"消失"。这条坑必须由守卫拦住。
+const dockBgDecl = dockDeclLines.find((l) => l.includes('background') && l.includes('--dock-opacity'))
+assert.ok(dockBgDecl, 'shared/dock.css 必须有基于 --dock-opacity 的 background 声明')
+assert.ok(/rgba\(var\(--dock-rgb[^)]*\),\s*var\(--dock-opacity/.test(dockBgDecl),
+  `Dock 背景必须用 rgba(var(--dock-rgb), var(--dock-opacity)) 逗号语法：${dockBgDecl.trim()}`)
+assert.ok(!/rgb\(var\(--dock-rgb[^)]*\)\s*\//.test(dockBgDecl),
+  'Dock 背景不得用 rgb(... / ...) 斜杠语法（实测会整条失效，背景变全透明）')
+// theme.css 必须定义 --dock-rgb 的浅色与深色两套
+const themeSrc2 = read('../shared/theme.css')
+const rgbCount = (themeSrc2.match(/--dock-rgb:/g) || []).length
+assert.ok(rgbCount >= 2, `shared/theme.css 必须为浅色与深色各定义一次 --dock-rgb（当前 ${rgbCount} 次）`)
+// 内容区预留必须随位置切换（此前写死 padding-bottom，Dock 移到顶部会留空白且顶部被遮）
+assert.ok(dockCss.includes('.page.dock-page-pos-bottom .content'), 'shared/dock.css 缺少底部位置的内容区预留')
+assert.ok(dockCss.includes('.page.dock-page-pos-top .content'), 'shared/dock.css 缺少顶部位置的内容区预留')
+assert.ok(dockCss.includes('.page.dock-page-pos-left .content'), 'shared/dock.css 缺少左侧位置的内容区预留')
+assert.ok(dockCss.includes('.page.dock-page-pos-right .content'), 'shared/dock.css 缺少右侧位置的内容区预留')
+// 🔴 命名冲突守卫（2026-10-20 真实故障）：
+//   位置 class 最初写成裸的 `.dock-pos-bottom`，而页面根 `.page` 也带这个 class
+//   → 整页被 translateX(-50%) 平移 712px，页面内浮层被推出视口（prefs-mask left=-704，
+//   元素点不到）。因此：① 位置规则必须以 .dock-wrap 限定作用域；
+//   ② 页面根用的 class 必须是独立的 dock-page-pos-* 前缀。
+for (const cls of ['.dock-pos-bottom', '.dock-pos-top', '.dock-pos-left', '.dock-pos-right']) {
+  // ⚠️ JS 的 RegExp 不支持 (?m) 内联标志（那是 Python/PCRE 语法）——
+  //    必须用 new RegExp('...', 'm') 传标志，否则直接抛 SyntaxError。
+  const bare = new RegExp('^' + cls.replace('.', '\\.') + '\\s*\\{', 'm')
+  assert.ok(!bare.test(dockCss),
+    `shared/dock.css 不得出现裸的 ${cls} 规则（会误命中页面根 .page，把整页平移出视口）`)
+  assert.ok(dockCss.includes('.dock-wrap' + cls), `shared/dock.css 的 ${cls} 规则必须以 .dock-wrap 限定作用域`)
+}
+for (const f of ['../frontend/src/App.vue', '../extension/src/newtab/App.vue']) {
+  const src = read(f)
+  assert.ok(src.includes('dock-page-pos-'), `${f} 页面根必须使用 dock-page-pos-* 前缀的位置 class`)
+  assert.ok(!/pageClass[\s\S]{0,300}'dock-pos-/.test(src), `${f} 页面根不得直接使用 dock-pos-*（会与 Dock 容器定位规则冲突）`)
+}
+// 两端都要 import 共享 Dock 样式
+for (const f of ['../frontend/src/main.js', '../extension/src/newtab/main.js']) {
+  assert.ok(read(f).includes('shared/dock.css'), `${f} 必须 import shared/dock.css`)
+}
+ok('Dock 外观参数：样式与解析同源、无写死值、四个位置齐备、透明度不依赖 color-mix')
 
 console.log(`\n前端守卫（格式化 + 主题 + Vue 导入 + 结构 + 下线残留 + UI 升级 + 设置一致性 + 模板绑定 + 重复声明 + 职责边界 + 控件同源 + 壁纸预设 + Dock 同源 + Dock 添加现有导航）：${passed} 项通过`)

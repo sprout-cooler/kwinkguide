@@ -8,6 +8,7 @@ import {
   describeSyncResult, conflictCount, listConflicts, resolveConflict, clearConflicts, mergeItem,
   loadMemorials, saveMemorials, getSetting, setSetting, loadGroups,
   probeSettingsHealth, setSettingErrorHandler, connState,
+  classifyErr,
 } from '../shared/sync.js'
 
 const gwInput = ref('')        // 方式一：NAS 网页地址

@@ -72,6 +72,12 @@ try {
   const SETTINGS = {
     dockItems: process.env.E2E_DOCK_ITEMS || '',
     dockMax: process.env.E2E_DOCK_MAX || '',
+    gap: process.env.E2E_DOCK_GAP || '',
+    radius: process.env.E2E_DOCK_RADIUS || '',
+    opacity: process.env.E2E_DOCK_OPACITY || '',
+    position: process.env.E2E_DOCK_POSITION || '',
+    align: process.env.E2E_DOCK_ALIGN || '',
+    offset: process.env.E2E_DOCK_OFFSET || '',
   }
   await page.route('**/api/settings?key=nav.groups**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: JSON.stringify([{ id: 'g1', name: '常用', icon: '⭐️' }, { id: 'g2', name: '开发', icon: '🧩' }]), rev: 1 }) }))
   await page.route('**/api/settings?key=**', (r) => {
@@ -79,6 +85,12 @@ try {
     const u = r.request().url()
     if (/key=dock\.items/.test(u)) return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: SETTINGS.dockItems, rev: 1 }) })
     if (/key=dock\.max/.test(u)) return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: SETTINGS.dockMax, rev: 1 }) })
+    if (/key=dock\.gap/.test(u)) return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: SETTINGS.gap, rev: 1 }) })
+    if (/key=dock\.radius/.test(u)) return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: SETTINGS.radius, rev: 1 }) })
+    if (/key=dock\.opacity/.test(u)) return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: SETTINGS.opacity, rev: 1 }) })
+    if (/key=dock\.position/.test(u)) return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: SETTINGS.position, rev: 1 }) })
+    if (/key=dock\.align/.test(u)) return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: SETTINGS.align, rev: 1 }) })
+    if (/key=dock\.offset/.test(u)) return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: SETTINGS.offset, rev: 1 }) })
     return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ value: '', rev: 1 }) })
   })
   await page.route('**/api/system', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ cpuPercent: 18.4, memUsedMb: 5120, memTotalMb: 16384, memPercent: 31.3, load1: 0.62, load5: 0.55, uptimeSec: 372000, containers: { running: 6, total: 8 }, sampledAt: new Date().toISOString(), ok: true }) }))
@@ -422,6 +434,102 @@ try {
 
   await page.fill('.dock-search input[type="search"]', '')
   await page.waitForTimeout(300)
+
+  // ── 外观参数：默认值的真实计算样式 ──
+  // 不注入任何设置 → 应回落默认（间隙 12px / 圆角 16px / 透明度 0.8 / 底部居中）
+  const lookDefault = await page.evaluate(() => {
+    const w = document.querySelector('.dock-wrap')
+    const d = document.querySelector('.dock')
+    if (!w || !d) return null
+    const cs = getComputedStyle(d)
+    return {
+      classes: w.className,
+      gap: cs.gap,
+      radius: cs.borderTopLeftRadius,
+      bg: cs.backgroundColor,
+      position: getComputedStyle(w).bottom,
+    }
+  })
+  if (!lookDefault) { console.error('❌ Dock 元素不存在'); process.exit(1) }
+  if (!/dock-pos-bottom/.test(lookDefault.classes)) { console.error('❌ 默认位置 class 缺失：' + lookDefault.classes); process.exit(1) }
+  // 页面根必须用独立的 dock-page-pos-* 前缀：若它也带 dock-pos-*，
+  // 整页会被 translateX(-50%) 平移出视口，页面内浮层全部点不到。
+  const pageCls = await page.evaluate(() => (document.querySelector('.page') || {}).className || '')
+  if (/dock-pos-/.test(pageCls)) { console.error('❌ 页面根混入了 Dock 定位 class：' + pageCls); process.exit(1) }
+  if (!/dock-page-pos-/.test(pageCls)) { console.error('❌ 页面根缺少 dock-page-pos-*：' + pageCls); process.exit(1) }
+  if (lookDefault.gap !== '12px') { console.error('❌ 默认间隙应为 12px：' + lookDefault.gap); process.exit(1) }
+  if (lookDefault.radius !== '16px') { console.error('❌ 默认圆角应为 16px：' + lookDefault.radius); process.exit(1) }
+  // 透明度 0.8 → rgba(255,255,255,0.8)（浅色主题本色为白）
+  if (!/0\.8\)$|0\.80\)$/.test(lookDefault.bg)) { console.error('❌ 默认透明度应为 0.8：' + lookDefault.bg); process.exit(1) }
+  ok(`Dock 外观默认值生效：间隙 ${lookDefault.gap}、圆角 ${lookDefault.radius}、背景 ${lookDefault.bg}、底部定位`)
+
+  // 外观设置区必须在管理浮层里，且六个控件齐全
+  const lookUi = await page.evaluate(() => {
+    const m = document.querySelector('.dock-dialog')
+    if (!m) return null
+    const nums = [...m.querySelectorAll('.dock-num-input')].map((i) => ({
+      min: i.getAttribute('min'), max: i.getAttribute('max'), value: i.value,
+    }))
+    const sels = [...m.querySelectorAll('.dock-sel-input')].map((s) => [...s.options].map((o) => o.value))
+    return { nums, sels }
+  })
+  if (!lookUi) { console.error('❌ 管理浮层未打开'); process.exit(1) }
+  if (lookUi.nums.length !== 4) { console.error('❌ 数值控件应有 4 个（间隙/圆角/透明度/偏移）：' + JSON.stringify(lookUi)); process.exit(1) }
+  if (lookUi.sels.length !== 2) { console.error('❌ 下拉应有 2 个（位置/对齐）'); process.exit(1) }
+  // 取值范围限制必须落到 DOM 上
+  const gapInput = lookUi.nums[0]
+  if (gapInput.min !== '0' || gapInput.max !== '32') { console.error('❌ 间隙取值范围不对：' + JSON.stringify(gapInput)); process.exit(1) }
+  if (lookUi.sels[0].join(',') !== 'bottom,top,left,right') { console.error('❌ 位置枚举不对：' + lookUi.sels[0]); process.exit(1) }
+  if (lookUi.sels[1].join(',') !== 'center,start,end') { console.error('❌ 对齐枚举不对：' + lookUi.sels[1]); process.exit(1) }
+  ok('Dock 外观设置区：4 个数值控件（带 min/max 限制）+ 位置/对齐两个下拉（枚举完整）')
+
+  // 改间隙 → 立即生效（不需要刷新）
+  await page.evaluate(() => {
+    const inp = document.querySelector('.dock-dialog .dock-num-input')
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
+    setter.call(inp, '24')
+    inp.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await page.waitForTimeout(700)
+  const afterGap = await page.evaluate(() => ({
+    gap: getComputedStyle(document.querySelector('.dock')).gap,
+    writes: (window.__dockWrites || []).map((w) => w.key + '=' + w.value),
+  }))
+  if (afterGap.gap !== '24px') { console.error('❌ 间隙修改未即时生效：' + afterGap.gap); process.exit(1) }
+  if (!afterGap.writes.some((w) => w === 'dock.gap=24')) { console.error('❌ 间隙未写回 settings：' + JSON.stringify(afterGap.writes)); process.exit(1) }
+  ok('Dock 间隙修改即时生效（24px）并写回 dock.gap')
+
+  // 改位置为左侧 → class 与纵向排列都要变
+  await page.selectOption('.dock-dialog .dock-sel-input', 'left')
+  await page.waitForTimeout(700)
+  const afterPos = await page.evaluate(() => {
+    const w = document.querySelector('.dock-wrap')
+    const d = document.querySelector('.dock')
+    return {
+      classes: w.className,
+      flexDir: getComputedStyle(d).flexDirection,
+      left: getComputedStyle(w).left,
+      top: getComputedStyle(w).top,
+      contentPadLeft: getComputedStyle(document.querySelector('.content')).paddingLeft,
+    }
+  })
+  if (!/dock-pos-left/.test(afterPos.classes)) { console.error('❌ 位置 class 未切换：' + afterPos.classes); process.exit(1) }
+  if (afterPos.flexDir !== 'column') { console.error('❌ 左侧位置应改为纵向排列：' + afterPos.flexDir); process.exit(1) }
+  // 内容区必须为左侧 Dock 留出空间（此前写死底部 padding，移位后会遮挡）
+  if (afterPos.contentPadLeft === '0px') { console.error('❌ 内容区未为左侧 Dock 预留空间'); process.exit(1) }
+  ok('Dock 位置切到左侧：class 切换 + 纵向排列 + 内容区预留空间（' + afterPos.contentPadLeft + '）')
+
+  // 复原为底部，避免影响后续截图
+  await page.selectOption('.dock-dialog .dock-sel-input', 'bottom')
+  await page.waitForTimeout(700)
+  const restored = await page.evaluate(() => ({
+    classes: document.querySelector('.dock-wrap').className,
+    flexDir: getComputedStyle(document.querySelector('.dock')).flexDirection,
+  }))
+  if (!/dock-pos-bottom/.test(restored.classes) || restored.flexDir !== 'row') {
+    console.error('❌ 位置未复原：' + JSON.stringify(restored)); process.exit(1)
+  }
+  ok('Dock 位置可复原为底部（横向排列）')
 
   // 从默认模式加入一个**普通导航**（GitHub）——这是本轮新增能力的核心场景。
   // 期望：原本自动收录的两个容器**必须保留**，新条目追加到末尾。

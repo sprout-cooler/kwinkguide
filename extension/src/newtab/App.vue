@@ -5,7 +5,7 @@ import * as db from '../shared/db.js'
 import {
   localUpsert, localDelete, syncNow, getConfig, isConfigured,
   describeSyncResult, apiBase, loadLocalRows, saveItemsSnapshot, dockerStatus,
-  loadGroups, loadMemorials, getSetting,
+  loadGroups, loadMemorials, getSetting, setSetting,
 } from '../shared/sync.js'
 import Sidebar from './components/Sidebar.vue'
 import WidgetRow from './components/WidgetRow.vue'
@@ -13,7 +13,13 @@ import WidgetRow from './components/WidgetRow.vue'
 import {
   computeDockItems, parseDockIds, parseDockMax, dockCandidates, searchDockCandidates,
   dockAddFromBaseline, dockInitial, dockTypeLabel,
+  parseDockAppearance, dockAppearance, dockPositionLabel, dockAlignLabel,
   DOCK_MAX_DEFAULT, DOCK_MAX_LIMIT,
+  DOCK_GAP_DEFAULT, DOCK_GAP_MIN, DOCK_GAP_MAX,
+  DOCK_RADIUS_DEFAULT, DOCK_RADIUS_MIN, DOCK_RADIUS_MAX,
+  DOCK_OPACITY_DEFAULT, DOCK_OPACITY_MIN, DOCK_OPACITY_MAX,
+  DOCK_OFFSET_DEFAULT, DOCK_OFFSET_MIN, DOCK_OFFSET_MAX,
+  DOCK_POSITIONS, DOCK_ALIGNS,
 } from '../../../shared/dock.js'
 
 const items = ref([])
@@ -74,6 +80,17 @@ function showToast(msg) {
   toastTimer = setTimeout(() => (toast.value = ''), 3000)
 }
 
+/**
+ * 轻提示（带成功/失败语义）。
+ * ⚠️ 这个函数此前**被调用但从未定义** —— 页面里 6 处 `say(...)` 全部抛
+ * "ReferenceError: say is not defined"，结果是**插件端所有设置保存的提示都不显示**
+ * （用户点开关"没反应"）。2026-10-20 修。
+ * 失败态要明确说明原因，不能与成功态用同一条文案。
+ */
+function say(msg, ok = true) {
+  showToast(ok ? msg : '⚠️ ' + msg)
+}
+
 // 数据来源提示：当本地库读不到而是用快照兜底时，在页面上明确告诉用户
 const dataSource = ref('')   // '' | 'idb' | 'snapshot' | 'empty'
 const lastLocalError = ref('')
@@ -106,6 +123,12 @@ async function loadSettings() {
   dockEnabled.value = (await getSetting('dock.enabled', '1')) !== '0'
   dockIdsRaw.value = await getSetting('dock.items', '')
   dockMaxRaw.value = await getSetting('dock.max', '')
+  dockGapRaw.value = await getSetting('dock.gap', '')
+  dockRadiusRaw.value = await getSetting('dock.radius', '')
+  dockOpacityRaw.value = await getSetting('dock.opacity', '')
+  dockPositionRaw.value = await getSetting('dock.position', '')
+  dockAlignRaw.value = await getSetting('dock.align', '')
+  dockOffsetRaw.value = await getSetting('dock.offset', '')
   // 默认引擎与自定义引擎都跟 NAS 端共用同一份 settings（两端一致，改一处生效）
   try {
     const raw = await getSetting('search.engines', '[]')
@@ -160,6 +183,13 @@ async function probeDocker() {
 const dockEnabled = ref(true)
 const dockIdsRaw = ref('')
 const dockMaxRaw = ref('')
+// 视觉与布局参数（间隙/圆角/透明度/位置/对齐/偏移），原始值存 settings
+const dockGapRaw = ref('')
+const dockRadiusRaw = ref('')
+const dockOpacityRaw = ref('')
+const dockPositionRaw = ref('')
+const dockAlignRaw = ref('')
+const dockOffsetRaw = ref('')
 const dockItems = computed(() => computeDockItems({
   items: items.value,
   enabled: dockEnabled.value,
@@ -167,6 +197,12 @@ const dockItems = computed(() => computeDockItems({
   idsRaw: dockIdsRaw.value,
   maxRaw: dockMaxRaw.value,
 }))
+// 解析后的外观参数 + 落到 DOM 的 class/CSS 变量（与 NAS 端同一份 shared/dock.js）
+const dockLook = computed(() => parseDockAppearance({
+  gap: dockGapRaw.value, radius: dockRadiusRaw.value, opacity: dockOpacityRaw.value,
+  position: dockPositionRaw.value, align: dockAlignRaw.value, offset: dockOffsetRaw.value,
+}))
+const dockAppearanceState = computed(() => dockAppearance(dockLook.value))
 
 // ---- Dock 管理（个人偏好，与 NAS 端同一份 settings，双端同步）----
 const showDockManage = ref(false)
@@ -194,6 +230,32 @@ async function persistDockIds(next, okMsg) {
   dockIdsRaw.value = JSON.stringify(next)
   const ok = await savePref('dock.items', dockIdsRaw.value, okMsg)
   if (!ok) dockIdsRaw.value = prev
+}
+
+/**
+ * 保存一项 Dock 外观参数（间隙/圆角/透明度/位置/对齐/偏移）。
+ * ⚠️ 两个坑：
+ *   1. 失败必须回滚到"改之前"的值 —— raw 是响应式，读到的是已改过的新值。
+ *   2. **不能在模板里直接把 ref 传进来** —— 模板中的 ref 会被自动解包，
+ *      传进函数的是字符串而非 Ref，`rawRef.value = x` 会抛
+ *      "Cannot create property 'value' on string"。故用映射表取真正的 Ref。
+ */
+const dockLookRefs = {
+  'dock.gap': dockGapRaw,
+  'dock.radius': dockRadiusRaw,
+  'dock.opacity': dockOpacityRaw,
+  'dock.position': dockPositionRaw,
+  'dock.align': dockAlignRaw,
+  'dock.offset': dockOffsetRaw,
+}
+
+async function persistDockLook(key, nextValue, okMsg) {
+  const rawRef = dockLookRefs[key]
+  if (!rawRef) return
+  const prev = rawRef.value
+  rawRef.value = nextValue
+  const ok = await savePref(key, String(nextValue), okMsg)
+  if (!ok) rawRef.value = prev
 }
 
 async function toggleDockPick(id) {
@@ -258,7 +320,14 @@ const pageStyle = computed(() => {
 })
 const pageClass = computed(() => {
   const w = wallpaper.value
-  return w && w.type === 'preset' && w.value ? 'wp-' + w.value : ''
+  const wp = w && w.type === 'preset' && w.value ? 'wp-' + w.value : ''
+  // Dock 位置 class 挂在页面根上：内容区为 Dock 预留的方向依赖它。
+  // ⚠️ 必须用 **dock-page-pos-** 前缀，不能直接用 dock-pos-* ——
+  //    后者是 .dock-wrap 的定位规则（left:50% + translateX(-50%)），
+  //    同一个 class 挂到 .page 上会让整个页面被水平平移 712px，
+  //    连带把页面内的浮层推出视口（实测 prefs-mask left=-704）。
+  //    教训：**页面根的 class 绝不能与子组件的定位 class 同名**。
+  return [wp, 'dock-page-pos-' + dockLook.value.position].filter(Boolean).join(' ')
 })
 async function probeUrl(url) {
   const hit = probeCache.get(url)
@@ -738,7 +807,8 @@ onBeforeUnmount(() => clearInterval(clockTimer))
         </div>
 
       <!-- 底部中央 Dock：条目一键直达。空态也保留（否则清空后没入口再打开管理） -->
-      <div v-if="dockItems.length || (dockEnabled && dockerAvailable)" class="dock-wrap">
+      <div v-if="dockItems.length || (dockEnabled && dockerAvailable)"
+           class="dock-wrap" :class="dockAppearanceState.classes" :style="dockAppearanceState.style">
         <nav class="dock" aria-label="底部快捷栏">
           <button
             v-for="d in dockItems"
@@ -788,6 +858,97 @@ onBeforeUnmount(() => clearInterval(clockTimer))
         <p v-if="!dockMaxValid" class="dim dock-warn">
           已按 {{ DOCK_MAX_DEFAULT }} 处理：数量必须是 1–{{ DOCK_MAX_LIMIT }} 的整数
         </p>
+
+        <!-- 布局与外观：间隙 / 圆角 / 透明度 / 位置 / 对齐 / 偏移（与 NAS 端同一份 shared/dock.js）-->
+        <div class="sec-title">布局与外观</div>
+
+        <div class="row">
+          <div class="row-info">
+            <div class="row-name">组件间隙</div>
+            <div class="row-desc">相邻 Dock 组件之间的空隙（px），{{ DOCK_GAP_MIN }}–{{ DOCK_GAP_MAX }}</div>
+          </div>
+          <input
+            class="sp-input dock-num-input"
+            type="number"
+            :min="DOCK_GAP_MIN"
+            :max="DOCK_GAP_MAX"
+            :value="dockLook.gap"
+            @change="persistDockLook('dock.gap', $event.target.value, 'Dock 间隙已更新')"
+          />
+        </div>
+
+        <div class="row">
+          <div class="row-info">
+            <div class="row-name">圆角</div>
+            <div class="row-desc">Dock 栏圆角（px），{{ DOCK_RADIUS_MIN }}–{{ DOCK_RADIUS_MAX }}；0 为直角</div>
+          </div>
+          <input
+            class="sp-input dock-num-input"
+            type="number"
+            :min="DOCK_RADIUS_MIN"
+            :max="DOCK_RADIUS_MAX"
+            :value="dockLook.radius"
+            @change="persistDockLook('dock.radius', $event.target.value, 'Dock 圆角已更新')"
+          />
+        </div>
+
+        <div class="row">
+          <div class="row-info">
+            <div class="row-name">背景透明度</div>
+            <div class="row-desc">百分比 {{ DOCK_OPACITY_MIN }}–{{ DOCK_OPACITY_MAX }}；越低越通透</div>
+          </div>
+          <input
+            class="sp-input dock-num-input"
+            type="number"
+            :min="DOCK_OPACITY_MIN"
+            :max="DOCK_OPACITY_MAX"
+            :value="dockLook.opacity"
+            @change="persistDockLook('dock.opacity', $event.target.value, 'Dock 透明度已更新')"
+          />
+        </div>
+
+        <div class="row">
+          <div class="row-info">
+            <div class="row-name">位置</div>
+            <div class="row-desc">左侧 / 右侧会改为纵向排列</div>
+          </div>
+          <select
+            class="sp-select dock-sel-input"
+            :value="dockLook.position"
+            @change="persistDockLook('dock.position', $event.target.value, 'Dock 位置已更新')"
+          >
+            <option v-for="p in DOCK_POSITIONS" :key="p" :value="p">{{ dockPositionLabel(p) }}</option>
+          </select>
+        </div>
+
+        <div class="row">
+          <div class="row-info">
+            <div class="row-name">对齐方式</div>
+            <div class="row-desc">沿主轴方向：底部/顶部时为左右，左侧/右侧时为上下</div>
+          </div>
+          <select
+            class="sp-select dock-sel-input"
+            :value="dockLook.align"
+            @change="persistDockLook('dock.align', $event.target.value, 'Dock 对齐已更新')"
+          >
+            <option v-for="a in DOCK_ALIGNS" :key="a" :value="a">{{ dockAlignLabel(a) }}</option>
+          </select>
+        </div>
+
+        <div class="row">
+          <div class="row-info">
+            <div class="row-name">边距偏移</div>
+            <div class="row-desc">距离视口边缘的距离（px），{{ DOCK_OFFSET_MIN }}–{{ DOCK_OFFSET_MAX }}</div>
+          </div>
+          <input
+            class="sp-input dock-num-input"
+            type="number"
+            :min="DOCK_OFFSET_MIN"
+            :max="DOCK_OFFSET_MAX"
+            :value="dockLook.offset"
+            @change="persistDockLook('dock.offset', $event.target.value, 'Dock 偏移已更新')"
+          />
+        </div>
 
         <div class="dock-mode">
           <span class="row-desc">
@@ -978,8 +1139,9 @@ onBeforeUnmount(() => clearInterval(clockTimer))
 .search-btn:hover { filter: brightness(1.08); transform: scale(1.04); }
 
 /* ── 内容区：组件卡与磁贴共用 --shell-width，保证左右边界对齐 ────── */
-/* 底部 Dock 悬浮在内容之上，内容区必须预留它的高度，否则最后一行磁贴会被压住 */
-.content { flex: 1; padding: 0 var(--sp-5) 104px; }
+/* Dock 悬浮在内容之上，内容区必须为它预留空间；预留方向随 Dock 位置变化，
+   规则在 shared/dock.css 里按 .page.dock-pos-* 切换（与 NAS 端同一份）。 */
+.content { flex: 1; padding: 0 var(--sp-5); }
 .hint, .empty { text-align: center; color: var(--text-dim); padding-top: var(--sp-6); }
 .hint { padding-top: 72px; }
 .empty-icon {
@@ -1049,47 +1211,8 @@ onBeforeUnmount(() => clearInterval(clockTimer))
 
 /* ── 底部容器 Dock（保留参考 A 的底部 dock 形态）────────────────── */
 /* ── 底部容器 Dock（保留参考 A 的底部 dock 形态）────────────────── */
-/* 用 fixed 而非 sticky：内容不足一屏时 sticky 会停在文档流位置而不是视口底部，
-   表现为 dock 压在磁贴上。内容区已预留 104px，不会遮住最后一行。 */
-.dock-wrap {
-  position: fixed; left: 50%; bottom: var(--sp-4); transform: translateX(-50%);
-  z-index: 20; max-width: calc(100vw - var(--sp-5) * 2);
-  display: flex; justify-content: center; pointer-events: none;
-}
-.dock {
-  pointer-events: auto; max-width: 100%;
-  display: flex; gap: var(--sp-1); align-items: flex-end;
-  padding: var(--sp-2);
-  background: var(--glass-bg-strong); border: 1px solid var(--glass-border);
-  border-radius: var(--radius-card);
-  box-shadow: 0 10px 32px var(--mask);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  overflow-x: auto; scrollbar-width: none;
-}
-.dock::-webkit-scrollbar { display: none; }
-.dock-item {
-  display: flex; flex-direction: column; align-items: center; gap: 2px;
-  padding: var(--sp-1) var(--sp-2); border-radius: var(--radius-control);
-  flex-shrink: 0; transition: transform .15s, background .15s;
-}
-.dock-item:hover { background: var(--accent-weak); transform: translateY(-3px); }
-.dock-icon {
-  width: 40px; height: 40px; border-radius: var(--radius-icon); overflow: hidden;
-  display: flex; align-items: center; justify-content: center;
-  background: var(--tile-icon-bg);
-}
-.dock-icon img { width: 100%; height: 100%; object-fit: cover; }
-.dock-letter { font-size: 18px; font-weight: 700; color: var(--accent); }
-.dock-label {
-  font-size: var(--fs-caption); color: var(--text-dim);
-  max-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-/* 管理按钮：虚线边框区分"这是设置不是导航"；面板内部样式在 shared/controls.css（两端同源） */
-.dock-manage {
-  border: 1px dashed var(--border); background: transparent; cursor: pointer;
-}
-.dock-manage:hover { border-style: solid; border-color: var(--accent); }
+/* ⚠️ Dock 的基础样式已抽到 shared/dock.css，与 NAS 端共用同一份。
+   间隙/圆角/透明度/位置四项参数各写一份必然分叉，这里不再重复定义。 */
 
 /* ── Dock 管理浮层（遮罩 + 居中面板，与偏好浮层同一形态）───── */
 .dock-mask {
@@ -1171,8 +1294,7 @@ onBeforeUnmount(() => clearInterval(clockTimer))
   .top-actions { margin-left: auto; }
   .grid { grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: var(--sp-2); }
   .tile-icon { width: 38px; height: 38px; }
-  .dock-icon { width: 34px; height: 34px; }
-  .dock-label { display: none; }   /* 窄屏只留图标，靠 title 提示 */
+  /* Dock 的窄屏适配（隐藏文字只留图标）已随基础样式迁到 shared/dock.css */
 }
 
 /* ── 个人偏好浮层：悬浮在页面之上（不挤压原内容）────────────────── */

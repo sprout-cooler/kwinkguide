@@ -9,7 +9,15 @@
 import {
   dockCandidates, searchDockCandidates, dockAddFromBaseline, dockBaselineIds,
   computeDockItems, parseDockIds, parseDockMax, dockTypeLabel,
+  parseDockGap, parseDockRadius, parseDockOpacity, parseDockOffset,
+  parseDockPosition, parseDockAlign, parseDockAppearance, dockAppearance,
+  dockPositionLabel, dockAlignLabel,
   DOCK_MAX_DEFAULT, DOCK_MAX_LIMIT,
+  DOCK_GAP_DEFAULT, DOCK_GAP_MIN, DOCK_GAP_MAX,
+  DOCK_RADIUS_DEFAULT, DOCK_RADIUS_MIN, DOCK_RADIUS_MAX,
+  DOCK_OPACITY_DEFAULT, DOCK_OPACITY_MIN, DOCK_OPACITY_MAX,
+  DOCK_OFFSET_DEFAULT, DOCK_OFFSET_MIN, DOCK_OFFSET_MAX,
+  DOCK_POSITIONS, DOCK_ALIGNS,
 } from '../shared/dock.js'
 
 let pass = 0
@@ -123,6 +131,87 @@ const ITEMS = [
   eq(parseDockMax('999'), DOCK_MAX_LIMIT, '超上限收敛到 30')
   const shown = computeDockItems({ items: ITEMS, idsRaw: '{bad json', maxRaw: 'abc' })
   ok('非法输入全部安全回落（dock.items 非法 → 回落默认模式）')
+}
+
+// ── 外观与布局参数（2026-10-20 新增）────────────────────────────
+
+// ⑪ 间隙：区间夹取，非法值回落默认
+{
+  eq(parseDockGap(''), DOCK_GAP_DEFAULT, '空值回落默认间隙')
+  eq(parseDockGap('20'), 20, '合法间隙原样返回')
+  eq(parseDockGap('-5'), DOCK_GAP_MIN, '负数夹到下限')
+  eq(parseDockGap('999'), DOCK_GAP_MAX, '超上限夹到上限')
+  eq(parseDockGap('abc'), DOCK_GAP_DEFAULT, '非数字回落默认')
+  ok('间隙：区间夹取与非法值回落均正确')
+}
+
+// ⑫ 圆角 / 透明度 / 偏移：同样夹取
+{
+  eq(parseDockRadius('0'), DOCK_RADIUS_MIN, '圆角下限 0（直角）')
+  eq(parseDockRadius('32'), DOCK_RADIUS_MAX, '圆角上限 32')
+  eq(parseDockRadius('100'), DOCK_RADIUS_MAX, '圆角超限夹取')
+  eq(parseDockOpacity('20'), DOCK_OPACITY_MIN, '透明度下限 20')
+  eq(parseDockOpacity('100'), DOCK_OPACITY_MAX, '透明度上限 100')
+  eq(parseDockOpacity('0'), DOCK_OPACITY_MIN, '透明度 0 应夹到下限（否则 Dock 玻璃底会完全消失）')
+  eq(parseDockOffset('0'), DOCK_OFFSET_MIN, '偏移下限 0（贴边）')
+  eq(parseDockOffset('200'), DOCK_OFFSET_MAX, '偏移上限 200')
+  eq(parseDockOffset('9999'), DOCK_OFFSET_MAX, '偏移超限夹取')
+  ok('圆角 / 透明度 / 偏移：区间夹取均正确')
+}
+
+// ⑬ 位置与对齐：只接受枚举值，未知值回落默认（不能塞进 class）
+{
+  eq(parseDockPosition('top'), 'top', '合法位置')
+  eq(parseDockPosition('TOP'), 'top', '位置大小写不敏感')
+  eq(parseDockPosition('middle'), 'bottom', '未知位置回落底部')
+  eq(parseDockPosition(''), 'bottom', '空位置回落底部')
+  eq(parseDockAlign('end'), 'end', '合法对齐')
+  eq(parseDockAlign('nonsense'), 'center', '未知对齐回落居中')
+  for (const p of DOCK_POSITIONS) {
+    if (!['bottom', 'top', 'left', 'right'].includes(p)) fail('位置枚举越界：' + p)
+  }
+  for (const a of DOCK_ALIGNS) {
+    if (!['center', 'start', 'end'].includes(a)) fail('对齐枚举越界：' + a)
+  }
+  ok('位置 / 对齐：仅接受枚举值，未知值安全回落')
+}
+
+// ⑭ 外观计算：class 与 CSS 变量都要正确产出
+{
+  const a = dockAppearance({ gap: '20', radius: '4', opacity: '50', position: 'left', align: 'end', offset: '30' })
+  eq(a.position, 'left', '位置解析')
+  eq(a.vertical, true, '左侧/右侧应为纵向排列')
+  eq(a.classes, ['dock-pos-left', 'dock-align-end'], '位置/对齐 class 正确')
+  eq(a.style['--dock-gap'], '20px', '间隙变量带 px')
+  eq(a.style['--dock-radius'], '4px', '圆角变量带 px')
+  eq(a.style['--dock-opacity'], '0.5', '透明度转为 0–1 小数')
+  eq(a.style['--dock-offset'], '30px', '偏移变量带 px')
+  const b = dockAppearance({ position: 'bottom' })
+  eq(b.vertical, false, '底部应为横向排列')
+  eq(b.style['--dock-gap'], DOCK_GAP_DEFAULT + 'px', '缺省用默认间隙')
+  ok('外观计算：class 与 CSS 变量产出正确')
+}
+
+// ⑮ 整组解析：任一字段非法不影响其它字段
+{
+  const p = parseDockAppearance({ gap: 'x', radius: '8', opacity: '999', position: 'zzz', align: 'start', offset: 'nope' })
+  eq(p.gap, DOCK_GAP_DEFAULT, '非法间隙单独回落')
+  eq(p.radius, 8, '合法圆角不受影响')
+  eq(p.opacity, DOCK_OPACITY_MAX, '超限透明度单独夹取')
+  eq(p.position, 'bottom', '非法位置单独回落')
+  eq(p.align, 'start', '合法对齐不受影响')
+  eq(p.offset, DOCK_OFFSET_DEFAULT, '非法偏移单独回落')
+  ok('整组解析：单字段非法互不牵连')
+}
+
+// ⑯ 文案标签：两端共用，不得各写一份
+{
+  eq(dockPositionLabel('bottom'), '底部', '底部文案')
+  eq(dockPositionLabel('right'), '右侧', '右侧文案')
+  eq(dockPositionLabel('???'), '底部', '未知位置回落文案')
+  eq(dockAlignLabel('center'), '居中', '居中文案')
+  eq(dockAlignLabel('start'), '靠前', '靠前文案')
+  ok('位置 / 对齐文案共用且有兜底')
 }
 
 console.log(`\nDock 共享逻辑单测：${pass} 项全部通过`)

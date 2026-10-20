@@ -521,6 +521,53 @@ try {
   }
   ok('插件端 Dock 候选检索生效（验证B → 1 项）')
 
+  // ── 外观参数：默认值 + 即时生效 + 位置切换（与 NAS 端同一份 shared/dock.js）──
+  const lookExt = await page.evaluate(() => {
+    const w = document.querySelector('.dock-wrap')
+    const d = document.querySelector('.dock')
+    if (!w || !d) return null
+    const cs = getComputedStyle(d)
+    return {
+      classes: w.className,
+      gap: cs.gap,
+      radius: cs.borderTopLeftRadius,
+      bg: cs.backgroundColor,
+      nums: document.querySelectorAll('.dock-dialog .dock-num-input').length,
+      sels: document.querySelectorAll('.dock-dialog .dock-sel-input').length,
+    }
+  })
+  if (!lookExt) { console.error('❌ 插件端 Dock 元素不存在'); process.exit(1) }
+  if (!/dock-pos-bottom/.test(lookExt.classes)) { console.error('❌ 默认位置 class 缺失：' + lookExt.classes); process.exit(1) }
+  if (lookExt.gap !== '12px') { console.error('❌ 默认间隙应为 12px：' + lookExt.gap); process.exit(1) }
+  if (lookExt.radius !== '16px') { console.error('❌ 默认圆角应为 16px：' + lookExt.radius); process.exit(1) }
+  if (lookExt.nums !== 4 || lookExt.sels !== 2) { console.error('❌ 外观控件数量不对：' + JSON.stringify(lookExt)); process.exit(1) }
+  ok(`插件端 Dock 外观默认值生效：间隙 ${lookExt.gap}、圆角 ${lookExt.radius}、背景 ${lookExt.bg}，4 数值 + 2 下拉控件`)
+
+  // 改间隙 → 即时生效（插件端无需 NAS 往返也能立刻看到）
+  await page.evaluate(() => {
+    const inp = document.querySelector('.dock-dialog .dock-num-input')
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
+    setter.call(inp, '20')
+    inp.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await page.waitForTimeout(800)
+  const gapExt = await page.evaluate(() => getComputedStyle(document.querySelector('.dock')).gap)
+  if (gapExt !== '20px') { console.error('❌ 插件端间隙修改未即时生效：' + gapExt); process.exit(1) }
+  ok('插件端 Dock 间隙修改即时生效（20px）')
+
+  // 位置切到右侧 → class 切换 + 纵向排列
+  await page.selectOption('.dock-dialog .dock-sel-input', 'right')
+  await page.waitForTimeout(800)
+  const posExt = await page.evaluate(() => ({
+    classes: document.querySelector('.dock-wrap').className,
+    flexDir: getComputedStyle(document.querySelector('.dock')).flexDirection,
+  }))
+  if (!/dock-pos-right/.test(posExt.classes)) { console.error('❌ 位置 class 未切换：' + posExt.classes); process.exit(1) }
+  if (posExt.flexDir !== 'column') { console.error('❌ 右侧位置应改为纵向排列：' + posExt.flexDir); process.exit(1) }
+  ok('插件端 Dock 位置切到右侧：class 切换 + 纵向排列')
+  await page.selectOption('.dock-dialog .dock-sel-input', 'bottom')
+  await page.waitForTimeout(500)
+
   await page.screenshot({ path: 'releases/e2e-dock-manage-ext.png' })
   ok('已产出插件端 Dock 管理截图（releases/e2e-dock-manage-ext.png）')
   await page.evaluate(() => {

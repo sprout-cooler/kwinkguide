@@ -198,3 +198,8 @@
 }
 .kg-controls .dock-chip.auto { border-style: dashed; }
 .kg-controls .dock-chip.auto .dock-chip-tag { color: var(--accent); border-color: var(--accent); }
+
+/* ── Dock 外观参数输入控件（2026-10-20）──────────────────────────
+   数值输入与下拉需要固定宽度，否则在 flex row 里会被拉得过长。 */
+.kg-controls .dock-num-input { width: 92px; }
+.kg-controls .dock-sel-input { width: 116px; }

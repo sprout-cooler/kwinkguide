@@ -1,0 +1,184 @@
+/* Dock 栏样式 —— 单一来源（NAS Web 端 + 浏览器扩展新标签页共用）
+ *
+ * 【为什么抽出来】此前 .dock-wrap / .dock / .dock-item 等规则在
+ * frontend/src/App.vue 与 extension/src/newtab/App.vue 各写一份，内容几乎相同。
+ * 本次要新增"间隙/圆角/透明度/位置"四项可配置参数，若继续各写一份，
+ * 参数一多必然分叉（NAS 端调了间隙、插件端没跟上）。
+ * 现在：基础样式在此，**数值**由 shared/dock.js 算成 CSS 变量内联注入，
+ * **位置/对齐**用 class 表达（能复用媒体查询与主题）。
+ *
+ * 变量契约（由 shared/dock.js 的 dockAppearance() 注入）：
+ *   --dock-gap      条目之间的间隙（px）
+ *   --dock-radius   容器圆角（px）
+ *   --dock-opacity  容器背景透明度（0–1）
+ *   --dock-offset   距视口边缘的偏移（px）
+ *
+ * ⚠️ 颜色一律走主题变量（--glass-*），组件内不得写死色值。
+ */
+
+/* ── 容器：位置由 class 决定（bottom/top/left/right）────────────── */
+/* ⚠️ 所有位置规则都以 **.dock-wrap** 限定作用域。
+   教训（2026-10-20 真实故障）：最初写成裸的 `.dock-pos-bottom`，
+   而页面根 `.page` 也带这个 class → 整页被 translateX(-50%) 平移 712px，
+   连带把页面内的浮层推出视口（实测 prefs-mask left=-704，元素点不到）。
+   位置 class 只允许出现在 .dock-wrap 上。 */
+.dock-wrap {
+  position: fixed;
+  z-index: 20;
+  display: flex;
+  pointer-events: none;
+  max-width: calc(100vw - var(--sp-5) * 2);
+}
+
+/* 底部（默认，历史行为）：水平排列、居中贴底 */
+.dock-wrap.dock-pos-bottom {
+  left: 50%;
+  bottom: var(--dock-offset, 16px);
+  transform: translateX(-50%);
+  flex-direction: row;
+  align-items: flex-end;
+  justify-content: center;
+}
+.dock-wrap.dock-pos-bottom.dock-align-start { left: var(--dock-offset, 16px); transform: none; justify-content: flex-start; }
+.dock-wrap.dock-pos-bottom.dock-align-end { left: auto; right: var(--dock-offset, 16px); transform: none; justify-content: flex-end; }
+
+/* 顶部：水平排列、居中贴顶 */
+.dock-wrap.dock-pos-top {
+  left: 50%;
+  top: var(--dock-offset, 16px);
+  transform: translateX(-50%);
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: center;
+}
+.dock-wrap.dock-pos-top.dock-align-start { left: var(--dock-offset, 16px); transform: none; justify-content: flex-start; }
+.dock-wrap.dock-pos-top.dock-align-end { left: auto; right: var(--dock-offset, 16px); transform: none; justify-content: flex-end; }
+
+/* 左侧 / 右侧：改为**纵向**排列（主轴翻转），否则窄高条会占满整行 */
+.dock-wrap.dock-pos-left,
+.dock-wrap.dock-pos-right {
+  top: 50%;
+  transform: translateY(-50%);
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  max-height: calc(100vh - var(--sp-5) * 2);
+}
+.dock-wrap.dock-pos-left { left: var(--dock-offset, 16px); }
+.dock-wrap.dock-pos-right { right: var(--dock-offset, 16px); }
+.dock-wrap.dock-pos-left.dock-align-start { top: var(--dock-offset, 16px); transform: none; justify-content: flex-start; }
+.dock-wrap.dock-pos-left.dock-align-end { top: auto; bottom: var(--dock-offset, 16px); transform: none; justify-content: flex-end; }
+.dock-wrap.dock-pos-right.dock-align-start { top: var(--dock-offset, 16px); transform: none; justify-content: flex-start; }
+.dock-wrap.dock-pos-right.dock-align-end { top: auto; bottom: var(--dock-offset, 16px); transform: none; justify-content: flex-end; }
+
+/* ── 玻璃条本体 ──────────────────────────────────────────────── */
+.dock {
+  pointer-events: auto;
+  max-width: 100%;
+  display: flex;
+  /* 间隙可调：这是本次优化的核心 —— 各条目视觉上更独立、边界更清晰 */
+  gap: var(--dock-gap, 12px);
+  align-items: flex-end;
+  padding: var(--sp-2);
+  /* 透明度可调：本色（--dock-rgb）与 alpha（--dock-opacity）分开组合。
+     ⚠️ 必须用 **rgba(逗号语法)**，不能用 rgb(255, 255, 255 / 0.8) ——
+     实测（Chromium 1243）：逗号与斜杠混用时整条声明失效，
+     背景变 rgba(0,0,0,0)（全透明），Dock 直接"消失"。
+     rgba(var(--dock-rgb), var(--dock-opacity)) 实测正常。 */
+  background: rgba(var(--dock-rgb, 255, 255, 255), var(--dock-opacity, 0.8));
+  border: 1px solid var(--glass-border);
+  border-radius: var(--dock-radius, 16px);
+  box-shadow: 0 10px 32px var(--mask);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.dock::-webkit-scrollbar { display: none; }
+
+/* 纵向排列时改为纵向滚动，并让条目横向排布（图标+文字并排） */
+.dock-pos-left .dock,
+.dock-pos-right .dock {
+  flex-direction: column;
+  align-items: center;
+  overflow-x: hidden;
+  overflow-y: auto;
+  max-height: 100%;
+}
+.dock-pos-left .dock-item,
+.dock-pos-right .dock-item {
+  flex-direction: row;
+  justify-content: flex-start;
+  text-align: left;
+}
+
+/* ── 条目 ─────────────────────────────────────────────────────── */
+.dock-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--radius-control);
+  flex-shrink: 0;
+  transition: transform .15s, background .15s;
+}
+.dock-item:hover { background: var(--accent-weak); transform: translateY(-3px); }
+/* 纵向时悬浮位移改为水平，视觉才自然 */
+.dock-pos-left .dock-item:hover,
+.dock-pos-right .dock-item:hover { transform: translateX(-3px); }
+
+.dock-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-icon);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--tile-icon-bg);
+}
+.dock-icon img { width: 100%; height: 100%; object-fit: cover; }
+.dock-letter { font-size: 18px; font-weight: 700; color: var(--accent); }
+.dock-label {
+  font-size: var(--fs-caption);
+  color: var(--text-dim);
+  max-width: 64px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── 管理按钮：与条目同尺寸，用虚线边框区分"这是设置不是导航"───── */
+.dock-manage {
+  border: 1px dashed var(--border);
+  background: transparent;
+  cursor: pointer;
+}
+.dock-manage:hover { border-style: solid; border-color: var(--accent); }
+
+/* ── 内容区为 Dock 预留的空间 ───────────────────────────────────
+   ⚠️ 此前 .content 固定 padding-bottom: 104px（只适配"底部 Dock"）。
+   Dock 移到顶部/左侧/右侧后，底部这 104px 就成了无意义空白，
+   而对应方向又会被遮挡 —— 必须按位置切换预留方向。
+   ⚠️ class 前缀是 **dock-page-pos-**（不是 dock-pos-）：后者是 .dock-wrap 的
+   定位规则，页面根若也用它，整个页面会被 translateX(-50%) 平移出视口。 */
+.page.dock-page-pos-bottom .content { padding-bottom: 104px; }
+.page.dock-page-pos-top .content { padding-top: 104px; }
+.page.dock-page-pos-left .content { padding-left: 104px; }
+.page.dock-page-pos-right .content { padding-right: 104px; }
+
+/* ── 窄屏适配 ───────────────────────────────────────────────────
+   窄屏只留图标、隐藏文字（靠 title 提示），避免 Dock 横向占满屏幕。
+   与基础样式同源，两端不再各写一份。 */
+@media (max-width: 480px) {
+  .dock-icon { width: 34px; height: 34px; }
+  .dock-label { display: none; }
+}
+
+/* ── 居中对齐（各位置的默认值，显式写出便于守卫与覆盖）────────── */
+.dock-wrap.dock-pos-bottom.dock-align-center { left: 50%; right: auto; transform: translateX(-50%); justify-content: center; }
+.dock-wrap.dock-pos-top.dock-align-center { left: 50%; right: auto; transform: translateX(-50%); justify-content: center; }
+.dock-wrap.dock-pos-left.dock-align-center { top: 50%; bottom: auto; transform: translateY(-50%); justify-content: center; }
+.dock-wrap.dock-pos-right.dock-align-center { top: 50%; bottom: auto; transform: translateY(-50%); justify-content: center; }

@@ -51,6 +51,12 @@
   --glass-border: rgba(255, 255, 255, 0.75);
   --glass-blur: 20px;
   --glass-saturate: 1.25;      /* 轻微提饱和，避免背后图片发灰 */
+  /* Dock 栏底色：把"本色"与"透明度"拆开存。
+   * 背景透明度要做成可调参数，就必须让 alpha 独立于颜色 ——
+   * 否则只能靠 color-mix()（Chrome 111+/Firefox 113+/Safari 16.2+ 才有），
+   * 老浏览器会整条声明失效 → Dock 变成透明，背景直接穿透。
+   * 拆成 RGB 三元组后，任意浏览器都能用 rgb(var(--dock-rgb) / <alpha>) 组合。 */
+  --dock-rgb: 255, 255, 255;
   --divider: rgba(16, 32, 56, 0.08);
   --surface: #eef2f8;          /* 页面基底（focus 光环外圈用） */
 
@@ -132,6 +138,8 @@
     --glass-bg: rgba(28, 36, 50, 0.58);
     --glass-bg-strong: rgba(28, 36, 50, 0.76);
     --glass-border: rgba(255, 255, 255, 0.14);
+    /* Dock 栏深色底本色（透明度由 --dock-opacity 独立控制） */
+    --dock-rgb: 28, 36, 50;
     --divider: rgba(255, 255, 255, 0.09);
     --surface: #0d1420;
 
