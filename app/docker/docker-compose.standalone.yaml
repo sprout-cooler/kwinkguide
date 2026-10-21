@@ -21,7 +21,7 @@
 services:
   kwinkguide:
     # Docker Hub 镜像地址；本地自建镜像可改成自己的标签
-    image: ${KG_IMAGE:-kwinkguide/kwinkguide:latest}
+    image: ${KG_IMAGE:-kwinkii/kwinkguide:latest}
     container_name: kwinkguide
     restart: unless-stopped
 

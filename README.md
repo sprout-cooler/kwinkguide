@@ -87,7 +87,7 @@ docker run -d --name kwinkguide --restart unless-stopped \
   --network host \
   -e DATA_DIR=/data -e STATIC_DIR=/app/www -e DEVICE_PORT=39232 \
   -v kwinkguide-data:/data \
-  kwinkguide/kwinkguide:latest
+  kwinkii/kwinkguide:latest
 ```
 
 打开 `http://<你的NAS-IP>:8080` 即是管理页。
