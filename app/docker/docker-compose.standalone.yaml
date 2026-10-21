@@ -1,0 +1,67 @@
+# KwinkGuide 独立 Docker 编排（脱离 fnOS 专用）
+#
+# 用途：给**第三方 NAS / 普通 Linux 主机 / Docker Hub 用户**用普通 Docker 部署，
+#       不需要飞牛 fnOS，也不需要 .fpk 安装包。
+#       fnOS 用户请用 docker-compose.yaml（那份带统一网关与版本化镜像标签）。
+#
+# 与 fnOS 版的差异（都体现在下面的注释里）：
+#   · 不设 SOCKET_PATH  → 服务端**降级为纯 TCP**（监听 8080），不依赖统一网关
+#   · 不设 GATEWAY_PREFIX → 前端自动探测前缀（frontend/src/api.js 的 detectBase），
+#                          无 /app/xxx 路径时 BASE 为空，直接用根路径
+#   · 数据落在具名卷 / 绑定目录，不再用 fnOS 的 ${TRIM_PKGVAR}
+#   · 镜像直接用 Docker Hub 上的发布标签，不再本地 build
+#
+# 启动：
+#   docker compose -f docker-compose.standalone.yaml up -d
+# 停止（保留数据）：
+#   docker compose -f docker-compose.standalone.yaml down
+# 彻底清除（含数据）：
+#   docker compose -f docker-compose.standalone.yaml down -v
+
+services:
+  kwinkguide:
+    # Docker Hub 镜像地址；本地自建镜像可改成自己的标签
+    image: ${KG_IMAGE:-kwinkguide/kwinkguide:latest}
+    container_name: kwinkguide
+    restart: unless-stopped
+
+    # ⚠️ 用 host 网络而非端口映射：
+    #    ① 设备直连端口（插件 Bearer 通道）由服务端**运行时真实 bind** 决定
+    #       （被占用会自动换到 39233/39234…，最终值写进 /data/device_port
+    #       并通过 /api/health 广播），用端口映射会导致"映射的端口"与
+    #       "实际 bind 的端口"不一致，插件连不上；
+    #    ② 服务端要取本机局域网 IP 生成可访问的内网地址（内外网切换用），
+    #       host 网络下拿到的是真实网卡 IP。
+    #    代价：不能同时跑多个实例（端口会冲突），这是有意为之。
+    network_mode: host
+
+    environment:
+      # 数据目录：SQLite、favicon 缓存、设备端口记录都落这里
+      - DATA_DIR=/data
+      # 前端构建产物在镜像内
+      - STATIC_DIR=/app/www
+      # 设备直连端口（浏览器插件直连 NAS 的 Bearer 通道）。
+      # 0 = 关闭该通道（只用网页端）。用 0 时插件无法直连，需改走配对码。
+      - DEVICE_PORT=${KG_DEVICE_PORT:-39232}
+      # Docker 识别：读宿主 /var/run/docker.sock 自动发现容器。
+      # 不挂载则此功能不可用（其余功能全部正常）——见下方 volumes 注释。
+      - DOCKER_SOCK=/var/run/docker.sock
+      # ⚠️ 故意**不设** GATEWAY_PREFIX 与 SOCKET_PATH：
+      #    纯 Docker 部署没有 fnOS 统一网关，服务端据此降级为纯 TCP（监听 8080），
+      #    前端也会自动探测到"无 /app/xxx 前缀"而直接用根路径。
+      #    显式写空值反而可能在不同 compose 版本下被当成"设了空串"而行为不同。
+
+    volumes:
+      # 数据持久化：SQLite 库 + favicon 缓存 + 设备端口记录，升级/重建不丢
+      - kgdata:/data
+
+      # 🔴 Docker 容器自动识别（**可选**）：
+      #    docker.sock 等价于宿主 root 权限，只读挂载也只是降低误操作风险。
+      #    想要"容器起来自动出现在导航里"才需要它；
+      #    不需要就整行删掉，用手动添加导航即可。
+      #    ⚠️ 挂载前请确认宿主 /var/run/docker.sock 存在（部分 NAS 用别的路径，
+      #       如 /volume1/@docker/docker.sock，需按实际路径改）。
+      # - /var/run/docker.sock:/var/run/docker.sock:ro
+
+volumes:
+  kgdata:

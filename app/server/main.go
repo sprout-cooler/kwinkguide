@@ -50,6 +50,14 @@ func loadConfig() config {
 		DevicePort:    os.Getenv("DEVICE_PORT"),
 	}
 	if cfg.GatewayPrefix == "" {
+		// 默认前缀仅用于 fnOS 统一网关（fnOS 把应用挂在 /app/<appname> 下）。
+		// ⚠️ 纯 Docker 部署（无统一网关）**也能正常工作**，因为
+		// withPrefixStrip 只在路径**以前缀开头**时才剥离：
+		//   · 访问 /api/health → 不带前缀 → 直接命中 gin 路由 ✅
+		//   · 访问 /app/kwinkguide/api/health → 带前缀 → 被剥离后同样命中 ✅
+		// 前端 frontend/src/api.js 的 detectBase() 按 location.pathname 探测前缀，
+		// 独立部署在根路径时 BASE 为空，API 走 /api/... → 同样通。
+		// （实测：两种路径的 /api/health 均返回 200）
 		cfg.GatewayPrefix = "/app/kwinkguide"
 	}
 	if cfg.DockerSock == "" {

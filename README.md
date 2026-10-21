@@ -3,9 +3,9 @@
 > 装在飞牛 fnOS NAS 上的个人导航页：**浏览器新标签页 + NAS 网页端 + 手机浏览器**，三端同一份数据。
 > 容器起来了自动出现在导航里，插件离线加的书签会自动合并回 NAS，多端不丢、不串。
 
-[![版本](https://img.shields.io/badge/fpk-v0.5.27-3d7bff?style=flat-square)](#版本与文档)
-[![插件](https://img.shields.io/badge/插件-v0.4.25-2fa96e?style=flat-square)](#版本与文档)
-[![平台](https://img.shields.io/badge/platform-x86-6b7a90?style=flat-square)](#已知边界)
+[![版本](https://img.shields.io/badge/fpk-v0.5.43-defc798?style=flat-square)](#版本与文档)
+[![插件](https://img.shields.io/badge/插件-v0.4.39-defc798?style=flat-square)](#版本与文档)
+[![平台](https://img.shields.io/badge/fpk-x86_%20%7C%20docker-amd64%2Barm64-6b7a90?style=flat-square)](#已知边界)
 
 ---
 
@@ -49,15 +49,67 @@
 
 ## 安装
 
-### 一、NAS 端（必需）
+> **两种部署形态**，按你的环境选：
+>
+> | 形态 | 适合谁 | 怎么装 |
+> |---|---|---|
+> | **飞牛 fnOS 应用包** | 有飞牛 NAS 的用户 | 应用中心手动安装 `.fpk`（下方「一」） |
+> | **独立 Docker 镜像** | 第三方 NAS / 普通 Linux / 云主机 | `docker compose up -d`（下方「二」） |
+>
+> 两者是**同一份代码、同一套功能**，不是两个产品。区别只在：fnOS 版走统一网关并自动挂载
+> `docker.sock`；独立版用纯 HTTP 端口，`docker.sock` 需自己决定是否挂。
+
+### 一、NAS 端（飞牛 fnOS）
 
 1. 在飞牛 fnOS 打开**应用中心 → 手动安装**，上传 `releases/kwinkguide_<版本>_x86_<日期>.fpk`；
 2. 安装完成后在桌面（或应用列表）打开「KwinkGuide 导航」；
 3. 首次启动 compose 会自动构建并拉起容器（`/var/run/docker.sock` 只读挂载，容器状态/端口识别依赖它）。
 
 > ⚠️ 需要 fnOS **v1.1.3100 以上**（实测目标机 v1.2.0800），宿主架构 **x86**（本项目未提供 arm 版本）。
+> 👉 想要 arm64（树莓派 / ARM 软路由 / ARM 盒子）请用下面的**独立 Docker 镜像**。
 
-### 二、浏览器插件（可选但推荐）
+### 二、独立 Docker 部署（第三方 NAS / 普通 Linux）
+
+镜像同时提供 **linux/amd64** 与 **linux/arm64** 两个架构。
+
+**方式 A：docker compose（推荐）**
+
+```bash
+mkdir -p kwinkguide && cd kwinkguide
+curl -O https://gitee.com/cool_fashion_palace_2514978304/kwink-guide/raw/master/app/docker/docker-compose.standalone.yaml
+docker compose -f docker-compose.standalone.yaml up -d
+```
+
+**方式 B：docker run**
+
+```bash
+docker run -d --name kwinkguide --restart unless-stopped \
+  --network host \
+  -e DATA_DIR=/data -e STATIC_DIR=/app/www -e DEVICE_PORT=39232 \
+  -v kwinkguide-data:/data \
+  kwinkguide/kwinkguide:latest
+```
+
+打开 `http://<你的NAS-IP>:8080` 即是管理页。
+
+| 配置 | 说明 |
+|---|---|
+| `--network host` | **必须用 host 网络**：设备直连端口由服务端运行时真实 bind（被占用会自动换端口），端口映射会导致插件连不上 |
+| `DATA_DIR` / `-v ...:/data` | 数据持久化（SQLite、favicon 缓存、设备端口记录），**务必挂卷**，否则重建容器会丢数据 |
+| `DEVICE_PORT` | 浏览器插件直连 NAS 的端口，默认 39232；设为 `0` 则关闭该通道（只能用网页端） |
+| `docker.sock` 挂载 | **可选**，见下 |
+
+**想要「容器起来自动出现在导航里」？** 那才需要挂载 `docker.sock`（在 compose 里取消注释）：
+
+```yaml
+- /var/run/docker.sock:/var/run/docker.sock:ro
+```
+
+> ⚠️ `docker.sock` 等价于宿主 root 权限，只读挂载只是降低误操作风险。
+> 不需要自动识别容器的话，**整行删掉**即可，其余功能完全不受影响。
+> 部分 NAS 的 socket 路径不是 `/var/run/docker.sock`（如 `/volume1/@docker/docker.sock`），按实际路径改。
+
+### 三、浏览器插件（可选但推荐）
 
 从 `releases/kwinkguide-ext-<版本>-chrome.zip` / `-edge.zip` / `-firefox.zip` 三选一：
 
@@ -67,9 +119,17 @@
 
 ### 三、授权连接
 
-1. 插件或网页端打开后点「账号授权登录」，会跳到 NAS 上的授权页；
-2. 用**飞牛账号**登录并确认，插件自动拿到设备令牌并连上 NAS；
-3. 之后数据自动双向同步，无需再手动配置。
+**飞牛 fnOS 部署**：插件或网页端打开后点「账号授权登录」，会跳到 NAS 上的授权页；
+用**飞牛账号**登录并确认，插件自动拿到设备令牌并连上 NAS。
+
+**独立 Docker 部署**：没有 fnOS 账号体系，走**配对码**机制——
+
+- **网页端**：打开即自动完成自配对（`/api/pair/start` 取码 → `/api/pair` 换令牌），
+  **不需要你手动操作**，直接看到自己的导航数据；
+- **浏览器插件**：options 页「方式二：配对码」→ 填 NAS 地址与 6 位配对码
+  → 配对码在 **Web 端 KwinkGuide → 设置 → 生成配对码** 处获取（10 分钟有效，一次性使用）。
+
+两种授权方式产生的是同一种设备令牌，后续同步行为完全一致。
 
 ## 同步机制
 
@@ -118,7 +178,7 @@ kwinkguide/
 ├── config/               # privilege（权限）与 resource（资源声明）
 ├── app/
 │   ├── server/           # Go 服务端：API、opLog、同步、favicon、热榜、分享、书签导入…
-│   ├── docker/           # compose + Dockerfile + .dockerignore
+│   ├── docker/           # compose（fnOS 版 + 独立版）、Dockerfile、.dockerignore
 │   ├── www/              # 前端构建产物（打包进 fpk）
 │   └── ui/               # 桌面入口配置（iframe + 网关前缀）
 ├── frontend/src/         # Web 管理页 / 导航页源码
@@ -148,14 +208,34 @@ bash scripts/build.sh            # 自动递增 manifest.version → 构建前�
 python scripts/make_ext_zips.py  # 产出三端插件 zip
 ```
 
+### 构建 Docker 镜像（多架构）
+
+```bash
+bash scripts/build_docker.sh                      # 本地多架构构建（输出 OCI 归档，不推送）
+bash scripts/build_docker.sh --push               # 构建并推送到 Docker Hub
+bash scripts/build_docker.sh --push --tag 0.5.43  # 指定版本标签
+bash scripts/build_docker.sh --load               # 单架构载入本地 docker（调试用）
+```
+
+- **架构**：`linux/amd64` + `linux/arm64`（buildx + QEMU；Go 阶段是交叉编译，不依赖模拟速度）
+- **版本标签**：取自 `app/server/version.txt`（与 `manifest` 同源，单一事实来源），额外打 `latest`
+- **防误覆盖**：推送前检查远端是否已有同 tag，存在则报错退出（需显式 `--force`）
+- **两条发布线互不干扰**：fpk 线（飞牛，宿主仅 x86）与 Docker 线（第三方，多架构）
+
+> 独立部署用的 compose 在 `app/docker/docker-compose.standalone.yaml`，
+> 与 fnOS 专用的 `docker-compose.yaml` 分开——后者依赖 fnOS 的 `${TRIM_APPDEST}` /
+> `${TRIM_PKGVAR}` 与统一网关，第三方用户拿不到这些变量。
+
 ### 测试与守卫
 
 | 脚本 | 作用 |
 |---|---|
-| `scripts/sync_smoke_test.mjs` | 同步协议冒烟测试（24 项断言：幂等/冲突/tombstone/游标回滚/设置乐观锁/分享/合并…）。需先起本地服务：`node scripts/sync_smoke_test.mjs http://127.0.0.1:8099` |
-| `scripts/ui_guards_test.mjs` | 前端静态守卫（5 项）：展示格式化、主题变量、Vue API 导入、模板结构、**下线残留** |
+| `scripts/sync_smoke_test.mjs` | 同步协议冒烟测试（幂等/冲突/tombstone/游标回滚/设置乐观锁/分享/合并…）。需先起本地服务：`node scripts/sync_smoke_test.mjs http://127.0.0.1:8099` |
+| `scripts/ui_guards_test.mjs` | 前端静态守卫（21 项）：展示格式化、主题变量、Vue API 导入、模板结构、**下线残留**、**Dock 同源与产物一致性** |
+| `scripts/dock_logic_test.mjs` | Dock 共享逻辑单测（18 项）：候选检索、基底保留、参数区间夹取、枚举校验 |
 | `scripts/plugin_persist_test.mjs` | 持久化逻辑单测（7 项）：快照构建/截断/合并兜底、设置缓存、卡片缓存 TTL |
-| `scripts/e2e_newtab_persist.mjs` | 真实浏览器端到端（9 项）：加载未打包扩展 → 刷新恢复 → 快照兜底 → 主题与卡片断言 → 产出深浅色截图 |
+| `scripts/e2e_newtab_persist.mjs` | 真实浏览器端到端（32 项）：加载未打包扩展 → 刷新恢复 → 快照兜底 → 主题与卡片断言 → 产出深浅色截图 |
+| `scripts/e2e_web_ui.mjs` | Web 端 UI 验收（34 项）：设置中心、Dock 管理（挑条目/检索/外观参数/图标描边）、容器面板 |
 
 > 端到端脚本依赖 Playwright，但它**不是项目依赖**（避免污染仓库）。跑法：
 > `PLAYWRIGHT_MODULE=file:///<你的路径>/node_modules/playwright/index.js node scripts/e2e_newtab_persist.mjs`
@@ -165,8 +245,9 @@ python scripts/make_ext_zips.py  # 产出三端插件 zip
 
 | 组件 | 当前版本 |
 |---|---|
-| NAS 应用（fpk） | **0.5.27** |
-| 浏览器插件 | **0.4.25**（Chrome / Edge / Firefox 同源） |
+| NAS 应用（fpk，飞牛 fnOS） | **0.5.43** |
+| 浏览器插件 | **0.4.39**（Chrome / Edge / Firefox 同源） |
+| Docker 镜像（第三方 NAS / Linux） | **0.5.43**（linux/amd64 + linux/arm64） |
 
 - 详细设计与开发计划：[`开发说明.md`](开发说明.md)（含架构、Roadmap、历次踩坑与取舍）
 - 发布材料：[`docs/`](docs/)
@@ -174,7 +255,14 @@ python scripts/make_ext_zips.py  # 产出三端插件 zip
 
 ## 已知边界（如实说明）
 
-- **仅 x86 架构**：本项目未提供 arm/ARM 构建。
+- **fnOS 应用包仅 x86**：`.fpk` 不提供 arm 版本（宿主限制）。
+  👉 **独立 Docker 镜像提供 linux/amd64 + linux/arm64**，arm64 设备用 Docker 形态。
+- **独立部署不要直接暴露公网**：数据接口都走 Bearer 令牌（实测未带令牌返回 401），
+  但有两个**引导入口是免鉴权**的 —— `/api/pair/start`（发 6 位配对码，10 分钟有效）
+  与 `/api/ext/grant/mint`（无 fnOS 登录态时回落单租户）。
+  公网部署请放在反向代理后面并加访问控制，或只在内网使用。
+- **`docker.sock` 等价宿主 root**：只读挂载只是降低误操作风险。
+  不需要「容器自动识别」就不要挂。
 - **Safari 宿主 App 已搁置**：需要 Apple 开发者账号与 Mac 环境，材料保留在
   [`docs/safari.md`](docs/safari.md)，恢复时按该文档接续；Chrome/Edge/Firefox 不受影响。
 - **热榜与 favicon 依赖外部公开源**：热榜当前用百度热搜（30 分钟缓存）；微博/知乎接口需鉴权故未启用。

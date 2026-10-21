@@ -1,0 +1,34 @@
+# Docker 构建上下文排除（构建上下文 = app/，见 docker/Dockerfile 的 COPY server/ 与 COPY www）
+#
+# ⚠️ fnpack 打包**不认** .dockerignore（fnpack 有自己的 slim 逻辑），
+#    但 docker build 认 —— 这里是给 Docker Hub / 第三方用户构建时用的。
+
+# Go 构建产物与缓存（Dockerfile 里是 go build 现编，不需要预编译产物）
+server/kwinkguide-server
+server/*.exe
+server/kwinkguide
+server/bin/
+
+# 运行时数据（SQLite 与 WAL 副本）绝不能进镜像
+*.db
+*.db-shm
+*.db-wal
+data/
+bin/
+# 前端构建产物：由 Dockerfile COPY www 拷入；这里排除的是源码目录与依赖
+node_modules/
+frontend/node_modules/
+**/node_modules/
+**/__pycache__/
+**/*.pyc
+
+# 版本控制与编辑器
+.git/
+.gitignore
+.vscode/
+.idea/
+*.swp
+
+# 日志与临时文件
+*.log
+tmp/

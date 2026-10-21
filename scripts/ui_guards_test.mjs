@@ -631,4 +631,77 @@ ok('Dock 外观参数：样式与解析同源、无写死值、四个位置齐�
   ok('Dock 条目按钮：基线重置齐全（插件端无全局 reset 时的兜底），两端产物规则逐字节一致')
 }
 
+// ---- 独立 Docker 部署形态守卫（2026-10-21）----
+// 两条发布线并存：fnOS 版（走统一网关、宿主 x86）与独立版（纯 TCP、多架构）。
+// 混用会让第三方用户直接起不来：fnOS 版依赖 ${TRIM_APPDEST}/${TRIM_PKGVAR}，
+// 独立版依赖具名卷 + host 网络。
+{
+  const fnosCompose = read('../app/docker/docker-compose.yaml')
+  const standalone = read('../app/docker/docker-compose.standalone.yaml')
+
+  // ① 独立版**不得**出现 fnOS 专有变量（第三方用户没有这些）
+  //    ⚠️ 只看**实际配置行**（去掉注释），否则会被说明文字里的变量名误判
+  const standaloneCode = standalone
+    .split('\n').filter((l) => !l.trim().startsWith('#')).join('\n')
+  for (const v of ['TRIM_APPDEST', 'TRIM_PKGVAR', 'TRIM_SERVICE_PORT', 'TRIM_TEMP_LOGFILE']) {
+    assert.ok(!standaloneCode.includes(v),
+      `docker-compose.standalone.yaml 不得依赖 fnOS 变量 ${v}（第三方用户没有）`)
+  }
+  // ② 独立版必须用 host 网络（设备直连端口由服务端运行时真实 bind，端口映射会不一致）
+  assert.ok(/network_mode:\s*host/.test(standalone),
+    'docker-compose.standalone.yaml 必须用 network_mode: host（端口映射会与运行时 bind 的端口不一致）')
+  // ③ 独立版必须持久化数据（SQLite 在 /data）
+  assert.ok(/:\/data/.test(standalone), 'docker-compose.standalone.yaml 必须挂载 /data 卷（SQLite 持久化）')
+  // ④ docker.sock 挂载必须**默认注释掉**（等价宿主 root，不是必需项）
+  //    ⚠️ 注释行里说明"怎么开"是必要的，故只检查**未被注释**的挂载行
+  const sockActive = standalone
+    .split('\n').filter((l) => !l.trim().startsWith('#'))
+    .find((l) => l.includes('docker.sock:/var/run/docker.sock'))
+  assert.ok(!sockActive,
+    'docker.sock 挂载必须默认注释掉（等价宿主 root 权限，不应默认开启）')
+  // ⑤ 独立版不得设 GATEWAY_PREFIX / SOCKET_PATH（不设即降级为纯 TCP；
+  //    显式写空值在不同 compose 版本下行为可能不同）
+  assert.ok(!/GATEWAY_PREFIX=/.test(standaloneCode),
+    'docker-compose.standalone.yaml 不应设 GATEWAY_PREFIX（不设即默认空，服务端据此降级为 TCP）')
+  assert.ok(!/SOCKET_PATH=/.test(standaloneCode),
+    'docker-compose.standalone.yaml 不应设 SOCKET_PATH（有它就只走 Unix Socket，第三方没有网关）')
+  // ⑥ fnOS 版必须保留版本化镜像标签（升级不重建镜像是"改了没生效"的头号根因）
+  assert.ok(/image:\s*kwinkguide:\d+\.\d+\.\d+/.test(fnosCompose),
+    'fnOS 版 compose 必须用版本化 image 标签（否则升级 fpk 不会重建镜像）')
+  assert.ok(/--build/.test(read('../cmd/main')) || /compose up -d --build/.test(read('../cmd/main')),
+    'cmd/main 必须用 compose up -d --build（升级时强制重建镜像）')
+  // ⑦ Dockerfile 必须带 OCI label（Docker Hub 页面展示）
+  const dockerfile = read('../app/docker/Dockerfile')
+  for (const l of ['org.opencontainers.image.title', 'org.opencontainers.image.version',
+                   'org.opencontainers.image.source', 'org.opencontainers.image.licenses']) {
+    assert.ok(dockerfile.includes(l), `Dockerfile 缺少 OCI label ${l}`)
+  }
+  // ⑧ .dockerignore 必须存在（构建上下文排除；app/bin 有 18MB 编译产物）
+  assert.ok(fs.existsSync(path.join(rootDir, 'app/.dockerignore')),
+    'app/.dockerignore 缺失（app/bin 的编译产物会被打进构建上下文）')
+  // ⑨ 构建脚本必须存在且默认多架构
+  const buildDocker = read('../scripts/build_docker.sh')
+  assert.ok(buildDocker.includes('linux/amd64,linux/arm64'),
+    'scripts/build_docker.sh 默认必须构建 amd64 + arm64 双架构')
+  assert.ok(buildDocker.includes('buildx'), 'scripts/build_docker.sh 必须用 buildx')
+  // ⑩ 🔴 Dockerfile 的 TARGETARCH 必须**不带默认值**地重新声明（2026-10-21 实测踩坑）
+  //     写成 `ARG TARGETARCH=amd64` → 默认值反过来覆盖 buildx 的自动注入 →
+  //     arm64 镜像里塞进 x86-64 二进制（实测 e_machine=0x3e 而非 0xb7，
+  //     arm64 设备上直接 exec format error）。
+  //     Docker 文档要求：automatic platform ARG 在 stage 内要 "redefine it without a value"。
+  assert.ok(/^ARG TARGETARCH\s*$/m.test(dockerfile),
+    'Dockerfile 必须用不带默认值的 `ARG TARGETARCH`（带默认值会覆盖 buildx 注入，导致 arm64 镜像里是 x86 二进制）')
+  assert.ok(!/^ARG TARGETARCH=\S+/m.test(dockerfile),
+    'Dockerfile 的 ARG TARGETARCH 不得带默认值（会覆盖 buildx 注入值）')
+  assert.ok(!/^ARG TARGETOS=\S+/m.test(dockerfile),
+    'Dockerfile 的 ARG TARGETOS 不得带默认值（同上）')
+  // 必须用 BUILDPLATFORM 固定编译阶段（否则 arm64 编译器要靠 QEMU 模拟，极慢）
+  assert.ok(/FROM --platform=\$BUILDPLATFORM/.test(dockerfile),
+    'Dockerfile 编译阶段必须用 `FROM --platform=$BUILDPLATFORM`（否则 arm64 编译靠 QEMU 模拟，实测 >20 分钟未完成）')
+  // ⑪ 构建脚本必须给 builder 配镜像源（docker-container driver 不继承 daemon.json 的 registry-mirrors）
+  assert.ok(/buildkitd\.toml|registry-mirrors|mirrors/i.test(buildDocker),
+    'scripts/build_docker.sh 必须给 buildx builder 配镜像源（docker-container driver 不继承 daemon.json 的 registry-mirrors，国内直连 Docker Hub 会 i/o timeout）')
+  ok('独立 Docker 形态：与 fnOS 版 compose 严格分离（无 fnOS 变量 / host 网络 / 数据卷 / sock 默认注释 / 双架构构建）')
+}
+
 console.log(`\n前端守卫（格式化 + 主题 + Vue 导入 + 结构 + 下线残留 + UI 升级 + 设置一致性 + 模板绑定 + 重复声明 + 职责边界 + 控件同源 + 壁纸预设 + Dock 同源 + Dock 添加现有导航）：${passed} 项通过`)
