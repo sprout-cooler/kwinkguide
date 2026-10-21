@@ -701,6 +701,18 @@ ok('Dock 外观参数：样式与解析同源、无写死值、四个位置齐�
   // ⑪ 构建脚本必须给 builder 配镜像源（docker-container driver 不继承 daemon.json 的 registry-mirrors）
   assert.ok(/buildkitd\.toml|registry-mirrors|mirrors/i.test(buildDocker),
     'scripts/build_docker.sh 必须给 buildx builder 配镜像源（docker-container driver 不继承 daemon.json 的 registry-mirrors，国内直连 Docker Hub 会 i/o timeout）')
+  // ⑫ 🔴 兼容性：Dockerfile 必须同时兼容 **普通 docker build**（fnOS 版走这条）
+  //     与 **buildx**（独立版走这条）。
+  //     fnOS 的 cmd/main 用 `compose up -d --build` → 普通 docker build，
+  //     此时 BUILDPLATFORM/TARGETARCH **不会被自动注入**：
+  //       · `FROM --platform=$BUILDPLATFORM` 展开为空 → 会不会报错必须验证；
+  //       · ARG TARGETARCH 不注入 → RUN 里必须用 ${TARGETARCH:-amd64} 兜底。
+  //     所以 RUN 的 go build 那行必须带 :- 兜底。
+  //     ⚠️ GOOS= 与 go build 可能分行写（用 \ 续行），所以要看整个 RUN 块。
+  const buildStage = dockerfile.slice(dockerfile.indexOf('AS build'), dockerfile.indexOf('FROM alpine'))
+  assert.ok(/GOOS=\$\{TARGETOS:-linux\}/.test(buildStage) && /GOARCH=\$\{TARGETARCH:-amd64\}/.test(buildStage),
+    'Dockerfile 的 go build 必须用 ${TARGETOS:-linux}/${TARGETARCH:-amd64} 兜底' +
+    '（fnOS 走普通 docker build，不会注入这两个 ARG）')
   ok('独立 Docker 形态：与 fnOS 版 compose 严格分离（无 fnOS 变量 / host 网络 / 数据卷 / sock 默认注释 / 双架构构建）')
 }
 
