@@ -221,10 +221,20 @@ bash scripts/build_docker.sh --load               # 单架构载入本地 docker
 - **版本标签**：取自 `app/server/version.txt`（与 `manifest` 同源，单一事实来源），额外打 `latest`
 - **防误覆盖**：推送前检查远端是否已有同 tag，存在则报错退出（需显式 `--force`）
 - **两条发布线互不干扰**：fpk 线（飞牛，宿主仅 x86）与 Docker 线（第三方，多架构）
+- **换仓库**：`--image registry.cn-hangzhou.aliyuncs.com/<命名空间>/kwinkguide`
+  即可推到任意 registry（阿里云 ACR / 腾讯云 CCR / GitHub CR / Quay 均实测可达）
 
 > 独立部署用的 compose 在 `app/docker/docker-compose.standalone.yaml`，
 > 与 fnOS 专用的 `docker-compose.yaml` 分开——后者依赖 fnOS 的 `${TRIM_APPDEST}` /
 > `${TRIM_PKGVAR}` 与统一网关，第三方用户拿不到这些变量。
+
+> ⚠️ **国内网络推 Docker Hub 会被阻断（2026-10-21 实测）**：
+> `registry-1.docker.io` 与 `auth.docker.io` 的 **TLS 握手被定向重置**
+> （同一 IP 下 SNI=registry-1.docker.io 失败、SNI=gitee.com 正常），
+> 且 DNS 被污染到 Facebook 的 IPv6 段（连公共 DNS 都查错）。
+> **拉取不受影响**（daemon.json 的 registry-mirrors 走加速器），**只有推送受影响**。
+> 脚本已内置**推送前连通性预检**：不通会立刻报错并列出可达的替代仓库，
+> 不会干等到超时。国内建议直接推阿里云 ACR。
 
 ### 测试与守卫
 

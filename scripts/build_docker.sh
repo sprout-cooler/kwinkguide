@@ -113,6 +113,43 @@ fi
 echo "==> 镜像: $TAGS"
 echo "==> 架构: $PLATFORMS"
 
+# ---- 🔴 推送前连通性预检（必须在 push 之前做）----
+# 真实事故（2026-10-21）：国内网络下 registry-1.docker.io 走不通，
+#   症状是 docker login 直接 "context deadline exceeded"，
+#   而 buildx 的拉取走镜像加速器是通的 → 极易误判成"构建慢"而干等几十分钟。
+#   ⚠️ 阻断形态实测是 **SNI 定向阻断**：同一 IP 下
+#      SNI=registry-1.docker.io → TLS 握手被重置（no peer certificate）
+#      SNI=gitee.com / cloudflare.com → 握手正常
+#   所以必须单独探测 Docker Hub 的 API 端点，不能只看 TCP 能不能连。
+if [ "$PUSH" = "1" ]; then
+  # 从镜像地址推导 registry 主机（没有显式主机就是 Docker Hub）
+  REG_HOST="$(printf '%s' "$IMAGE" | awk -F/ '{if (NF>=2 && $1 ~ /[.:]/ || $1 ~ /^(localhost|registry)/) print $1; else print "registry-1.docker.io"}')"
+  case "$IMAGE" in
+    */*) : ;;
+  esac
+  echo "==> 预检 $REG_HOST 连通性（TLS 握手）"
+  HUB_OK=0
+  if command -v curl >/dev/null 2>&1; then
+    if curl -s -m 10 -o /dev/null "https://$REG_HOST/v2/" 2>/dev/null; then HUB_OK=1; fi
+  fi
+  if [ "$HUB_OK" = "0" ]; then
+    echo "ERROR: 无法连接 $REG_HOST（TLS 握手被阻断或超时），无法推送。" >&2
+    echo "       实测形态（2026-10-21）：国内网络对 registry-1.docker.io 是 **SNI 定向阻断**" >&2
+    echo "       —— 同一 IP 下 SNI=registry-1.docker.io 握手被重置，SNI=gitee.com 正常；" >&2
+    echo "       DNS 还被污染到 Facebook 的 IPv6 段（face:b00c），连公共 DNS 查出来都是错的。" >&2
+    echo "       拉取不受影响（daemon.json 的 registry-mirrors 走加速器），只有推送受影响。" >&2
+    echo "       可行替代（实测均可达，HTTP 401 = 协议正常）：" >&2
+    echo "         · 阿里云 ACR  registry.cn-hangzhou.aliyuncs.com/<命名空间>/<仓库>" >&2
+    echo "         · 腾讯云 CCR  ccr.ccs.tencentyun.com/<命名空间>/<仓库>" >&2
+    echo "         · GitHub CR  ghcr.io/<用户名>/<仓库>" >&2
+    echo "         · Quay       quay.io/<用户名>/<仓库>" >&2
+    echo "       用 --image 指定完整地址即可（脚本已支持），例如：" >&2
+    echo "         bash scripts/build_docker.sh --push --image registry.cn-hangzhou.aliyuncs.com/<你的命名空间>/kwinkguide" >&2
+    exit 1
+  fi
+  echo "    连通正常"
+fi
+
 # ---- 同标签已存在检查（避免误覆盖已发布版本）----
 if [ "$PUSH" = "1" ] && [ "$FORCE" != "1" ]; then
   if "$DOCKER" manifest inspect "$IMAGE:$TAG" >/dev/null 2>&1; then
