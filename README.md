@@ -6,6 +6,7 @@
 [![版本](https://img.shields.io/badge/fpk-v0.5.43-defc798?style=flat-square)](#版本与文档)
 [![插件](https://img.shields.io/badge/插件-v0.4.39-defc798?style=flat-square)](#版本与文档)
 [![平台](https://img.shields.io/badge/fpk-x86_%20%7C%20docker-amd64%2Barm64-6b7a90?style=flat-square)](#已知边界)
+[![Docker](https://img.shields.io/badge/Docker_Hub-kwink%2Fkwinkguide-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/kwink/kwinkguide)
 
 ---
 
@@ -72,6 +73,9 @@
 
 镜像同时提供 **linux/amd64** 与 **linux/arm64** 两个架构。
 
+> 📦 **镜像地址**：`docker.io/kwink/kwinkguide`（标签 `0.5.43` / `latest`）
+> Docker Hub 页面：<https://hub.docker.com/r/kwink/kwinkguide>
+
 **方式 A：docker compose（推荐）**
 
 ```bash
@@ -87,7 +91,7 @@ docker run -d --name kwinkguide --restart unless-stopped \
   --network host \
   -e DATA_DIR=/data -e STATIC_DIR=/app/www -e DEVICE_PORT=39232 \
   -v kwinkguide-data:/data \
-  kwinkii/kwinkguide:latest
+  kwink/kwinkguide:latest
 ```
 
 打开 `http://<你的NAS-IP>:8080` 即是管理页。

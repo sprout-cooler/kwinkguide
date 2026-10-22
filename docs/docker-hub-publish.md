@@ -35,14 +35,14 @@ docker buildx version
 
 ```bash
 # 交互式输入密码（更安全，不进 shell history）
-docker login -u kwinkii
+docker login -u kwink
 # 粘贴 Token：dckr_pat_...
 ```
 
 或用管道（**注意：密码会进 shell history**）：
 
 ```bash
-echo 'dckr_pat_你的Token' | docker login -u kwinkii --password-stdin
+echo 'dckr_pat_你的Token' | docker login -u kwink --password-stdin
 ```
 
 ### 2. 构建双架构镜像
@@ -61,8 +61,8 @@ docker buildx build \
   --platform linux/amd64,linux/arm64 \
   --build-arg VERSION=0.5.43 \
   --file app/docker/Dockerfile \
-  --tag kwinkii/kwinkguide:0.5.43 \
-  --tag kwinkii/kwinkguide:latest \
+  --tag kwink/kwinkguide:0.5.43 \
+  --tag kwink/kwinkguide:latest \
   --push app
 ```
 
@@ -70,13 +70,13 @@ docker buildx build \
 
 ```bash
 # 看 manifest 列表（应含 amd64 + arm64）
-docker buildx imagetools inspect kwinkii/kwinkguide:0.5.43
+docker buildx imagetools inspect kwink/kwinkguide:0.5.43
 
 # 看各架构二进制是否正确（关键！manifest 有 arm64 ≠ 镜像里是 arm64 二进制）
-docker buildx imagetools inspect --raw kwinkii/kwinkguide:0.5.43 | head -50
+docker buildx imagetools inspect --raw kwink/kwinkguide:0.5.43 | head -50
 ```
 
-浏览器打开 <https://hub.docker.com/r/kwinkii/kwinkguide/tags> 应能看到两个 tag。
+浏览器打开 <https://hub.docker.com/r/kwink/kwinkguide/tags> 应能看到两个 tag。
 
 ---
 
@@ -113,8 +113,8 @@ scp -i ~/.ssh/id_ed25519_fn_nas root@192.168.31.204:/vol2/docker/kwinkguide-amd6
 
 ```bash
 gunzip -c kwinkguide-amd64.tar.gz | docker load
-docker tag kwinkguide/kwinkguide:0.5.43 kwinkii/kwinkguide:0.5.43
-docker push kwinkii/kwinkguide:0.5.43
+docker tag kwinkguide/kwinkguide:0.5.43 kwink/kwinkguide:0.5.43
+docker push kwink/kwinkguide:0.5.43
 ```
 
 ---
@@ -166,7 +166,7 @@ bash scripts/build_docker.sh --push \
 **必须解包核对 ELF 头**（这个坑本项目真踩过）：
 
 ```bash
-docker create --name tmpkw kwinkii/kwinkguide:0.5.43
+docker create --name tmpkw kwink/kwinkguide:0.5.43
 docker cp tmpkw:/app/kwinkguide-server ./kgsrv
 docker rm tmpkw
 od -An -tx1 -N20 ./kgsrv | head -1
@@ -182,7 +182,7 @@ od -An -tx1 -N20 ./kgsrv | head -1
 
 1. 在 Docker Hub 页面补 **Description / README**（可从 `README.md` 摘一段）；
 2. 在 `releases/` 记录镜像 digest 与平台列表，随发版提交进 Git（项目纪律：版本化产物同步留档）；
-3. 把 compose 里的镜像地址确认是 `kwinkii/kwinkguide:latest`（已同步）。
+3. 把 compose 里的镜像地址确认是 `kwink/kwinkguide:latest`（已同步）。
 
 ---
 

@@ -36,7 +36,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-IMAGE="${KG_IMAGE:-kwinkii/kwinkguide}"
+IMAGE="${KG_IMAGE:-kwink/kwinkguide}"
 PLATFORMS="linux/amd64,linux/arm64"
 PUSH=0
 LOAD=0
