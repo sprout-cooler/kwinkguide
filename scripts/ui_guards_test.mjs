@@ -713,6 +713,23 @@ ok('Dock 外观参数：样式与解析同源、无写死值、四个位置齐�
   assert.ok(/GOOS=\$\{TARGETOS:-linux\}/.test(buildStage) && /GOARCH=\$\{TARGETARCH:-amd64\}/.test(buildStage),
     'Dockerfile 的 go build 必须用 ${TARGETOS:-linux}/${TARGETARCH:-amd64} 兜底' +
     '（fnOS 走普通 docker build，不会注入这两个 ARG）')
+  // ⑬ 🔴 代理三条通路必须都处理（2026-10-22 Windows + Clash Verge 实测踩坑）：
+  //     ① CLI（login/push）→ 读 HTTP_PROXY/HTTPS_PROXY
+  //     ② Docker 引擎 → Docker Desktop 独立设置，不读终端环境变量
+  //     ③ buildkit 容器 → 只认 buildkitd.toml 的 [worker.proxy]
+  //     漏任何一条的表现：①"context deadline exceeded" ②"Bad Gateway" ③"failed to fetch oauth token"
+  assert.ok(/HTTP_PROXY|HTTPS_PROXY/.test(buildDocker),
+    'scripts/build_docker.sh 必须能感知 HTTP_PROXY/HTTPS_PROXY（CLI 通路：login/push）')
+  assert.ok(/worker\.proxy|\[worker\.proxy\]/.test(buildDocker),
+    'scripts/build_docker.sh 必须支持给 buildkit 配 [worker.proxy]（容器通路：不继承宿主环境变量）')
+  assert.ok(/host\.docker\.internal/.test(buildDocker),
+    'scripts/build_docker.sh 必须把 127.0.0.1 代理改写为 host.docker.internal（容器内的 127.0.0.1 指向容器自己）')
+  // 预检必须在**容器内**测：宿主 curl 通 ≠ 容器通（实测 Clash TUN 关时宿主 200、容器 502）
+  assert.ok(/docker.*run.*alpine|wget -S/.test(buildDocker),
+    'scripts/build_docker.sh 的连通性预检必须在容器内执行（宿主通不代表容器通）')
+  // 预检判据不能用 wget 退出码（401→1、网络失败→4 都非 0），必须看有没有 HTTP 响应
+  assert.ok(/grep -q ['"]?HTTP\//.test(buildDocker),
+    "预检判据必须用「是否收到 HTTP 响应」（wget 遇 401 返回 1、连不上返回 4，退出码无法区分）")
   ok('独立 Docker 形态：与 fnOS 版 compose 严格分离（无 fnOS 变量 / host 网络 / 数据卷 / sock 默认注释 / 双架构构建）')
 }
 

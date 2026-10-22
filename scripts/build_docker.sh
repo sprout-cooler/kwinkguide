@@ -13,12 +13,23 @@
 #   · Docker Hub → 第三方 NAS / 普通 Linux（多架构，无网关）
 #
 # 关键设计：
-#   · 多架构用 **buildx**（QEMU 模拟执行 arm64 的 alpine 阶段）；
-#     Go 编译阶段是交叉编译（纯 Go sqlite，CGO_ENABLED=0），不依赖 QEMU 速度。
+#   · 多架构用 **buildx**；Go 编译阶段是**交叉编译**（纯 Go sqlite，CGO_ENABLED=0），
+#     只有运行阶段的 alpine 需要 QEMU → 避免 arm64 编译靠模拟（实测 >20 分钟未完成）。
 #   · 版本标签来自 app/server/version.txt（与 manifest 同源，单一事实来源），
 #     额外打 `latest` 便于 `docker compose pull`。
 #   · 标签只新增不覆盖语义由 Docker Hub 自身保证（同 tag 会被覆盖，
 #     所以脚本在推送前会检查远端是否已存在同 tag，除非显式 --force）。
+#
+# 🔴 代理三条通路（2026-10-22 Windows + Clash Verge 实测，务必分清）：
+#   ① CLI（docker login / push）→ 读 HTTP_PROXY/HTTPS_PROXY 环境变量 ✅
+#   ② Docker 引擎拉镜像 → Docker Desktop 有**独立**代理设置
+#      （Settings → Resources → Proxies），不读终端环境变量
+#   ③ buildkit 容器拉镜像 → 只认 buildkitd.toml 的 [worker.proxy]，
+#      不继承宿主环境变量；且**与 Clash TUN 会打架**（TUN 开时再配代理 = 双代理 502）
+#   典型症状对照：
+#     "context deadline exceeded"  → 通路 ① 没挂代理
+#     "Bad Gateway"                → 通路 ②/③ 代理不通，或 ③ 配了双代理
+#     "failed to fetch oauth token" → 同上（拉取阶段拿不到 token）
 
 set -euo pipefail
 
@@ -79,27 +90,81 @@ if ! "$DOCKER" buildx version >/dev/null 2>&1; then
 fi
 BUILDER="${KG_BUILDER:-kwinkguide-multiarch}"
 
-# 🔴 关键：docker-container driver **不继承 daemon.json 的 registry-mirrors**。
+# 🔴 关键 1：docker-container driver **不继承 daemon.json 的 registry-mirrors**。
 #    国内网络直连 registry-1.docker.io 会 i/o timeout（实测 NAS 上：
 #    "dial tcp 69.171.227.37:443: i/o timeout"），表现为"构建卡住不动"。
 #    解决：给 builder 单独写一份 buildkitd.toml 配 mirrors。
-#    镜像源可通过 KG_MIRRORS 覆盖（逗号分隔）。
+#    镜像源可通过 KG_MIRRORS 覆盖（逗号分隔）；设 KG_MIRRORS= 即可禁用加速器（纯走代理时用）。
 MIRRORS="${KG_MIRRORS-docker.fnnas.com,docker.1ms.run}"
-BUILDKITD="${TMPDIR:-/tmp}/kg-buildkitd.toml"
+
+# 🔴 关键 2：**代理**。两条不同的通路，必须分别处理：
+#   · CLI（docker login / push）→ 读 HTTP_PROXY/HTTPS_PROXY 环境变量 ✅
+#   · buildkit 容器（build 时拉基础镜像）→ **不继承宿主环境变量**，
+#     必须在 buildkitd.toml 里写 [worker.proxy]。
+#   实测（2026-10-22，Windows + Clash Verge 7897）：
+#     不配代理 → 引擎内拉镜像报 "Bad Gateway"；
+#     配了 http://host.docker.internal:7897 → 引擎容器内访问 registry 返回 401 ✅
+#   代理地址可用 KG_PROXY 覆盖；自动探测顺序：
+#     ① KG_PROXY 显式指定 ② 宿主 HTTP_PROXY/HTTPS_PROXY ③ 不配代理
+#
+# 🔴🔴 **Clash TUN 模式下的双代理坑（2026-10-22 实测）**：
+#   Clash Verge 的 `tun.enable: true` 时，**容器流量已被 TUN 接管**，
+#   此时 buildkit 再配 worker.proxy = 双重代理 → 502 Bad Gateway。
+#   反过来 `tun.enable: false` 时容器**不经过** Clash，
+#   容器内直连反而能通（实测容器内 wget 直连 auth.docker.io 成功拿到 token）。
+#   → 所以：**TUN 开着就别配 worker.proxy**（KG_PROXY= 显式置空）。
+#   → 用 `curl -s -x http://127.0.0.1:7897 https://api.ipify.org` 对比直连 IP，
+#     若两者相同 → TUN 已接管 → 不要配代理。
+PROXY="${KG_PROXY:-${HTTPS_PROXY:-${HTTP_PROXY:-}}}"
+# 容器内不能写 127.0.0.1（那是容器自己），要换成 host.docker.internal
+PROXY_IN_CTR="${PROXY/127.0.0.1/host.docker.internal}"
+PROXY_IN_CTR="${PROXY_IN_CTR/localhost/host.docker.internal}"
+[ -n "$PROXY" ] && [ "$PROXY_IN_CTR" = "$PROXY" ] && [ "$PROXY" != "http://host.docker.internal:7897" ] \
+  && PROXY_IN_CTR="http://host.docker.internal:${PROXY##*:}"
+
+# 临时配置文件路径：
+#   ⚠️ Windows 的 TMPDIR 常是 "C:\Users\...\Temp"（带盘符），拼成 "/tmp" 风格
+#      在 Git Bash 下会变成混合路径，某些工具会报 "embedded drive prefix" 类错误。
+#      这里统一用相对路径（放在仓库根的 .tmp-docker/ 下），跨平台都安全。
+BUILDER_TMP_DIR="$ROOT/.tmp-docker"
+mkdir -p "$BUILDER_TMP_DIR"
+BUILDKITD="$BUILDER_TMP_DIR/buildkitd.toml"
 {
-  echo "[registry.'docker.io']"
-  echo "  mirrors = [$(echo "$MIRRORS" | sed "s/,/', '/g; s/^/'/; s/$/'/")]"
+  if [ -n "$MIRRORS" ]; then
+    echo "[registry.'docker.io']"
+    echo "  mirrors = [$(echo "$MIRRORS" | sed "s/,/', '/g; s/^/'/; s/$/'/")]"
+  fi
+  if [ -n "$PROXY_IN_CTR" ]; then
+    echo "[worker.proxy]"
+    echo "  http  = \"$PROXY_IN_CTR\""
+    echo "  https = \"$PROXY_IN_CTR\""
+    echo "  no_proxy = \"localhost,127.0.0.1,::1,*.local\""
+  fi
 } > "$BUILDKITD"
 
 if ! "$DOCKER" buildx inspect "$BUILDER" >/dev/null 2>&1; then
-  echo "==> 创建 buildx builder: $BUILDER（镜像源: $MIRRORS）"
+  echo "==> 创建 buildx builder: $BUILDER"
+  [ -n "$MIRRORS" ] && echo "    镜像源: $MIRRORS"
+  [ -n "$PROXY_IN_CTR" ] && echo "    代理:   $PROXY_IN_CTR（buildkit 容器内）"
   "$DOCKER" buildx create --name "$BUILDER" --driver docker-container --use --config "$BUILDKITD"
 else
   "$DOCKER" buildx use "$BUILDER"
   echo "==> 复用 builder: $BUILDER"
+  # 已有 builder 的配置是**创建时固化**的 → 代理/镜像源变了必须重建。
+  # ⚠️ 不能用 `grep -q "$PROXY_IN_CTR"`：当 PROXY_IN_CTR 为空时，
+  #    grep 的空模式恒匹配 → 永远判定"一致" → 旧的代理配置永远清不掉。
+  #    正确做法：把"期望的代理串"与"容器内实际配置"都比对（实际配置为空时也要能判不等）。
+  WANT_PROXY="${PROXY_IN_CTR}"
+  GOT_PROXY="$("$DOCKER" buildx inspect "$BUILDER" --bootstrap 2>/dev/null \
+    | sed -n 's/.*https = .\(http[^'"'"']*\).*/\1/p' | head -n1)"
+  if [ "$WANT_PROXY" != "$GOT_PROXY" ]; then
+    echo "    代理配置不一致（现: ${GOT_PROXY:-无} → 期望: ${WANT_PROXY:-无}）→ 重建 builder"
+    "$DOCKER" buildx rm "$BUILDER" >/dev/null 2>&1 || true
+    "$DOCKER" buildx create --name "$BUILDER" --driver docker-container --use --config "$BUILDKITD"
+  fi
 fi
 "$DOCKER" buildx inspect --bootstrap >/dev/null 2>&1 || true
-rm -f "$BUILDKITD"
+rm -f "$BUILDKITD" 2>/dev/null || true
 # QEMU 模拟：只有**运行阶段**的基础镜像（alpine）需要在目标架构下执行 shell 命令时用得上。
 # Go 编译阶段已改为交叉编译（Dockerfile 用 TARGETARCH），不依赖 QEMU 速度。
 "$DOCKER" run --privileged --rm tonistiigi/binfmt --install arm64,arm 2>/dev/null \
@@ -127,13 +192,32 @@ if [ "$PUSH" = "1" ]; then
   case "$IMAGE" in
     */*) : ;;
   esac
-  echo "==> 预检 $REG_HOST 连通性（TLS 握手）"
+  echo "==> 预检 $REG_HOST 连通性"
   HUB_OK=0
-  if command -v curl >/dev/null 2>&1; then
-    if curl -s -m 10 -o /dev/null "https://$REG_HOST/v2/" 2>/dev/null; then HUB_OK=1; fi
+  # 🔴 **必须在容器内测**：buildkit 跑在容器里，宿主 curl 通 ≠ 容器通。
+  #    实测（2026-10-22，Clash TUN 关）：宿主 curl 经代理 200，
+  #    但容器内经 host.docker.internal:7897 → 502（双代理）。
+  #    反过来（TUN 开）容器内直连反而通。
+  #    判据用「有没有收到 HTTP 响应」而不是 wget 退出码：
+  #    wget 遇 401 返回 exit=1（HTTP 错误）、连不上返回 4（网络失败），
+  #    两者都非 0 → 只能看有没有 "HTTP/" 响应行。
+  if "$DOCKER" run --rm alpine:3.20 sh -c \
+       "wget -S -T 12 -O /dev/null https://$REG_HOST/v2/ 2>&1 | grep -q 'HTTP/'" >/dev/null 2>&1; then
+    HUB_OK=1
+    echo "    容器内连通正常"
+  else
+    # 退化：宿主测（只作为参考信息，不据此判定失败）
+    if command -v curl >/dev/null 2>&1; then
+      if curl -s -m 10 -o /dev/null "https://$REG_HOST/v2/" 2>/dev/null; then
+        echo "    宿主可达但容器内不可达 → 构建会失败" >&2
+        echo "    （Clash TUN 开启时：buildkit 别再配 worker.proxy，容器流量已被 TUN 接管）" >&2
+      else
+        echo "    宿主与容器内均不可达" >&2
+      fi
+    fi
   fi
   if [ "$HUB_OK" = "0" ]; then
-    echo "ERROR: 无法连接 $REG_HOST（TLS 握手被阻断或超时），无法推送。" >&2
+    echo "ERROR: 容器内无法连接 $REG_HOST，无法完成构建/推送。" >&2
     echo "       实测形态（2026-10-21）：国内网络对 registry-1.docker.io 是 **SNI 定向阻断**" >&2
     echo "       —— 同一 IP 下 SNI=registry-1.docker.io 握手被重置，SNI=gitee.com 正常；" >&2
     echo "       DNS 还被污染到 Facebook 的 IPv6 段（face:b00c），连公共 DNS 查出来都是错的。" >&2
@@ -147,7 +231,6 @@ if [ "$PUSH" = "1" ]; then
     echo "         bash scripts/build_docker.sh --push --image registry.cn-hangzhou.aliyuncs.com/<你的命名空间>/kwinkguide" >&2
     exit 1
   fi
-  echo "    连通正常"
 fi
 
 # ---- 同标签已存在检查（避免误覆盖已发布版本）----

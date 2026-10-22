@@ -35,3 +35,4 @@ releases/*.zip
 # 插件构建产物（三端目录形式，等下统一命名）
 extension/dist-chrome/
 extension/dist-firefox/
+.tmp-docker/
