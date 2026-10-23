@@ -730,6 +730,16 @@ ok('Dock 外观参数：样式与解析同源、无写死值、四个位置齐�
   // 预检判据不能用 wget 退出码（401→1、网络失败→4 都非 0），必须看有没有 HTTP 响应
   assert.ok(/grep -q ['"]?HTTP\//.test(buildDocker),
     "预检判据必须用「是否收到 HTTP 响应」（wget 遇 401 返回 1、连不上返回 4，退出码无法区分）")
+  // ⑬b 🔴 **加速器（mirrors）才是 buildx 的主解法，proxy 不是**（2026-10-23 实测修正）
+  //     实测：Windows 上 `docker pull` 通（走 Docker Desktop 内部代理 3128），
+  //     但 `docker buildx build` 报 oauth token Bad Gateway
+  //     → 根因是 buildkit **不继承 daemon.json 的 registry-mirrors**。
+  //     配了 builder 级 mirrors → 本机双架构构建实测通过。
+  //     另外加速器 **不代理认证**（/token 端点实测 403/404）→ 推送绕不开阻断。
+  assert.ok(/MIRRORS=/.test(buildDocker) && /registry\.'docker\.io'/.test(buildDocker),
+    "scripts/build_docker.sh 必须给 builder 配 registry-mirrors（buildkit 不继承 daemon.json 的，这是 buildx 能否成功的关键）")
+  assert.ok(/不继承/.test(buildDocker) && /mirrors/.test(buildDocker),
+    'scripts/build_docker.sh 注释必须写明「buildkit 不继承 daemon.json 的 registry-mirrors」')
   // ⑭ 🔴 Windows 专用 compose 必须独立成文件（2026-10-23 实测）
   //     Docker Desktop 的 host 网络 = WSL2 虚拟机，**不是 Windows 宿主**：
   //     实测 `network_mode: host` → 容器内服务正常（status:ok、监听 8080），

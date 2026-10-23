@@ -90,31 +90,37 @@ if ! "$DOCKER" buildx version >/dev/null 2>&1; then
 fi
 BUILDER="${KG_BUILDER:-kwinkguide-multiarch}"
 
-# 🔴 关键 1：docker-container driver **不继承 daemon.json 的 registry-mirrors**。
-#    国内网络直连 registry-1.docker.io 会 i/o timeout（实测 NAS 上：
-#    "dial tcp 69.171.227.37:443: i/o timeout"），表现为"构建卡住不动"。
-#    解决：给 builder 单独写一份 buildkitd.toml 配 mirrors。
-#    镜像源可通过 KG_MIRRORS 覆盖（逗号分隔）；设 KG_MIRRORS= 即可禁用加速器（纯走代理时用）。
+# 🔴 关键 1：docker-container driver **不继承 daemon.json 的 registry-mirrors**
+#    （它跑在独立 buildkit 容器里，只认自己的 buildkitd.toml）。
+#    → 加速器必须配在 **builder 级**，这是 buildx 构建能否成功的关键。
+#    实测（2026-10-23，Windows + Docker Desktop）：
+#      不配 mirrors → `failed to fetch oauth token: Post "https://auth.docker.io/token": Bad Gateway`
+#                     （注意：同一台机器上 `docker pull` 是通的，走的是 Docker Desktop
+#                      内部代理 http.docker.internal:3128；buildkit 不走那条路）
+#      配了 mirrors → 双架构构建全部 DONE，无 ERROR ✅
+#    镜像源可通过 KG_MIRRORS 覆盖（逗号分隔）；设 KG_MIRRORS= 即禁用加速器。
 MIRRORS="${KG_MIRRORS-docker.fnnas.com,docker.1ms.run}"
 
-# 🔴 关键 2：**代理**。两条不同的通路，必须分别处理：
+# 🔴 关键 2：**代理**（不是 buildx 的主解法，主解法是上面的 mirrors）
 #   · CLI（docker login / push）→ 读 HTTP_PROXY/HTTPS_PROXY 环境变量 ✅
-#   · buildkit 容器（build 时拉基础镜像）→ **不继承宿主环境变量**，
-#     必须在 buildkitd.toml 里写 [worker.proxy]。
-#   实测（2026-10-22，Windows + Clash Verge 7897）：
-#     不配代理 → 引擎内拉镜像报 "Bad Gateway"；
-#     配了 http://host.docker.internal:7897 → 引擎容器内访问 registry 返回 401 ✅
-#   代理地址可用 KG_PROXY 覆盖；自动探测顺序：
+#   · buildkit 容器 → **不继承宿主环境变量**，需在 buildkitd.toml 写 [worker.proxy]
+#   · 代理地址可用 KG_PROXY 覆盖；自动探测顺序：
 #     ① KG_PROXY 显式指定 ② 宿主 HTTP_PROXY/HTTPS_PROXY ③ 不配代理
 #
 # 🔴🔴 **Clash TUN 模式下的双代理坑（2026-10-22 实测）**：
 #   Clash Verge 的 `tun.enable: true` 时，**容器流量已被 TUN 接管**，
 #   此时 buildkit 再配 worker.proxy = 双重代理 → 502 Bad Gateway。
-#   反过来 `tun.enable: false` 时容器**不经过** Clash，
-#   容器内直连反而能通（实测容器内 wget 直连 auth.docker.io 成功拿到 token）。
-#   → 所以：**TUN 开着就别配 worker.proxy**（KG_PROXY= 显式置空）。
-#   → 用 `curl -s -x http://127.0.0.1:7897 https://api.ipify.org` 对比直连 IP，
-#     若两者相同 → TUN 已接管 → 不要配代理。
+#   反过来 `tun.enable: false` 时容器**不经过** Clash，容器内直连反而能通。
+#   → **TUN 开着就别配 worker.proxy**（KG_PROXY= 显式置空）。
+#   → 判据：`curl -s -x http://127.0.0.1:7897 https://api.ipify.org` 对比直连 IP，
+#     相同 → TUN 已接管 → 不要配代理。
+#
+# 🔴 **修正一处此前的错误方向（2026-10-23）**：
+#   之前把「给 buildkit 配 worker.proxy」当成本机构建失败的主解法 → 方向错了。
+#   本机 `docker pull` 一直通（走 Docker Desktop 内部代理 http.docker.internal:3128），
+#   只有 buildx 挂 → 根因是 buildkit **不继承 registry-mirrors**，
+#   **正解是 mirrors（关键 1），不是 proxy**。配 mirrors 后本机双架构构建实测通过。
+#   加速器还**不代理认证**（实测 /token 端点 403/404）→ 推送无法靠加速器绕过阻断。
 PROXY="${KG_PROXY:-${HTTPS_PROXY:-${HTTP_PROXY:-}}}"
 # 容器内不能写 127.0.0.1（那是容器自己），要换成 host.docker.internal
 PROXY_IN_CTR="${PROXY/127.0.0.1/host.docker.internal}"

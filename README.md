@@ -257,6 +257,50 @@ bash scripts/build_docker.sh --load               # 单架构载入本地 docker
 > 与 fnOS 专用的 `docker-compose.yaml` 分开——后者依赖 fnOS 的 `${TRIM_APPDEST}` /
 > `${TRIM_PKGVAR}` 与统一网关，第三方用户拿不到这些变量。
 
+### 🪞 镜像加速器（拉取加速，国内必备）
+
+**加速器只加速「拉取」，不加速「推送」** —— 它代理的是 blob/manifest 下载，
+认证仍走 `auth.docker.io`（实测加速器的 `/token` 端点返回 403/404，不代理认证）。
+
+**Windows / Docker Desktop**：
+
+Settings → Docker Engine → 在 JSON 里加 `registry-mirrors` → Apply & Restart：
+
+```json
+{
+  "registry-mirrors": [
+    "https://docker.fnnas.com",
+    "https://docker.1ms.run"
+  ]
+}
+```
+
+> 配置文件实际路径是 `%USERPROFILE%\.docker\daemon.json`（Windows 上直接改这个文件也行）。
+> 改完必须重启 Docker Desktop 才生效；用 `docker info | grep -A4 "Registry Mirrors"` 验证。
+
+**Linux / NAS**：`/etc/docker/daemon.json` 的 `registry-mirrors` 字段（同上格式）。
+
+**🔴 buildx 构建要单独配**（这是最容易漏的一步）：
+`docker-container` driver **不继承** daemon.json 的 `registry-mirrors`
+（它跑在独立 buildkit 容器里，只认自己的 `buildkitd.toml`）：
+
+```bash
+cat > buildkitd.toml <<'EOF'
+[registry."docker.io"]
+  mirrors = ["docker.fnnas.com", "docker.1ms.run"]
+EOF
+
+docker buildx create --name kgmulti --driver docker-container --use --config buildkitd.toml
+docker buildx use kgmulti
+```
+
+不配的话，构建时拉基础镜像会报
+`failed to fetch oauth token: Post "https://auth.docker.io/token": Bad Gateway`。
+本项目的 `scripts/build_docker.sh` **已自动处理**（自动建带 mirrors 的 builder）。
+
+> ⚠️ **不要在 buildkit 里再套一层代理**：Clash TUN 开启时容器流量已被接管，
+> 再配 `worker.proxy` = 双重代理 → 502。
+
 > ⚠️ **国内网络推 Docker Hub 会被阻断（2026-10-21 实测）**：
 > `registry-1.docker.io` 与 `auth.docker.io` 的 **TLS 握手被定向重置**
 > （同一 IP 下 SNI=registry-1.docker.io 失败、SNI=gitee.com 正常），
