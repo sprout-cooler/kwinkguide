@@ -756,6 +756,31 @@ ok('Dock 外观参数：样式与解析同源、无写死值、四个位置齐�
     assert.ok(/network_mode:\s*host/.test(standaloneCode),
       'docker-compose.standalone.yaml 必须保留 network_mode: host（Linux/NAS 上设备端口需运行时真实 bind）')
   }
+  // ⑮ 🔴 空态必须有真正的「添加导航」入口（2026-10-23 修复的真 bug）
+  //     症状：当前分类下无条目时点「添加条目」无响应。
+  //     真因：「添加导航」磁贴只存在于 `v-else` 的 grid 分支 →
+  //       分类为空时走 v-if 的空态分支，磁贴**根本不渲染**，
+  //       空态只有一句"点「添加导航」新建"的提示文字 → 用户点不到任何东西。
+  //     实测：纯 Docker 容器版首次使用（数据为空）必然命中；fnOS 版用同一份 App.vue 同样受影响。
+  const appVue = read('../frontend/src/App.vue')
+  const emptyBlock = appVue.slice(appVue.indexOf('class="empty"'), appVue.indexOf('class="grid"'))
+  assert.ok(emptyBlock.length > 0, 'App.vue 里找不到空态分支（.empty → .grid）')
+  assert.ok(/class="empty-add-btn"/.test(emptyBlock),
+    '空态分支里必须有 .empty-add-btn 按钮（否则分类为空时「添加导航」入口不存在 → 点击无响应）')
+  assert.ok(/@click="openAddItem"/.test(emptyBlock),
+    '空态按钮必须绑定 openAddItem（与网格磁贴走同一条路径，避免行为漂移）')
+  // 网格磁贴也统一走 openAddItem
+  assert.ok(/class="tile tile-add"[^>]*@click="openAddItem"/.test(appVue) ||
+             /@click="openAddItem"[\s\S]{0,80}class="tile tile-add"/.test(appVue),
+    '网格里的「添加导航」磁贴也必须走 openAddItem（与空态按钮同源）')
+  // openAddItem 必须存在，且不能用 editing.value = null（v-if="editing !== null" 会导致弹层不渲染）
+  assert.ok(/function openAddItem\s*\(/.test(appVue), 'App.vue 缺少 openAddItem 函数')
+  const openAddBody = appVue.slice(appVue.indexOf('function openAddItem'), appVue.indexOf('function openAddItem') + 400)
+  assert.ok(/editing\.value\s*=\s*\{\s*id:\s*''\s*\}/.test(openAddBody),
+    "openAddItem 必须赋 editing.value = { id: '' }（赋 null 会被 v-if=\"editing !== null\" 拦掉，弹层不渲染）")
+  // 不得再有 `editing = {}` 的旧写法（空对象语义不明确，易再踩 v-if）
+  assert.ok(!/@click="editing = \{\}"/.test(appVue),
+    'App.vue 不应再有 @click="editing = {}"（统一走 openAddItem）')
   ok('独立 Docker 形态：与 fnOS 版 compose 严格分离（无 fnOS 变量 / host 网络 / 数据卷 / sock 默认注释 / 双架构构建）')
 }
 

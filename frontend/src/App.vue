@@ -386,6 +386,15 @@ async function handleGroupChange(e) {
 }
 
 // ---- 数据操作 ----
+// 打开「新建条目」弹层。
+// 空态按钮与网格里的「添加导航」磁贴走**同一条路径**，避免两处行为漂移。
+// ⚠️ 不能直接 editing.value = null —— 模板里是 v-if="editing !== null"，
+//    赋 null 弹层不渲染。传 { id: '' }：editing.id 为空 → ItemModal 收到 null → 走新增模式。
+function openAddItem() {
+  if (readOnly.value) { showToast('只读分享链接不可修改'); return }
+  editing.value = { id: '' }
+}
+
 async function removeItem(it) {
   if (readOnly.value) { showToast('只读分享链接不可修改'); return }
   if (!window.confirm(`删除「${it.title}」？`)) return
@@ -679,10 +688,23 @@ onBeforeUnmount(() => {
           />
 
         <div class="tiles-panel">
+          <!-- 🔴 空态必须自带「添加导航」入口（2026-10-23 修复）
+               此前「添加导航」磁贴只存在于 v-else 的 grid 分支里，
+               → 分类下无条目时它根本不渲染，空态只有一句"点「添加导航」新建"的提示文字，
+               用户点不到任何东西 → 表现为"点击添加条目无响应"。
+               实测：纯 Docker 容器版首次使用（数据为空）必然命中；
+               fnOS 版用同一份 App.vue，同样受影响。
+               修法：空态里放一个真正的按钮，走同一条 openEdit 路径。 -->
           <div v-if="visibleItems.length === 0" class="empty">
             <div class="empty-icon">+</div>
             <p>这个分类还没有条目</p>
-            <p class="dim">点「添加导航」新建，或用左侧菜单切换分类</p>
+            <p v-if="!readOnly" class="dim">点下面的按钮新建，或用左侧菜单切换分类</p>
+            <button
+              v-if="!readOnly"
+              class="empty-add-btn"
+              type="button"
+              @click="openAddItem"
+            >＋ 添加导航</button>
           </div>
           <div v-else class="grid">
             <div
@@ -718,7 +740,7 @@ onBeforeUnmount(() => {
               </div>
             </div>
 
-            <div v-if="!readOnly" class="tile tile-add" @click="editing = {}">
+            <div v-if="!readOnly" class="tile tile-add" @click="openAddItem">
               <div class="tile-icon"><span class="plus">＋</span></div>
               <div class="tile-title dim">添加导航</div>
             </div>
@@ -1084,6 +1106,22 @@ onBeforeUnmount(() => {
   display: flex; align-items: center; justify-content: center; font-size: 28px;
 }
 .dim { color: var(--text-dim); }
+/* 空态的「添加导航」按钮（2026-10-23 修复：空态原本没有任何可点的添加入口）。
+   样式复用现有变量，不写死色值 —— 主题纪律要求两端变量齐全。 */
+.empty-add-btn {
+  margin-top: var(--sp-4);
+  padding: var(--sp-2) var(--sp-5);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--accent);
+  background: var(--glass-bg);
+  color: var(--accent);
+  font-size: var(--fs-body); line-height: var(--lh-body);
+  cursor: pointer;
+  transition: background .15s, border-color .15s, transform .15s;
+}
+.empty-add-btn:hover { background: var(--glass-bg-strong); }
+.empty-add-btn:active { transform: scale(0.98); }
+.empty-add-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .source-tip {
   max-width: var(--shell-width); margin: 0 auto var(--sp-3);
   padding: var(--sp-3) var(--sp-4); border-radius: var(--radius-control);

@@ -663,6 +663,93 @@ try {
   })
   await page.waitForTimeout(400)
 
+  // ── 空分类「添加导航」入口（回归：2026-10-23 修复的真 bug）──
+  // 症状：当前分类下无条目时点「添加条目」无响应。
+  // 真因：「添加导航」磁贴只存在于 v-else 的 grid 分支，空态分支里根本没有它，
+  //       空态只有一句"点「添加导航」新建"的提示文字 → 用户点不到任何东西。
+  // 现在空态里有真正的按钮（.empty-add-btn），与网格磁贴走同一条 openAddItem 路径。
+  //
+  // ⚠️ 这里**必须真断言**，不能"没找到就跳过"—— 上一版就是这么写的，
+  //    结果侧栏新建分类失败（window.prompt 未处理）却报"36 项全部通过"= 假通过。
+  {
+    // 新建分类走 window.prompt（Sidebar.vue 的 addGroup）→ 必须接住对话框
+    const promptName = '空态回归用分类'
+    let dialogSeen = false
+    const onDialog = async (d) => {
+      dialogSeen = true
+      if (d.type() === 'prompt') await d.accept(promptName)
+      else await d.accept()
+    }
+    page.on('dialog', onDialog)
+    await page.locator('.side-add').first().click()
+    await page.waitForTimeout(1200)
+    page.off('dialog', onDialog)
+
+    if (!dialogSeen) throw new Error('侧栏新建分类未弹出 prompt，无法构造空分类')
+
+    // 选中刚建的分类（最后一个侧栏项，排除「全部」）
+    const groupCount = await page.evaluate(() => {
+      const items = [...document.querySelectorAll('.side-item')]
+      const last = items[items.length - 1]
+      if (last) last.click()
+      return items.length
+    })
+    await page.waitForTimeout(900)
+
+    const emptyState = await page.evaluate(() => {
+      const empty = document.querySelector('.empty')
+      const btn = document.querySelector('.empty-add-btn')
+      return {
+        hasEmpty: !!empty,
+        hasBtn: !!btn,
+        btnText: btn ? btn.textContent.trim() : '',
+        btnVisible: btn ? (() => { const r = btn.getBoundingClientRect(); return r.width > 0 && r.height > 0 })() : false,
+        modalCount: document.querySelectorAll('[role="dialog"], .modal-mask, .modal, .item-modal').length,
+        activeLabel: document.querySelector('.side-item.active')?.textContent?.trim() || '',
+      }
+    })
+    // 🔴 硬断言：进不了空态就是失败，不许静默跳过
+    if (!emptyState.hasEmpty) {
+      throw new Error(`未能进入空态（侧栏 ${groupCount} 项，当前=${emptyState.activeLabel}）`)
+    }
+    ok(`空分类进入空态（侧栏 ${groupCount} 项，当前="${emptyState.activeLabel}"，.empty 存在）`)
+
+    if (!emptyState.hasBtn) throw new Error('空态里没有 .empty-add-btn —— 这正是本次要修的 bug')
+    if (!emptyState.btnVisible) throw new Error('空态的 .empty-add-btn 不可见')
+    ok(`空态有可点的「添加导航」按钮（文本="${emptyState.btnText}"，可见）`)
+
+    await page.locator('.empty-add-btn').first().click()
+    await page.waitForTimeout(700)
+    const after = await page.evaluate(() =>
+      document.querySelectorAll('[role="dialog"], .modal-mask, .modal, .item-modal').length)
+    if (after <= emptyState.modalCount) {
+      throw new Error(`点空态「添加导航」没打开弹层（弹层数 ${emptyState.modalCount} → ${after}）`)
+    }
+    ok(`空态点「添加导航」能打开编辑弹层（弹层数 ${emptyState.modalCount} → ${after}）`)
+
+    // 弹层里的字段是否可用（新增模式：标题/地址输入框存在且可编辑）
+    const formReady = await page.evaluate(() => {
+      const inputs = [...document.querySelectorAll('.modal input, .item-modal input, [role="dialog"] input')]
+      // ItemModal 的 placeholder 是「例如：Jellyfin 影视」/「例如：192.168.1.10:8096…」
+      const ph = inputs.map((i) => i.placeholder || '')
+      return {
+        count: inputs.length,
+        hasTitle: ph.some((p) => /例如|标题|名称/.test(p)),
+        hasUrl: ph.some((p) => /192\.168|http|地址/.test(p)),
+      }
+    })
+    if (formReady.count === 0) throw new Error('弹层里没有任何输入框')
+    if (!formReady.hasTitle) throw new Error('弹层里找不到标题输入框')
+    ok(`弹层表单可用（输入框 ${formReady.count} 个，标题=${formReady.hasTitle}，地址=${formReady.hasUrl}）`)
+
+    // 关掉弹层，别影响后续断言
+    await page.evaluate(() => {
+      const cancel = [...document.querySelectorAll('button')].find((b) => /取消/.test(b.textContent))
+      if (cancel) cancel.click()
+    })
+    await page.waitForTimeout(300)
+  }
+
   // 深浅两套主题各出一张真实截图
   await page.screenshot({ path: 'releases/e2e-web-light.png' })
   await page.emulateMedia({ colorScheme: 'dark' })
