@@ -701,7 +701,7 @@ onBeforeUnmount(() => {
             <p v-if="!readOnly" class="dim">点下面的按钮新建，或用左侧菜单切换分类</p>
             <button
               v-if="!readOnly"
-              class="empty-add-btn"
+              class="kg-empty-add"
               type="button"
               @click="openAddItem"
             >＋ 添加导航</button>
@@ -1106,22 +1106,7 @@ onBeforeUnmount(() => {
   display: flex; align-items: center; justify-content: center; font-size: 28px;
 }
 .dim { color: var(--text-dim); }
-/* 空态的「添加导航」按钮（2026-10-23 修复：空态原本没有任何可点的添加入口）。
-   样式复用现有变量，不写死色值 —— 主题纪律要求两端变量齐全。 */
-.empty-add-btn {
-  margin-top: var(--sp-4);
-  padding: var(--sp-2) var(--sp-5);
-  border-radius: var(--radius-control);
-  border: 1px solid var(--accent);
-  background: var(--glass-bg);
-  color: var(--accent);
-  font-size: var(--fs-body); line-height: var(--lh-body);
-  cursor: pointer;
-  transition: background .15s, border-color .15s, transform .15s;
-}
-.empty-add-btn:hover { background: var(--glass-bg-strong); }
-.empty-add-btn:active { transform: scale(0.98); }
-.empty-add-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* 空态的「添加导航」按钮样式在 shared/empty-state.css（与插件端同源，单一定义）。 */
 .source-tip {
   max-width: var(--shell-width); margin: 0 auto var(--sp-3);
   padding: var(--sp-3) var(--sp-4); border-radius: var(--radius-control);

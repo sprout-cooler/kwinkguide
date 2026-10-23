@@ -1,0 +1,34 @@
+/* KwinkGuide 空态「添加导航」按钮（NAS Web 端 / 插件新标签页 共用一份）
+ *
+ * 【为什么抽出来】2026-10-23 修的 bug：分类下无条目时「添加导航」入口不存在
+ *   （磁贴只在 grid 分支里，空态分支只有一句提示文字 → 用户点不到任何东西）。
+ *   两端是同一个 bug、同一套结构，若各自写一份样式，参数一多必然分叉
+ *   （本项目已多次踩坑：Dock 样式、按钮基线重置都是各写一份后分叉）。
+ *
+ * 【同源纪律】本文件是**唯一一份**定义，NAS 端（frontend/src/App.vue）与
+ *   插件端（extension/src/newtab/App.vue）都 import 它。
+ *
+ * 🔴 【插件端必须自带按钮基线重置】：
+ *   NAS 端有全局 `button { border:none; background:none }`（frontend/src/style.css），
+ *   插件端**没有**（shared/controls.css 的 reset 只在 .kg-controls 作用域内生效）。
+ *   → 不写这行，插件端按钮会带浏览器默认黑边框（2026-10-20 实机截图确认过这个坑）。
+ */
+
+.kg-empty-add {
+  /* 基线重置：两端一致，插件端尤其需要 */
+  border: 1px solid var(--accent);
+  background: var(--glass-bg);
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  cursor: pointer;
+
+  margin-top: var(--sp-4);
+  padding: var(--sp-2) var(--sp-5);
+  border-radius: var(--radius-control);
+  transition: background .15s, border-color .15s, transform .15s;
+}
+.kg-empty-add:hover { background: var(--glass-bg-strong); }
+.kg-empty-add:active { transform: scale(0.98); }
+.kg-empty-add:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

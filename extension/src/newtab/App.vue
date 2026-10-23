@@ -784,10 +784,16 @@ onBeforeUnmount(() => clearInterval(clockTimer))
         </div>
 
         <div class="tiles-panel">
+        <!-- 🔴 空态必须自带「添加导航」入口（2026-10-23 修复，与 Web 端同一问题）
+             「添加导航」磁贴只存在于下面的 grid 分支 → 零条目时进空态，
+             磁贴不渲染，而空态只有一句"点「添加导航」新建"的提示文字 →
+             用户点不到任何东西（实测：hasEmpty=true 但 hasTileAdd=false）。
+             现在空态里放真正的按钮，走同一条 openNew 路径。 -->
         <div v-if="items.length === 0 && !unpaired" class="empty">
           <div class="empty-icon">+</div>
           <p>还没有导航条目</p>
-          <p class="dim">点「添加导航」新建，或用左侧菜单切换分类</p>
+          <p class="dim">点下面的按钮新建，或用左侧菜单切换分类</p>
+          <button class="kg-empty-add" type="button" @click="openNew">＋ 添加导航</button>
         </div>
         <div v-else-if="visibleItems.length || items.length" class="grid">
           <div v-for="it in visibleItems" :key="it.id" class="tile" role="button" tabindex="0"

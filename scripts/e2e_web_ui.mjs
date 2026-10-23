@@ -667,7 +667,7 @@ try {
   // 症状：当前分类下无条目时点「添加条目」无响应。
   // 真因：「添加导航」磁贴只存在于 v-else 的 grid 分支，空态分支里根本没有它，
   //       空态只有一句"点「添加导航」新建"的提示文字 → 用户点不到任何东西。
-  // 现在空态里有真正的按钮（.empty-add-btn），与网格磁贴走同一条 openAddItem 路径。
+  // 现在空态里有真正的按钮（.kg-empty-add），与网格磁贴走同一条 openAddItem 路径。
   //
   // ⚠️ 这里**必须真断言**，不能"没找到就跳过"—— 上一版就是这么写的，
   //    结果侧栏新建分类失败（window.prompt 未处理）却报"36 项全部通过"= 假通过。
@@ -698,7 +698,7 @@ try {
 
     const emptyState = await page.evaluate(() => {
       const empty = document.querySelector('.empty')
-      const btn = document.querySelector('.empty-add-btn')
+      const btn = document.querySelector('.kg-empty-add')
       return {
         hasEmpty: !!empty,
         hasBtn: !!btn,
@@ -714,11 +714,11 @@ try {
     }
     ok(`空分类进入空态（侧栏 ${groupCount} 项，当前="${emptyState.activeLabel}"，.empty 存在）`)
 
-    if (!emptyState.hasBtn) throw new Error('空态里没有 .empty-add-btn —— 这正是本次要修的 bug')
-    if (!emptyState.btnVisible) throw new Error('空态的 .empty-add-btn 不可见')
+    if (!emptyState.hasBtn) throw new Error('空态里没有 .kg-empty-add —— 这正是本次要修的 bug')
+    if (!emptyState.btnVisible) throw new Error('空态的 .kg-empty-add 不可见')
     ok(`空态有可点的「添加导航」按钮（文本="${emptyState.btnText}"，可见）`)
 
-    await page.locator('.empty-add-btn').first().click()
+    await page.locator('.kg-empty-add').first().click()
     await page.waitForTimeout(700)
     const after = await page.evaluate(() =>
       document.querySelectorAll('[role="dialog"], .modal-mask, .modal, .item-modal').length)

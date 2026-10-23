@@ -595,6 +595,90 @@ try {
   })
   await page.waitForTimeout(300)
 
+  // ── 零条目空态的「添加导航」入口（回归：2026-10-23 修复的真 bug）──
+  // 症状：一条导航都没有时，插件端空态里点不到任何东西（无法新建第一条）。
+  // 真因：「添加导航」磁贴只在 grid 分支里，零条目时进空态分支 → 磁贴不渲染，
+  //       空态只有一句"点「添加导航」新建"的提示文字。
+  // 实测（修复前）：hasEmpty=true 但 hasEmptyBtn=false 且 hasTileAdd=false。
+  {
+    // 新开一个页，注入「已配对 + 零条目」状态
+    const emptyPage = await ctx.newPage()
+    await emptyPage.goto(`chrome-extension://${extId}/newtab.html`)
+    await emptyPage.waitForTimeout(2000)
+    await emptyPage.evaluate(async () => {
+      const db = await new Promise((res, rej) => {
+        const r = indexedDB.open('kwinkguide', 2)
+        r.onupgradeneeded = () => {
+          const d = r.result
+          if (!d.objectStoreNames.contains('items')) d.createObjectStore('items', { keyPath: 'id' })
+          if (!d.objectStoreNames.contains('conflicts')) d.createObjectStore('conflicts', { keyPath: 'id' })
+        }
+        r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error)
+      })
+      // ⚠️ 必须**清空** items：同一 profile 下前面的用例已写入过条目，
+      //    本地库优先于快照，只改 chrome.storage.local 是不够的。
+      await new Promise((res, rej) => {
+        const tx = db.transaction(['items'], 'readwrite')
+        const store = tx.objectStore('items')
+        store.clear()
+        tx.oncomplete = () => res()
+        tx.onerror = () => rej(tx.error)
+      })
+      // ⚠️ 快照键名是 'items.snapshot'，字段名是 rows（见 shared/snapshot.js 的 SNAPSHOT_KEY）
+      await chrome.storage.local.set({
+        gatewayBase: 'http://127.0.0.1:65530/app/kwinkguide',
+        nasOrigin: 'http://127.0.0.1:39232',
+        auth: { token: 'e2e-token', owner: 'local', device_id: 'e2e-empty-device', username: 'e2e' },
+        cursor: 0,
+        'items.snapshot': { rows: [], groups: [], at: Date.now() },
+      })
+    })
+    await emptyPage.reload()
+    await emptyPage.waitForTimeout(2200)
+
+    const emptyState = await emptyPage.evaluate(() => {
+      const btn = document.querySelector('.kg-empty-add')
+      const grid = document.querySelector('.grid')
+      const tiles = document.querySelectorAll('.tile').length
+      return {
+        hasEmpty: !!document.querySelector('.empty'),
+        hasBtn: !!btn,
+        btnText: btn ? btn.textContent.trim() : '',
+        btnVisible: btn ? (() => { const r = btn.getBoundingClientRect(); return r.width > 0 && r.height > 0 })() : false,
+        btnBg: btn ? getComputedStyle(btn).backgroundColor : '',
+        btnBorder: btn ? getComputedStyle(btn).borderTopWidth + ' ' + getComputedStyle(btn).borderTopStyle : '',
+        modalCount: document.querySelectorAll('.modal-mask, [role="dialog"]').length,
+        // 诊断用：为什么没进空态
+        diag: { hasGrid: !!grid, tileCount: tiles, bodyLen: document.body.innerHTML.length },
+      }
+    })
+    // 🔴 硬断言：进不了空态 / 没按钮 = 失败，不许静默跳过
+    if (!emptyState.hasEmpty) {
+      throw new Error('插件端零条目时未进入空态（诊断：' + JSON.stringify(emptyState.diag) + '）')
+    }
+    ok('插件端零条目进入空态（.empty 存在）')
+    if (!emptyState.hasBtn) throw new Error('插件端空态里没有 .kg-empty-add —— 正是本次要修的 bug')
+    if (!emptyState.btnVisible) throw new Error('插件端空态的 .kg-empty-add 不可见')
+    ok(`插件端空态有可点的「添加导航」按钮（文本="${emptyState.btnText}"，可见）`)
+    // 样式：插件端没有全局 button reset → 必须自带基线，否则带浏览器默认黑框
+    if (!/solid/.test(emptyState.btnBorder)) throw new Error(`按钮边框异常：${emptyState.btnBorder}`)
+    if (!/rgba|rgb/.test(emptyState.btnBg)) throw new Error(`按钮背景异常：${emptyState.btnBg}`)
+    ok(`插件端按钮基线正确（边框 ${emptyState.btnBorder}，背景 ${emptyState.btnBg}，无浏览器默认黑框）`)
+
+    await emptyPage.locator('.kg-empty-add').first().click()
+    await emptyPage.waitForTimeout(700)
+    const after = await emptyPage.evaluate(() => ({
+      modalCount: document.querySelectorAll('.modal-mask, [role="dialog"]').length,
+      title: document.querySelector('.modal h3')?.textContent?.trim() || '',
+      inputs: document.querySelectorAll('.modal input').length,
+    }))
+    if (after.modalCount <= emptyState.modalCount) {
+      throw new Error(`点空态「添加导航」没打开弹层（${emptyState.modalCount} → ${after.modalCount}）`)
+    }
+    ok(`插件端点空态「添加导航」能打开弹层（${emptyState.modalCount} → ${after.modalCount}，标题「${after.title}」，输入框 ${after.inputs}）`)
+    await emptyPage.close()
+  }
+
   // 留一张真实截图（浅色 + 深色各一张），便于人工核对卡片边界
   // ⚠️ 上面的滚轮断言会把页面滚下去，截图前必须回到顶部，否则拍不到时钟与搜索条
   await page.evaluate(() => window.scrollTo(0, 0))

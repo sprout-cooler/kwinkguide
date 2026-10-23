@@ -775,8 +775,8 @@ ok('Dock 外观参数：样式与解析同源、无写死值、四个位置齐�
   const appVue = read('../frontend/src/App.vue')
   const emptyBlock = appVue.slice(appVue.indexOf('class="empty"'), appVue.indexOf('class="grid"'))
   assert.ok(emptyBlock.length > 0, 'App.vue 里找不到空态分支（.empty → .grid）')
-  assert.ok(/class="empty-add-btn"/.test(emptyBlock),
-    '空态分支里必须有 .empty-add-btn 按钮（否则分类为空时「添加导航」入口不存在 → 点击无响应）')
+  assert.ok(/class="kg-empty-add"/.test(emptyBlock),
+    '空态分支里必须有 .kg-empty-add 按钮（否则分类为空时「添加导航」入口不存在 → 点击无响应）')
   assert.ok(/@click="openAddItem"/.test(emptyBlock),
     '空态按钮必须绑定 openAddItem（与网格磁贴走同一条路径，避免行为漂移）')
   // 网格磁贴也统一走 openAddItem
@@ -791,6 +791,34 @@ ok('Dock 外观参数：样式与解析同源、无写死值、四个位置齐�
   // 不得再有 `editing = {}` 的旧写法（空对象语义不明确，易再踩 v-if）
   assert.ok(!/@click="editing = \{\}"/.test(appVue),
     'App.vue 不应再有 @click="editing = {}"（统一走 openAddItem）')
+
+  // ⑯ 🔴 **插件端是同一个 bug**（2026-10-23 实测确认）
+  //     实测（真实 Chromium 加载未打包扩展 + 注入零条目）：
+  //       hasEmpty=true 但 hasEmptyBtn=false 且 hasTileAdd=false
+  //       → 插件端零条目时同样点不到任何东西。
+  //     触发条件与 Web 端略有不同（插件端空态条件是 items.length===0 && !unpaired，
+  //     Web 端是 visibleItems.length===0），但**结论一样：空态没有可点的入口**。
+  const extNewtab = read('../extension/src/newtab/App.vue')
+  const extEmpty = extNewtab.slice(extNewtab.indexOf('class="empty"'), extNewtab.indexOf('class="grid"'))
+  assert.ok(extEmpty.length > 0, 'extension/src/newtab/App.vue 里找不到空态分支（.empty → .grid）')
+  assert.ok(/class="kg-empty-add"/.test(extEmpty),
+    '插件端空态分支里必须有 .kg-empty-add 按钮（零条目时「添加导航」入口不存在 → 用户无法新建）')
+  assert.ok(/@click="openNew"/.test(extEmpty),
+    '插件端空态按钮必须绑定 openNew（与网格磁贴同一条路径）')
+  // 两端必须用**同一个类名**（样式在 shared/empty-state.css，单一定义）
+  assert.ok(/kg-empty-add/.test(appVue) && /kg-empty-add/.test(extNewtab),
+    '两端空态按钮必须用同一个类名 kg-empty-add（样式在 shared/empty-state.css）')
+  // 两端都必须 import 共用样式
+  assert.ok(/empty-state\.css/.test(read('../frontend/src/main.js')),
+    'frontend/src/main.js 必须 import shared/empty-state.css')
+  assert.ok(/empty-state\.css/.test(read('../extension/src/newtab/main.js')),
+    'extension/src/newtab/main.js 必须 import shared/empty-state.css')
+  // 共用样式文件必须存在，且自带按钮基线重置（插件端没有全局 button reset）
+  const emptyCss = read('../shared/empty-state.css')
+  assert.ok(/border:\s*none/.test(emptyCss) || /border:\s*1px solid var\(--accent\)/.test(emptyCss),
+    'shared/empty-state.css 必须显式声明 border（插件端无全局 button reset，否则带浏览器默认边框）')
+  assert.ok(/background:\s*(none|var\(--glass-bg\))/.test(emptyCss),
+    'shared/empty-state.css 必须显式声明 background（插件端无全局 button reset）')
   ok('独立 Docker 形态：与 fnOS 版 compose 严格分离（无 fnOS 变量 / host 网络 / 数据卷 / sock 默认注释 / 双架构构建）')
 }
 

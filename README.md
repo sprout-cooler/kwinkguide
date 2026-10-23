@@ -3,10 +3,12 @@
 > 装在飞牛 fnOS NAS 上的个人导航页：**浏览器新标签页 + NAS 网页端 + 手机浏览器**，三端同一份数据。
 > 容器起来了自动出现在导航里，插件离线加的书签会自动合并回 NAS，多端不丢、不串。
 
-[![版本](https://img.shields.io/badge/fpk-v0.5.43-defc798?style=flat-square)](#版本与文档)
-[![插件](https://img.shields.io/badge/插件-v0.4.39-defc798?style=flat-square)](#版本与文档)
+[![fpk](https://img.shields.io/badge/fpk-v0.5.46-defc798?style=flat-square)](#版本与文档)
+[![插件](https://img.shields.io/badge/插件-v0.4.40-defc798?style=flat-square)](#版本与文档)
+[![Docker](https://img.shields.io/badge/Docker-v0.5.46-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/kwink/kwinkguide)
 [![平台](https://img.shields.io/badge/fpk-x86_%20%7C%20docker-amd64%2Barm64-6b7a90?style=flat-square)](#已知边界)
-[![Docker](https://img.shields.io/badge/Docker_Hub-kwink%2Fkwinkguide-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/kwink/kwinkguide)
+[![Gitee](https://img.shields.io/badge/Gitee-主仓库-7352ff?logo=gitee&logoColor=white)](https://gitee.com/cool_fashion_palace_2514978304/kwink-guide)
+[![GitCode](https://img.shields.io/badge/GitCode-镜像仓库-8f4b28?logo=gitcode&logoColor=white)](https://gitcode.com/qq_38832318/kwinkGuide)
 
 ---
 
@@ -73,7 +75,7 @@
 
 镜像同时提供 **linux/amd64** 与 **linux/arm64** 两个架构。
 
-> 📦 **镜像地址**：`docker.io/kwink/kwinkguide`（标签 `0.5.43` / `latest`）
+> 📦 **镜像地址**：`docker.io/kwink/kwinkguide`（标签 `0.5.44` / `0.5.46` / `latest`）
 > Docker Hub 页面：<https://hub.docker.com/r/kwink/kwinkguide>
 
 **方式 A：docker compose（推荐）**
@@ -242,7 +244,7 @@ python scripts/make_ext_zips.py  # 产出三端插件 zip
 ```bash
 bash scripts/build_docker.sh                      # 本地多架构构建（输出 OCI 归档，不推送）
 bash scripts/build_docker.sh --push               # 构建并推送到 Docker Hub
-bash scripts/build_docker.sh --push --tag 0.5.43  # 指定版本标签
+bash scripts/build_docker.sh --push --tag 0.5.46  # 指定版本标签
 bash scripts/build_docker.sh --load               # 单架构载入本地 docker（调试用）
 ```
 
@@ -328,9 +330,9 @@ docker buildx use kgmulti
 
 | 组件 | 当前版本 |
 |---|---|
-| NAS 应用（fpk，飞牛 fnOS） | **0.5.43** |
-| 浏览器插件 | **0.4.39**（Chrome / Edge / Firefox 同源） |
-| Docker 镜像（第三方 NAS / Linux） | **0.5.43**（linux/amd64 + linux/arm64） |
+| NAS 应用（fpk，飞牛 fnOS） | **0.5.46** |
+| 浏览器插件 | **0.4.40**（Chrome / Edge / Firefox 同源） |
+| Docker 镜像（第三方 NAS / Linux） | **0.5.46**（linux/amd64 + linux/arm64） |
 
 - 详细设计与开发计划：[`开发说明.md`](开发说明.md)（含架构、Roadmap、历次踩坑与取舍）
 - 发布材料：[`docs/`](docs/)
