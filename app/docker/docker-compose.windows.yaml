@@ -1,0 +1,64 @@
+# KwinkGuide 独立 Docker 编排 · **Windows / Docker Desktop 专用**
+#
+# 用途：在 Windows（Docker Desktop / WSL2 后端）上跑 KwinkGuide。
+#       Linux / NAS 用户请用 docker-compose.standalone.yaml（那份用 host 网络）。
+#
+# 🔴 为什么要单独一份：Windows 上的 Docker Desktop **host 网络 ≠ Windows 宿主**
+#    （Docker Desktop 的 host 是 WSL2 虚拟机），实测（2026-10-23）：
+#      · `network_mode: host` → 容器内服务正常（status:ok、监听 8080），
+#        但 Windows 宿主访问 http://127.0.0.1:8080 **失败**（HTTP 000），
+#        172.17~172.22 网段也全不通 → host 网络在 Windows 上等于「进不去」。
+#      · 改用默认 bridge + `-p` 端口映射 → 宿主与局域网都通：
+#        http://localhost:8080 → status:ok
+#        http://<局域网IP>:8080 → 200（手机/其他电脑/插件都能连）
+#
+# 启动：
+#   docker compose -f docker-compose.windows.yaml up -d
+#
+# 访问（Windows 本机）：
+#   管理页/导航页 → http://localhost:8080
+#   插件直连地址 → http://localhost:39232
+# 访问（局域网其他设备）：
+#   http://<本机局域网IP>:8080   （如 http://192.168.31.182:8080）
+#
+# ⚠️ 端口冲突时改左侧宿主机端口即可（格式 -p 宿主机端口:容器端口）：
+#   例：-p 18080:8080  →  浏览器访问 http://localhost:18080
+
+services:
+  kwinkguide:
+    image: ${KG_IMAGE:-kwink/kwinkguide:latest}
+    container_name: kwinkguide
+    restart: unless-stopped
+
+    # ⚠️ Windows 上**必须**用端口映射，不能用 network_mode: host
+    #    （理由见文件头）。Linux/NAS 上仍推荐 host 网络那份。
+    ports:
+      # 管理页 + Web API（容器内固定 8080 = 服务端无 SOCKET_PATH 时的默认端口）
+      - "${KG_WEB_PORT:-8080}:8080"
+      # 设备直连端口（浏览器插件直连的 Bearer 通道）。
+      # ⚠️ 这台的宿主端口必须与容器内一致 —— 因为服务端是**运行时真实 bind**
+      #    这个端口的，若被占用会自动换到 39233/39234…，那时映射就对不上了。
+      #    症状：插件连不上。解法：换一个宿主端口并同步改 DEVICE_PORT。
+      - "${KG_DEVICE_PORT:-39232}:${KG_DEVICE_PORT:-39232}"
+
+    environment:
+      # 数据目录：SQLite、favicon 缓存、设备端口记录都落这里
+      - DATA_DIR=/data
+      # 前端构建产物在镜像内
+      - STATIC_DIR=/app/www
+      # 设备直连端口（浏览器插件直连 NAS 的 Bearer 通道）
+      - DEVICE_PORT=${KG_DEVICE_PORT:-39232}
+      # Docker 识别：读宿主 docker.sock 自动发现容器。
+      # ⚠️ Windows 下宿主 socket 路径是 //./pipe/docker_engine（命名管道，不是文件），
+      #    **Linux 的 /var/run/docker.sock 挂载方式在这里无效** → 故默认不设。
+      #    不设则「容器自动识别」不可用，其余功能全部正常。
+      # - DOCKER_SOCK=/var/run/docker.sock
+      # ⚠️ 故意不设 GATEWAY_PREFIX 与 SOCKET_PATH：
+      #    无 fnOS 统一网关 → 服务端降级为纯 TCP，前端自动探测到无前缀而用根路径。
+
+    volumes:
+      # 数据持久化：SQLite 库 + favicon 缓存 + 设备端口记录，升级/重建不丢
+      - kgdata:/data
+
+volumes:
+  kgdata:

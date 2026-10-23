@@ -730,6 +730,32 @@ ok('Dock 外观参数：样式与解析同源、无写死值、四个位置齐�
   // 预检判据不能用 wget 退出码（401→1、网络失败→4 都非 0），必须看有没有 HTTP 响应
   assert.ok(/grep -q ['"]?HTTP\//.test(buildDocker),
     "预检判据必须用「是否收到 HTTP 响应」（wget 遇 401 返回 1、连不上返回 4，退出码无法区分）")
+  // ⑭ 🔴 Windows 专用 compose 必须独立成文件（2026-10-23 实测）
+  //     Docker Desktop 的 host 网络 = WSL2 虚拟机，**不是 Windows 宿主**：
+  //     实测 `network_mode: host` → 容器内服务正常（status:ok、监听 8080），
+  //     但 Windows 宿主访问 http://127.0.0.1:8080 失败（HTTP 000），
+  //     172.17~172.22 网段也全不通 → host 网络在 Windows 上等于「进不去」。
+  //     → Windows 必须用 bridge + ports 映射那份。
+  const winComposePath = new URL('../app/docker/docker-compose.windows.yaml', import.meta.url)
+  assert.ok(fs.existsSync(winComposePath),
+    'app/docker/docker-compose.windows.yaml 缺失（Windows/Docker Desktop 上 host 网络进不去，必须用端口映射）')
+  if (fs.existsSync(winComposePath)) {
+    const winCompose = read('../app/docker/docker-compose.windows.yaml')
+    // ⚠️ 只看**实际配置行**（去掉注释），否则会被说明文字里的 host 网络误判
+    const winCode = winCompose.split('\n').filter((l) => !l.trim().startsWith('#')).join('\n')
+    assert.ok(!/network_mode:\s*host/.test(winCode),
+      'docker-compose.windows.yaml 不得用 network_mode: host（Docker Desktop 的 host 是 WSL2 虚拟机，Windows 宿主访问不到）')
+    // 端口映射：形如 -p "<宿主机端口>:8080"（宿主机端口可用变量）
+    assert.ok(/ports:/.test(winCode), 'docker-compose.windows.yaml 必须有 ports 段')
+    assert.ok(/"[^"]*:8080"|'[^']*:8080'|\b8080:8080\b/.test(winCode),
+      'docker-compose.windows.yaml 必须把容器 8080 映射出来（Web 管理页访问入口）')
+    assert.ok(/39232/.test(winCode),
+      'docker-compose.windows.yaml 必须映射设备直连端口 39232（插件 Bearer 通道）')
+    // 独立版（Linux/NAS）仍应是 host 网络，两份不能互相污染
+    const standaloneCode = standalone.split('\n').filter((l) => !l.trim().startsWith('#')).join('\n')
+    assert.ok(/network_mode:\s*host/.test(standaloneCode),
+      'docker-compose.standalone.yaml 必须保留 network_mode: host（Linux/NAS 上设备端口需运行时真实 bind）')
+  }
   ok('独立 Docker 形态：与 fnOS 版 compose 严格分离（无 fnOS 变量 / host 网络 / 数据卷 / sock 默认注释 / 双架构构建）')
 }
 

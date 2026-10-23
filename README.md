@@ -96,6 +96,31 @@ docker run -d --name kwinkguide --restart unless-stopped \
 
 打开 `http://<你的NAS-IP>:8080` 即是管理页。
 
+**🐳 Windows / Docker Desktop 用户：用另一份 compose**
+
+```bash
+curl -O https://gitee.com/cool_fashion_palace_2514978304/kwink-guide/raw/master/app/docker/docker-compose.windows.yaml
+docker compose -f docker-compose.windows.yaml up -d
+```
+
+然后访问：
+
+| 场景 | 地址 |
+|---|---|
+| Windows 本机浏览器 | **<http://localhost:8080>** |
+| 插件直连地址 | `http://localhost:39232` |
+| 局域网其他设备（手机/其他电脑） | `http://<本机局域网IP>:8080`（如 `http://192.168.31.182:8080`） |
+
+> 🔴 **Windows 上不能用 `network_mode: host`**（实测 2026-10-23）：
+> Docker Desktop 的 host 网络指的是 **WSL2 虚拟机**，不是 Windows 宿主。
+> 用 host 时容器内服务正常（`status:ok`、监听 8080），但
+> Windows 宿主访问 `http://127.0.0.1:8080` **失败**（HTTP 000），
+> 172.17~172.22 网段也全不通 → 等于「进不去」。
+> 改用 bridge + `-p` 端口映射后，宿主与局域网全部正常。
+> Linux / NAS 上则仍推荐 `network_mode: host` 那份。
+>
+> 端口冲突时改 compose 里的宿主机端口即可：`KG_WEB_PORT=18080` / `KG_DEVICE_PORT=39300`。
+
 | 配置 | 说明 |
 |---|---|
 | `--network host` | **必须用 host 网络**：设备直连端口由服务端运行时真实 bind（被占用会自动换端口），端口映射会导致插件连不上 |
