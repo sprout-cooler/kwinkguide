@@ -78,6 +78,12 @@ type pairRedeemReq struct {
 
 func handlePairRedeem(store *Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		// 防爆破：6 位配对码可被枚举，按客户端 IP 限制失败次数（成功即清零）。
+		ip := c.ClientIP()
+		if redeemLimiter.blocked(ip, time.Now()) {
+			c.JSON(http.StatusTooManyRequests, gin.H{"error": "尝试次数过多，请稍后再试", "code": "RATE_LIMITED"})
+			return
+		}
 		var req pairRedeemReq
 		if err := c.ShouldBindJSON(&req); err != nil || req.Code == "" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "code required"})
@@ -85,9 +91,11 @@ func handlePairRedeem(store *Store) gin.HandlerFunc {
 		}
 		deviceID, token, err := store.RedeemPairing(req.Code, req.Name)
 		if err != nil {
+			redeemLimiter.recordFail(ip, time.Now())
 			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 			return
 		}
+		redeemLimiter.reset(ip)
 		c.JSON(http.StatusOK, gin.H{"device_id": deviceID, "token": token})
 	}
 }

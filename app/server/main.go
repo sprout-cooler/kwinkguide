@@ -82,7 +82,12 @@ func sourceMiddleware(source string) gin.HandlerFunc {
 
 // registerAPI 注册全部 /api 路由（网关与设备引擎共用同一组处理函数）。
 // 配对接口公开（新设备引导通道）；其余一律 Bearer 设备令牌。
-func registerAPI(r *gin.Engine, cfg config, store *Store) {
+//
+// deviceMode=true（设备直连引擎，0.0.0.0 裸 TCP、匿名可达）：
+//   - 「生成配对码」(/api/pair/start) 禁止——网关已校验 NAS 登录态，配对码只能从网关生成。
+//     这是飞牛 2026-12-07 审核打回项：匿名可在设备端口取得配对码。
+//   - 「兑换」(/api/pair) 保留（插件方式二/独立形态需要），已按 IP 限流防爆破。
+func registerAPI(r *gin.Engine, cfg config, store *Store, deviceMode bool) {
 	api := r.Group("/api")
 	{
 		api.GET("/health", func(c *gin.Context) {
@@ -96,8 +101,19 @@ func registerAPI(r *gin.Engine, cfg config, store *Store) {
 				"device_base": deviceBase(c.Request.Host, actualDevicePort()),
 			})
 		})
-		// 公开：配对流程不需要令牌（设备端口上也可用，供插件直连引导）
-		api.POST("/pair/start", handlePairStart(store))
+		// 「生成配对码」：仅网关引擎允许（网关已校验 NAS 登录态）。
+		// 设备直连端口匿名可达，禁止在此生成——否则任何人都能拿到合法配对码换令牌。
+		if deviceMode {
+			api.POST("/pair/start", func(c *gin.Context) {
+				c.JSON(http.StatusForbidden, gin.H{
+					"error": "配对码只能在 Web 端生成", "code": "GATEWAY_ONLY",
+				})
+			})
+		} else {
+			api.POST("/pair/start", handlePairStart(store))
+		}
+		// 「兑换」两引擎都保留：插件方式二在设备端口兑换；网关侧 Web 自配对也用。
+		// 已按客户端 IP 限制失败次数（pair_guard.go），防 6 位码爆破。
 		api.POST("/pair", handlePairRedeem(store))
 		// 公开只读（favicon）：<img> 标签无法带 Bearer 头；限制见 favicon.go 的安全边界
 		api.GET("/favicon", handleFavicon(cfg))
@@ -153,7 +169,7 @@ func buildGatewayEngine(cfg config, store *Store) *gin.Engine {
 	r := gin.New()
 	r.Use(gin.Recovery())
 	r.Use(sourceMiddleware("gateway"))
-	registerAPI(r, cfg, store)
+	registerAPI(r, cfg, store, false) // 网关：允许生成配对码（已校验 NAS 登录态）
 
 	// 网关专属：「NAS 账号授权登录」
 	// ⚠️ 端口必须按请求时求值传函数：换埠发生在端口绑定之后，此刻还没绑，
@@ -187,7 +203,7 @@ func buildDeviceEngine(cfg config, store *Store) *gin.Engine {
 	r := gin.New()
 	r.Use(gin.Recovery())
 	r.Use(sourceMiddleware("device"))
-	registerAPI(r, cfg, store)
+	registerAPI(r, cfg, store, true) // 设备端口：禁止匿名生成配对码（审核打回项）
 	forbidden := func(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "该操作只能在 Web 端执行", "code": "GATEWAY_ONLY"})
 	}

@@ -8,7 +8,8 @@
 #   · releases/CHECKSUMS.txt 追加 sha256/日期/Git 提交记录，保证可追溯
 #   · 根目录不留 fpk（fnpack 的固定名输出只是中间产物，归档后即移走）
 #
-# 流程：递增版本 → 前端(Vue3) → Go(amd64) → fnpack → 修执行位 → 归档+校验
+# 流程：递增版本 → 前端(Vue3) → Go(amd64) → 清理不入包二进制 → fnpack(签名) → 完整性校验 → 归档+校验
+# 注意：fnpack build 签名后禁止对 fpk 做任何后处理，否则 checksums.json 与实际内容不一致会导致签名失效
 
 set -euo pipefail
 
@@ -19,15 +20,18 @@ FRONTEND_DIR="$ROOT/frontend"
 SERVER_DIR="$ROOT/app/server"
 TRANSIENT="$ROOT/kwinkguide.fpk"      # fnpack 固定输出名，仅作中间产物
 REL_DIR="$ROOT/releases"
-FIX="$ROOT/scripts/fix_fpk.py"
 
 mkdir -p "$REL_DIR"
 
-# ---- 工具链（优先 PATH，回退本机隔离目录） ----
+# ---- 工具链（fnpack 优先用项目内便携版 1.3.4，避免 PATH 缺省时回退到旧版 1.2.3） ----
 NODE_BIN="$(command -v node || echo /c/Users/kwink/.workbuddy/binaries/node/versions/22.22.2-6/node.exe)"
 NPM_BIN="$(command -v npm || echo /c/Users/kwink/.workbuddy/binaries/node/versions/22.22.2-6/npm)"
 GO_BIN="$(command -v go || echo /c/Users/kwink/.workbuddy/binaries/go/bin/go)"
-FNPACK="$(command -v fnpack || echo /c/Users/kwink/.workbuddy/binaries/fnpack.exe)"
+if [ -f "$ROOT/.tools/fnpack.exe" ]; then
+  FNPACK="$ROOT/.tools/fnpack.exe"
+else
+  FNPACK="$(command -v fnpack || echo /c/Users/kwink/.workbuddy/binaries/fnpack.exe)"
+fi
 PY="${PYTHON:-$(command -v python3 || command -v python || echo /c/Users/kwink/.workbuddy/binaries/python/versions/3.13.12/python.exe)}"
 
 export PATH="$(dirname "$NODE_BIN"):$PATH"
@@ -39,7 +43,7 @@ export TEMP="$TMPDIR"
 export TMP="$TMPDIR"
 mkdir -p "$TMPDIR"
 
-# ---- [0/6] 自动版本递增（BUMP=patch|minor|major，默认 patch） ----
+# ---- [0/7] 自动版本递增（BUMP=patch|minor|major，默认 patch） ----
 CUR="$(sed -n 's/^version[[:space:]]*=[[:space:]]*//p' manifest | head -n1 | tr -d '[:space:]')"
 if ! [[ "$CUR" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
   echo "ERROR: manifest version='$CUR' 不符合 x.y.z，拒绝自动递增（请手工修正后再打包）" >&2
@@ -62,10 +66,10 @@ while compgen -G "$REL_DIR/kwinkguide_${NEW}_x86_*.fpk" >/dev/null; do
   NEW="$(bump "$NEW")"
 done
 sed -i -E "s/^version([[:space:]]*)=([[:space:]]*).*/version\1=\2${NEW}/" manifest
-echo "==> [0/6] version: $CUR -> $NEW（manifest 已更新）"
+echo "==> [0/7] version: $CUR -> $NEW（manifest 已更新）"
 
-# ---- [1/6] 前端 ----
-echo "==> [1/6] build frontend (vue3 -> app/www)"
+# ---- [1/7] 前端 ----
+echo "==> [1/7] build frontend (vue3 -> app/www)"
 (
   cd "$FRONTEND_DIR"
   if [ ! -d node_modules ]; then
@@ -75,21 +79,39 @@ echo "==> [1/6] build frontend (vue3 -> app/www)"
   "$NPM_BIN" run build
 )
 
-# ---- [2/6] Go 服务端编译检查（Docker 形态：NAS 安装时由容器内构建，本地编译仅为验证） ----
-echo "==> [2/6] compile check (GOOS=linux GOARCH=amd64 -> app/bin, 不入包)"
+# ---- [2/7] Go 服务端编译检查（Docker 形态：NAS 安装时由容器内构建，本地编译仅为验证） ----
+echo "==> [2/7] compile check (GOOS=linux GOARCH=amd64 -> app/bin, 不入包)"
 rm -f "$SERVER_DIR/kwinkguide-server"
 ( cd "$SERVER_DIR" && GOOS=linux GOARCH=amd64 "$GO_BIN" build -o "$ROOT/app/bin/kwinkguide-server" . )
+# 冗余二进制不入包：必须在签名前从源目录移除，不能在签名后改写 fpk
+rm -f "$ROOT/app/bin/kwinkguide-server"
 
-# ---- [3/6] fnpack 打包（读取 manifest 的 version，打进包内） ----
-echo "==> [3/6] fnpack build"
+# ---- [3/7] fnpack 打包并签名（读取 manifest 的 version，打进包内） ----
+FNPACK_VER="$("$FNPACK" --help 2>&1 | grep -i -m1 '^Version')"
+echo "==> [3/7] fnpack build (signed, $FNPACK_VER)"
 "$FNPACK" build
 
-# ---- [4/6] 修执行位 ----
-echo "==> [4/6] fix fpk modes"
-"$PY" "$FIX" "$TRANSIENT"
+# ---- [4/7] 校验签名完整性（checksums 必须与包内实际内容一致） ----
+echo "==> [4/7] verify signature integrity"
+"$PY" - "$TRANSIENT" <<'PYEOF'
+import hashlib, json, sys, tarfile
+f = sys.argv[1]
+with tarfile.open(f, "r:gz") as t:
+    sums = json.loads(t.extractfile("META-INF/checksums.json").read())
+    rec = {x["path"]: x["sha256"] for x in sums["files"]}
+    bad = []
+    for n in rec:
+        try:
+            if hashlib.sha256(t.extractfile(n).read()).hexdigest() != rec[n]:
+                bad.append(n)
+        except Exception:
+            bad.append(n + "(missing)")
+    assert not bad, f"签名包校验和不一致: {bad}"
+    print(f"    signature integrity OK ({len(rec)} files verified)")
+PYEOF
 
-# ---- [5/6] 版本化归档（只新增不覆盖） ----
-echo "==> [5/6] archive to releases/"
+# ---- [5/7] 版本化归档（只新增不覆盖） ----
+echo "==> [5/7] archive to releases/"
 DATE="$(date +%Y%m%d)"
 BASE_NAME="kwinkguide_${NEW}_x86_${DATE}"
 OUT_NAME="${BASE_NAME}.fpk"
@@ -100,8 +122,8 @@ while [ -e "$REL_DIR/$OUT_NAME" ]; do
 done
 mv "$TRANSIENT" "$REL_DIR/$OUT_NAME"
 
-# ---- [6/6] 校验与追溯记录 ----
-echo "==> [6/6] checksum + trace"
+# ---- [6/7] 校验与追溯记录 ----
+echo "==> [6/7] checksum + trace"
 SIZE="$(stat -c %s "$REL_DIR/$OUT_NAME" 2>/dev/null || stat -f %z "$REL_DIR/$OUT_NAME")"
 if [ "$SIZE" -lt 20000 ]; then
   echo "ERROR: 产物异常过小($SIZE bytes)，请检查构建日志" >&2

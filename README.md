@@ -3,7 +3,7 @@
 > 装在飞牛 fnOS NAS 上的个人导航页：**浏览器新标签页 + NAS 网页端 + 手机浏览器**，三端同一份数据。
 > 容器起来了自动出现在导航里，插件离线加的书签会自动合并回 NAS，多端不丢、不串。
 
-[![fpk](https://img.shields.io/badge/fpk-v0.5.46-defc798?style=flat-square)](#版本与文档)
+[![fpk](https://img.shields.io/badge/fpk-v0.5.50-defc798?style=flat-square)](#版本与文档)
 [![插件](https://img.shields.io/badge/插件-v0.4.40-defc798?style=flat-square)](#版本与文档)
 [![Docker](https://img.shields.io/badge/Docker-v0.5.46-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/kwink/kwinkguide)
 [![平台](https://img.shields.io/badge/fpk-x86_%20%7C%20docker-amd64%2Barm64-6b7a90?style=flat-square)](#已知边界)
@@ -330,7 +330,7 @@ docker buildx use kgmulti
 
 | 组件 | 当前版本 |
 |---|---|
-| NAS 应用（fpk，飞牛 fnOS） | **0.5.46** |
+| NAS 应用（fpk，飞牛 fnOS） | **0.5.50** |
 | 浏览器插件 | **0.4.40**（Chrome / Edge / Firefox 同源） |
 | Docker 镜像（第三方 NAS / Linux） | **0.5.46**（linux/amd64 + linux/arm64） |
 
