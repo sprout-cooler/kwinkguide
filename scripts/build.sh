@@ -122,6 +122,16 @@ while [ -e "$REL_DIR/$OUT_NAME" ]; do
 done
 mv "$TRANSIENT" "$REL_DIR/$OUT_NAME"
 
+# 落点纪律：最终包只准留在 releases/，其余目录不留残骸。
+# fnpack 打包时会在工作目录留下 app.tgz（内层 tar，未版本化的中间物）——
+# 它不是最终包，留在项目根只会让人误判「根目录那个才是最新」（铁律 0-E）。
+for RESIDUE in "$ROOT/app.tgz" "$ROOT/appdir" "$ROOT/output"; do
+  if [ -e "$RESIDUE" ]; then
+    rm -rf "$RESIDUE"
+    echo "    🧹 已清理中间产物: $(basename "$RESIDUE")"
+  fi
+done
+
 # ---- [6/7] 校验与追溯记录 ----
 echo "==> [6/7] checksum + trace"
 SIZE="$(stat -c %s "$REL_DIR/$OUT_NAME" 2>/dev/null || stat -f %z "$REL_DIR/$OUT_NAME")"

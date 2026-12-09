@@ -7,6 +7,11 @@
 # 纪律（用户 2026-10-15 要求）：产物只新增不覆盖——同名即报错退出，
 # 避免"复用旧版本号"导致用户装下去发现没变。CHECKSUMS.txt 追加记录（与 fpk 共用追溯文件）。
 #
+# ⚠️ 最终打包产物唯一落点（铁律 0-E）：
+#    扩展 zip 是「能直接发给用户 / 上传商店」的成品包 —— 只准落在 releases/，
+#    extension/dist-* 只留解包目录形态（构建输入）。
+#    命名 <appname>-ext-<version>-<target>_<YYYYMMDD>.zip（带日期，便于回溯与判重）。
+#
 # 目录结构必须是扁平的（zip 根直接放 manifest.json），否则 Chrome 加载时报
 # "manifest.json 缺失"——早期版本多包了一层目录导致此坑。
 import hashlib
@@ -69,7 +74,13 @@ def main():
         src = os.path.join(EXT, dist)
         if not os.path.isdir(src):
             raise SystemExit(f"ERROR: 构建产物目录不存在：{src}（先跑 node build.mjs）")
-        out = os.path.join(REL, f"kwinkguide-ext-{ver}-{target}.zip")
+        # 命名带日期：同名不覆盖（同日同版本重名追加 _n）
+        base = f"kwinkguide-ext-{ver}-{target}_{datetime.now():%Y%m%d}"
+        out = os.path.join(REL, f"{base}.zip")
+        k = 1
+        while os.path.exists(out):
+            out = os.path.join(REL, f"{base}_{k}.zip")
+            k += 1
         n = zip_dir(src, out)
         size = os.path.getsize(out)
         print(f"    {os.path.basename(out)}: {n} files, {size // 1024}KB")

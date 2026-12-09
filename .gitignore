@@ -29,8 +29,13 @@ config.env
 Thumbs.db
 *.log
 
-# 插件三端交付压缩包（实体在 releases/，校验记录见 CHECKSUMS.txt）
-releases/*.zip
+# 插件三端交付压缩包：最终打包产物，实体在 releases/，必须进 Git 留档
+# （校验记录见 CHECKSUMS.txt）—— 早前误排除，导致这些包从未进过仓库
+!releases/
+# fpk 本体不入库（本项目沿用「CHECKSUMS.txt 追溯」口径，fpk 由发布渠道分发）
+!releases/**/*.zip
+!releases/**/*.tar
+!releases/CHECKSUMS.txt
 
 # 插件构建产物（三端目录形式，等下统一命名）
 extension/dist-chrome/
