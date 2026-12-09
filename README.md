@@ -326,6 +326,18 @@ docker buildx use kgmulti
 > `PLAYWRIGHT_MODULE=file:///<你的路径>/node_modules/playwright/index.js node scripts/e2e_newtab_persist.mjs`
 > 脚本会自动复用本机已缓存的 Chromium。
 
+## 更新说明
+
+| 版本 | 日期 | 变更要点 |
+|---|---|---|
+| 0.5.50 | 2026-12-09 | 设备端口禁匿名生成配对码 + 兑换限流（飞牛应用中心审核打回修复） |
+| 0.5.46 | 2026-12-03 | 插件端同步修复空态添加入口；三端同时发布（fpk v0.5.46 / 插件 v0.4.40）+ README 徽章 |
+| 0.5.44 | 2026-12-01 | 修复分类为空时「添加导航」点击无响应；已推 Docker Hub |
+| 0.5.38 | 2026-11-20 | 壁纸预设修复 + 偏好浮层化 + 控件样式与 NAS 端同源（UI 现代化升级） |
+| 0.5.34 | 2026-10-25 | 新增 AGENTS.md 与元铁律 0 / 0-B 条款；对外 URL 统一为官网 blog.kwink.cn |
+
+> 完整发版清单见 Git tag（`git tag --sort=-v:refname`）与 `manifest` 的 `changelog` 字段，二者须保持一致。
+
 ## 版本与文档
 
 | 组件 | 当前版本 |
@@ -337,6 +349,17 @@ docker buildx use kgmulti
 - 详细设计与开发计划：[`开发说明.md`](开发说明.md)（含架构、Roadmap、历次踩坑与取舍）
 - 发布材料：[`docs/`](docs/)
 - Firefox 上架步骤：[`docs/firefox-release.md`](docs/firefox-release.md)
+
+## 关于与仓库地址
+
+| 项目 | 用途 | 地址 |
+|---|---|---|
+| 官网 | 项目对外主页 | <https://blog.kwink.cn> |
+| Gitee 仓库 | 主远端（`origin`） | <https://gitee.com/cool_fashion_palace_2514978304/kwink-guide> |
+| GitCode 仓库 | 镜像远端（`mirror`） | <https://gitcode.com/qq_38832318/kwinkGuide> |
+
+> `manifest` 的 `maintainer_url` / `distributor_url` 统一填官网地址；仓库地址只在本节维护。
+> 应用中心上架审核会实际抓取这些地址，留占位符或填不存在的页面一律被拒。
 
 ## 已知边界（如实说明）
 
