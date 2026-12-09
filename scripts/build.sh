@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # KwinkGuide fpk 构建脚本 —— 仅 amd64 (x86)，自动版本递增 + 版本化归档
-# 用法: bash scripts/build.sh   （在仓库根目录或任意位置均可）
+# 用法: bash scripts/build.sh            （在仓库根目录或任意位置均可）
+#       bash scripts/build.sh --tag      （构建成功后自动打注解 tag v<新版本号>）
+#
+# tag 与发行版发布：
+#   --tag 打的 tag 推送到 GitHub 后，会触发 .github/workflows/publish-release.yml，
+#   由 CI 把 releases/ 下的 fpk 与插件 zip 发布到 GitHub / Gitee / GitCode 的发行版。
+#   版本号与 tag 强绑定：tag 已存在说明该版本发过，构建前直接报错退出。
 #
 # 版本纪律（用户 2026-10-15 要求，强制执行）：
 #   · 每次打包自动递增 manifest 的 version（patch 位 +1），禁止复用旧版本号
@@ -15,6 +21,22 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+
+# ---- 参数：--tag 表示构建成功后自动打注解 tag（触发 CI 发发行版）----
+MAKE_TAG=0
+for arg in "$@"; do
+  case "$arg" in
+    --tag) MAKE_TAG=1 ;;
+    -h|--help)
+      sed -n '2,12p' "$0"
+      exit 0
+      ;;
+    *)
+      echo "ERROR: 未知参数 '$arg'（支持：--tag）" >&2
+      exit 1
+      ;;
+  esac
+done
 
 FRONTEND_DIR="$ROOT/frontend"
 SERVER_DIR="$ROOT/app/server"
@@ -55,6 +77,15 @@ case "${BUMP:-patch}" in
   major) NEW="$((MAJ + 1)).0.0" ;;
   *)     NEW="$MAJ.$MIN.$((PAT + 1))" ;;
 esac
+
+# 版本号与 Git tag 强绑定：tag 已存在说明该版本发过，禁止复用。
+# 与其余 5 个项目的 build-fpk.js 口径一致。
+TAG="v$NEW"
+if [ "$MAKE_TAG" = "1" ] && git -C "$ROOT" rev-parse -q --verify "refs/tags/$TAG" >/dev/null 2>&1; then
+  echo "ERROR: tag $TAG 已存在（该版本已发过），拒绝复用版本号。" >&2
+  echo "       请手工修正 manifest 的 version 后再打包，或改用 BUMP=minor/major。" >&2
+  exit 1
+fi
 # 版本单一事实来源：写入 version.txt（Go //go:embed 编进二进制，/api/health 返回）
 printf '%s' "$NEW" > "$SERVER_DIR/version.txt"
 # 版本化镜像标签：把版本号烧进 compose 的 image 标签，升级后强制重建镜像
@@ -157,8 +188,29 @@ SUM="$(sha256sum "$REL_DIR/$OUT_NAME" | cut -d' ' -f1)"
 HEAD="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 echo "${SUM}  ${OUT_NAME}  version=${NEW} date=$(date '+%Y-%m-%d %H:%M:%S') git=${HEAD}" >> "$REL_DIR/CHECKSUMS.txt"
 
+# ---- 打注解 tag（--tag 时）----
+# tag 推送到 GitHub 后会触发 .github/workflows/publish-release.yml，
+# 由 CI 把 releases/ 下的产物发布到三平台发行版。
+if [ "$MAKE_TAG" = "1" ]; then
+  if git -C "$ROOT" rev-parse -q --verify "refs/tags/$TAG" >/dev/null 2>&1; then
+    echo "==> tag $TAG 已存在，跳过"
+  elif git -C "$ROOT" rev-parse -q --verify HEAD >/dev/null 2>&1; then
+    git -C "$ROOT" tag -a "$TAG" -m "release $TAG ($OUT_NAME)" >/dev/null 2>&1 \
+      && echo "==> 已打 tag: $TAG（推送后触发 CI 发发行版）" \
+      || echo "WARN: 打 tag 失败（不影响已产出的 fpk），请手动 git tag -a $TAG -m 'release $TAG'"
+  else
+    echo "WARN: 不是 git 仓库或无提交，跳过打 tag"
+  fi
+fi
+
 echo "==> done"
 echo "    归档: releases/$OUT_NAME ($((SIZE / 1024 / 1024))MB)"
 echo "    sha256: $SUM"
 echo "    最近归档："
 ls -1 "$REL_DIR"/*.fpk | tail -5
+if [ "$MAKE_TAG" = "1" ]; then
+  echo
+  echo "==> 下一步：提交并推送 tag 触发 CI 发发行版"
+  echo "    git -C $ROOT add -A && git -C $ROOT commit -m 'release: $TAG'"
+  echo "    git -C $ROOT push <remote> main --tags"
+fi
