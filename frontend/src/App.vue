@@ -635,6 +635,8 @@ onBeforeUnmount(() => {
             </svg>
           </div>
           <span class="brand-name">{{ activeGroupName }}</span>
+          <!-- 版本徽章挂载点：由 public/fn-app-chrome.js 从 /api/health 读到版本后填入 -->
+          <span class="fn-ver-badge" data-fn-version></span>
         </div>
 
         <!-- 次级操作：同步 / 容器 / 设置（不再与时钟抢视觉权重） -->

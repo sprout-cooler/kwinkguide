@@ -101,6 +101,9 @@ func registerAPI(r *gin.Engine, cfg config, store *Store, deviceMode bool) {
 				"device_base": deviceBase(c.Request.Host, actualDevicePort()),
 			})
 		})
+		// 检查更新：服务端代理 Gitee 发行版（永远 200，取不到就是 ok:false）。
+		// 无鉴权公开只读：与 /health 同组，前端只请求同源相对路径。
+		api.GET("/update-check", handleUpdateCheck())
 		// 「生成配对码」：仅网关引擎允许（网关已校验 NAS 登录态）。
 		// 设备直连端口匿名可达，禁止在此生成——否则任何人都能拿到合法配对码换令牌。
 		if deviceMode {

@@ -1,5 +1,5 @@
-appname=kwinkguide
-version=0.5.50
+﻿appname=kwinkguide
+version=0.5.51
 display_name=KwinkGuide 导航
 desc=个人导航页 + Docker 容器自动识别 + 多端数据同步（NAS 权威副本）
 maintainer=sprout-cooler
@@ -36,4 +36,4 @@ service_port=39232
 ; 前端暂不调用 @trimjs/web-app JS SDK，不声明 micro_app
 ; micro_app=true
 
-changelog=0.5.50 设备端口禁匿名生成配对码 + 兑换限流（飞牛应用中心审核打回修复）。 新增飞牛账号授权登录：设备直连端口（service_port）+ grant 授权页 + mint 设备令牌签发；插件免配对码直连 NAS
+changelog=0.5.51：新增标题旁版本徽章与右下角「源码 / 检查更新」双按钮胶囊（改用项目群共享脚本，删除整页内联实现），并新增 /api/update-check 由服务端代理 Gitee 发行版（超时/取不到源时优雅降级，引导去飞牛应用中心更新）。0.5.50 设备端口禁匿名生成配对码 + 兑换限流（飞牛应用中心审核打回修复）。 新增飞牛账号授权登录：设备直连端口（service_port）+ grant 授权页 + mint 设备令牌签发；插件免配对码直连 NAS
