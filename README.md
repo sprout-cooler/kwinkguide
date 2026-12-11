@@ -417,7 +417,7 @@ node scripts/release.mjs --show-tokens                        # 查看状态（�
 
 | 版本 | 日期 | 变更要点 |
 |---|---|---
-| 0.5.51 | 2026-12-12 | 版本徽章与「检查更新」落地：应用标题旁显示版本徽章，右下角散落的「源码」浮动徽标收敛为「源码 / 检查更新」双按钮胶囊——整页内联实现删除，改用项目群共享脚本（`_shared/fn-app-chrome.js` → `frontend/public/`），本应用只保留配置块与徽章挂载点；新增 `GET /api/update-check`（Go + net/http，6 秒超时）由服务端代理 Gitee 发行版，避免前端 CORS 与 CSP 放宽，超时/404/JSON 非法一律转成 `ok:false` 仍返回 200，前端据此提示新版本并引导去飞牛应用中心更新，取不到更新源时同样优雅降级，不白屏不报错 |
+| 0.5.52 | 2026-12-12 | 版本徽章与「检查更新」落地：应用标题旁显示版本徽章，右下角散落的「源码」浮动徽标收敛为「源码 / 检查更新」双按钮胶囊——整页内联实现删除，改用项目群共享脚本（`_shared/fn-app-chrome.js` → `frontend/public/`），本应用只保留配置块与徽章挂载点；新增 `GET /api/update-check`（Go + net/http，6 秒超时）由服务端代理 Gitee 发行版，避免前端 CORS 与 CSP 放宽，超时/404/JSON 非法一律转成 `ok:false` 仍返回 200，前端据此提示新版本并引导去飞牛应用中心更新，取不到更新源时同样优雅降级，不白屏不报错 |
 | 0.5.51 | 2026-12-09 | releases/ 只保留最新版本：新增 `scripts/prune-releases.mjs`（按应用/插件分组只留最高版本，旧品牌归一，元数据不动），`release.mjs` 发布成功后自动清理（`--no-prune` 可跳过）；清理 releases/ 历史包 166 个，仅留 14 个当前版本包，三平台发行版附件不受影响 |
 | 0.5.51 | 2026-12-09 | 移除 CI 发布路线，只保留本地一键发三平台：删除 `.github/workflows/publish-release.yml`（不再需要 Actions 与 Secrets），改由 `node scripts/release.mjs` 一键完成提交 → 打 tag → 推 tag → 发三平台发行版；发布流程与踩坑文档同步更新 |
 
