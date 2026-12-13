@@ -4,7 +4,7 @@
 > 容器起来了自动出现在导航里，插件离线加的书签会自动合并回 NAS，多端不丢、不串。
 
 [![fpk](https://img.shields.io/badge/fpk-v0.5.50-defc798?style=flat-square)](#版本与文档)
-[![插件](https://img.shields.io/badge/插件-v0.4.41-defc798?style=flat-square)](#版本与文档)
+[![插件](https://img.shields.io/badge/插件-v0.4.42-defc798?style=flat-square)](#版本与文档)
 [![Docker](https://img.shields.io/badge/Docker-v0.5.46-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/kwink/kwinkguide)
 [![平台](https://img.shields.io/badge/fpk-x86_%20%7C%20docker-amd64%2Barm64-6b7a90?style=flat-square)](#已知边界)
 [![Gitee](https://img.shields.io/badge/Gitee-主仓库-7352ff?logo=gitee&logoColor=white)](https://gitee.com/cool_fashion_palace_2514978304/kwink-guide)
@@ -420,6 +420,7 @@ node scripts/release.mjs --show-tokens                        # 查看状态（�
 
 | 版本 | 日期 | 变更要点 |
 |---|---|---
+| 插件 0.4.42 | 2026-12-13 | 修复 0.4.41 插件 zip 的严重打包缺陷：压缩包内条目分隔符被写成反斜杠（`assets\...` / `icons\icon16.png` / `shared\...`），Chrome/Edge 加载时报 `Could not load icon 'icons/icon16.png' specified in 'icons'` 而无法启用。本版重新打包，条目路径统一为正斜杠，并校验 `manifest.json` 在根、`icons/icon16.png` 等图标与 `assets/`、`shared/` 均可被正常解析 |
 | 插件 0.4.41 | 2026-12-13 | 插件新标签页「编辑导航 / 添加导航」弹窗补齐缺失样式：此前 `modal-mask / modal / field / actions` 没有任何定义，标签与输入框是浏览器默认外观；现按设计令牌实现居中遮罩浮层、字段标签与必填标记、42px 输入框及焦点态、主次按钮、入场过渡，并补 `role=dialog` / `aria-label` 与关闭按钮。**仅视觉与交互细节，保存与校验逻辑不变**。发版脚本同步新增 `--assets / --name / --body`，支持插件单发时自定义附件与发行版标题/说明 |
 | 0.5.53 | 2026-12-13 | 版本号只保留侧栏底部一处，移除标题旁重复徽章（同一版本号出现两次）；为更新检查补 404 / 超时 / 无版本号三条负向单测 |
 | 0.5.52 | 2026-12-12 | 版本徽章与「检查更新」落地：应用标题旁显示版本徽章，右下角散落的「源码」浮动徽标收敛为「源码 / 检查更新」双按钮胶囊——整页内联实现删除，改用项目群共享脚本（`_shared/fn-app-chrome.js` → `frontend/public/`），本应用只保留配置块与徽章挂载点；新增 `GET /api/update-check`（Go + net/http，6 秒超时）由服务端代理 Gitee 发行版，避免前端 CORS 与 CSP 放宽，超时/404/JSON 非法一律转成 `ok:false` 仍返回 200，前端据此提示新版本并引导去飞牛应用中心更新，取不到更新源时同样优雅降级，不白屏不报错 |
@@ -446,7 +447,7 @@ node scripts/release.mjs --show-tokens                        # 查看状态（�
 | 组件 | 当前版本 |
 |---|---|
 | NAS 应用（fpk，飞牛 fnOS） | **0.5.50** |
-| 浏览器插件 | **0.4.41**（Chrome / Edge / Firefox 同源） |
+| 浏览器插件 | **0.4.42**（Chrome / Edge / Firefox 同源） |
 | Docker 镜像（第三方 NAS / Linux） | **0.5.46**（linux/amd64 + linux/arm64） |
 
 - 详细设计与开发计划：[`开发说明.md`](开发说明.md)（含架构、Roadmap、历次踩坑与取舍）
