@@ -23,6 +23,7 @@ config.env
 
 # 本地助手数据
 .workbuddy/
+.trae/
 
 # 系统垃圾
 .DS_Store

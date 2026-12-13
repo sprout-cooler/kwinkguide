@@ -44,6 +44,8 @@ function parseArgs(argv) {
     assets: null,
     repoRoot: null,
     skipTagPush: false,
+    name: null,
+    body: null,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -56,6 +58,8 @@ function parseArgs(argv) {
       case "--tag": args.tag = next(); break;
       case "--platform": args.platform = next(); break;
       case "--assets": args.assets = next().split(",").map((s) => s.trim()).filter(Boolean); break;
+      case "--name": args.name = next(); break;
+      case "--body": args.body = next(); break;
       case "--repo-root": args.repoRoot = next(); break;
       case "--dry-run": args.dryRun = true; break;
       case "--strict": args.strict = true; break;
@@ -74,6 +78,8 @@ publish-release.mjs —— 发行版自动发布
   --tag <tag>       发行版 tag（默认由 manifest version 推算为 v<version>）
   --platform <p>    all | github | gitee | gitcode（默认 all）
   --assets <a,b>    手动指定附件（相对仓库根），跳过自动推断
+  --name <name>     发行版标题（默认按 manifest 版本生成）
+  --body <text>     发行版说明（默认取 manifest changelog 当前版本段）
   --repo-root <p>   仓库根（默认由脚本所在位置推算）
   --dry-run         只打印计划，不调用任何 API
   --strict          任一平台缺令牌即失败（默认缺令牌只跳过该平台）
@@ -705,8 +711,8 @@ async function main() {
 
   // 4) 发行版标题与说明
   const changelog = extractChangelogForVersion(mf.changelog, appVersion);
-  const releaseName = `${displayName} v${appVersion}`;
-  const releaseBody = changelog || `版本 ${appVersion}`;
+  const releaseName = args.name || `${displayName} v${appVersion}`;
+  const releaseBody = args.body || changelog || `版本 ${appVersion}`;
   log(`📝 发行版标题：${releaseName}`);
   log(`📄 发行版说明（取本版本段）：${releaseBody.slice(0, 120)}${releaseBody.length > 120 ? "…" : ""}`);
 

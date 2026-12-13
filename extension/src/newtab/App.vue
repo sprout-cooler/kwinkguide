@@ -1043,24 +1043,35 @@ onBeforeUnmount(() => clearInterval(clockTimer))
       </section>
     </div>
 
-    <div v-if="editing !== null" class="modal-mask" @click.self="editing = null">
-      <div class="modal">
-        <h3>{{ editing.id ? '编辑导航' : '添加导航' }}</h3>
-        <label class="field"><span>标题 *</span>
-          <input v-model="editing._title" type="text" placeholder="例如：Jellyfin 影视" @keydown.enter="save" />
-        </label>
-        <label class="field"><span>地址 *</span>
-          <input v-model="editing._url" type="text" placeholder="192.168.1.10:8096（自动补 http://）" @keydown.enter="save" />
-        </label>
-        <label class="field"><span>图标 URL（可选）</span>
-          <input v-model="editing._icon" type="text" placeholder="留空显示首字母色块" @keydown.enter="save" />
-        </label>
-        <div class="actions">
-          <button class="btn" @click="editing = null">取消</button>
-          <button class="btn primary" @click="save">保存</button>
+    <transition name="dialog">
+      <div v-if="editing !== null" class="modal-mask" @click.self="editing = null">
+        <div class="modal kg-controls" role="dialog" aria-modal="true"
+             :aria-label="editing.id ? '编辑导航' : '添加导航'">
+          <header class="modal-head">
+            <h3>{{ editing.id ? '编辑导航' : '添加导航' }}</h3>
+            <button type="button" class="modal-close" aria-label="关闭" @click="editing = null">✕</button>
+          </header>
+
+          <label class="field">
+            <span class="field-label">标题 <i class="req">*</i></span>
+            <input v-model="editing._title" type="text" placeholder="例如：Jellyfin 影视" @keydown.enter="save" />
+          </label>
+          <label class="field">
+            <span class="field-label">地址 <i class="req">*</i></span>
+            <input v-model="editing._url" type="text" placeholder="192.168.1.10:8096（自动补 http://）" @keydown.enter="save" />
+          </label>
+          <label class="field">
+            <span class="field-label">图标 URL <span class="opt">可选</span></span>
+            <input v-model="editing._icon" type="text" placeholder="留空显示首字母色块" @keydown.enter="save" />
+          </label>
+
+          <div class="actions">
+            <button type="button" class="btn" @click="editing = null">取消</button>
+            <button type="button" class="btn primary" @click="save">保存</button>
+          </div>
         </div>
       </div>
-    </div>
+    </transition>
 
     <transition name="fade">
       <div v-if="toast" class="toast">{{ toast }}</div>
@@ -1251,6 +1262,109 @@ onBeforeUnmount(() => clearInterval(clockTimer))
   background: var(--card); border: 1px solid var(--border);
   border-radius: var(--radius-card); box-shadow: var(--shadow);
   padding: var(--sp-5);
+}
+
+/* ── 条目编辑浮层（添加 / 编辑导航）────────────────────────────
+ * 该弹窗此前只有 class、没有任何样式，标签与输入框全部是浏览器默认外观
+ * （截图实测：标题/输入框横排、按钮带黑色原生边框）。这里按设计令牌补齐：
+ *   遮罩 = 半透明 + 背景模糊；面板 = 实底 + 描边 + 面板阴影 + 16px 圆角
+ *   字段标签 12px / 输入 42px 高 / 主按钮用强调色
+ * 只做视觉与过渡，不改变保存、校验等任何行为。 */
+.modal-mask {
+  position: fixed; inset: 0; z-index: 80;
+  display: flex; align-items: center; justify-content: center;
+  padding: var(--sp-4);
+  background: var(--mask);
+  -webkit-backdrop-filter: blur(6px) saturate(1.1);
+  backdrop-filter: blur(6px) saturate(1.1);
+}
+.modal {
+  width: min(460px, 100%);
+  max-height: min(86vh, 720px);
+  overflow-y: auto;
+  padding: var(--sp-5);
+  background: var(--card-solid);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--panel-shadow);
+}
+.modal-head {
+  display: flex; align-items: center; gap: var(--sp-3);
+  margin-bottom: var(--sp-4);
+}
+.modal-head h3 {
+  display: flex; align-items: center; gap: var(--sp-2);
+  margin: 0; font-size: var(--fs-h1); font-weight: 650; letter-spacing: .2px;
+}
+.modal-head h3::before {
+  content: ''; width: 4px; height: 18px; border-radius: 2px;
+  background: var(--accent);
+}
+.modal-close {
+  margin-left: auto; width: 32px; height: 32px; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: var(--radius-control);
+  color: var(--text-dim); font-size: 13px; line-height: 1;
+  transition: color .15s, background .15s;
+}
+.modal-close:hover { color: var(--text); background: var(--tile-icon-bg); }
+.modal-close:focus-visible { box-shadow: var(--focus-ring); }
+
+.field { display: block; margin-bottom: var(--sp-4); }
+.field-label {
+  display: block; margin-bottom: 6px;
+  font-size: var(--fs-label); font-weight: 600; color: var(--text-dim);
+  letter-spacing: .02em;
+}
+.req { color: var(--danger); font-style: normal; margin-left: 2px; }
+.opt {
+  margin-left: 6px; padding: 1px 6px; border-radius: var(--radius-pill);
+  font-size: var(--fs-caption); font-weight: 500;
+  color: var(--text-dim); background: var(--tile-icon-bg);
+}
+.field input {
+  width: 100%; box-sizing: border-box; min-height: 42px;
+  padding: 9px 12px;
+  font: inherit; font-size: var(--fs-body); color: var(--text);
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-control);
+  outline: none;
+  transition: border-color .15s, box-shadow .15s, background .15s;
+}
+.field input::placeholder { color: var(--text-dim); opacity: .72; }
+.field input:hover { border-color: var(--border-strong); }
+.field input:focus {
+  border-color: var(--accent); background: var(--card-solid);
+  box-shadow: 0 0 0 3px var(--accent-weak);
+}
+
+.actions {
+  display: flex; justify-content: flex-end; align-items: center; gap: var(--sp-2);
+  margin-top: var(--sp-5); padding-top: var(--sp-4);
+  border-top: 1px solid var(--divider);
+}
+.actions .btn {
+  min-height: 38px; padding: 0 18px; font-weight: 600;
+  transition: color .15s, border-color .15s, background .15s, transform .1s, filter .15s;
+}
+.actions .btn:hover { border-color: var(--accent); color: var(--accent); }
+.actions .btn.primary:hover { color: var(--on-accent); border-color: var(--accent); }
+.actions .btn:active { transform: translateY(1px); }
+
+/* 入场/退场：遮罩淡入，面板轻微上浮 + 缩放，位移只用 8px 保持克制 */
+.dialog-enter-active, .dialog-leave-active { transition: opacity .18s ease; }
+.dialog-enter-from, .dialog-leave-to { opacity: 0; }
+.dialog-enter-active .modal, .dialog-leave-active .modal {
+  transition: transform .18s cubic-bezier(.2, .8, .3, 1), opacity .18s ease;
+}
+.dialog-enter-from .modal, .dialog-leave-to .modal {
+  transform: translateY(8px) scale(.98); opacity: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dialog-enter-active, .dialog-leave-active,
+  .dialog-enter-active .modal, .dialog-leave-active .modal { transition: none; }
+  .actions .btn:active { transform: none; }
 }
 
 /* ── 轻提示 ──────────────────────────────────────────────────── */

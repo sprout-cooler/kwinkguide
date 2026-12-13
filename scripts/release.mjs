@@ -44,6 +44,7 @@ function parseArgs(argv) {
     noPrune: false,
     platform: "all", yes: false, setToken: null, tokenValue: null,
     showTokens: false, help: false, message: null,
+    assets: null, name: null, body: null,
   };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
@@ -55,6 +56,9 @@ function parseArgs(argv) {
     switch (k) {
       case "--tag": a.tag = next(); break;
       case "--platform": a.platform = next(); break;
+      case "--assets": a.assets = next(); break;
+      case "--name": a.name = next(); break;
+      case "--body": a.body = next(); break;
       case "--message": case "-m": a.message = next(); break;
       case "--set-token":
         a.setToken = next();
@@ -82,6 +86,9 @@ release.mjs —— 本地一键发三平台发行版
 
   --tag <tag>        指定 tag（默认按 manifest 版本推算 v<version>）
   --platform <p>     all | github | gitee | gitcode（默认 all）
+  --assets <a,b>     手动指定发行版附件（相对仓库根，插件单发时用）
+  --name <name>      发行版标题（默认按 manifest 版本生成）
+  --body <text>      发行版说明（默认取 manifest changelog 当前版本段）
   --message <msg>    提交信息（默认 "release: <tag>"）
   --dry-run          预演，不做任何实际改动
   --no-commit        不自动提交
@@ -406,6 +413,9 @@ function main() {
   if (!args.noPublish) {
     log(`\n━━ 发布发行版 ━━`);
     const pubArgs = ["scripts/publish-release.mjs", "--tag", tag, "--platform", args.platform];
+    if (args.assets) pubArgs.push("--assets", args.assets);
+    if (args.name) pubArgs.push("--name", args.name);
+    if (args.body) pubArgs.push("--body", args.body);
     // 用 pipe 捕获输出，以便判断「是否真的发布了」—— 不能只看退出码，
     // 也不能在全部平台被跳过时还打「发布完成」。
     const r = spawnSync("node", pubArgs, {
