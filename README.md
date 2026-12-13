@@ -4,7 +4,7 @@
 > 容器起来了自动出现在导航里，插件离线加的书签会自动合并回 NAS，多端不丢、不串。
 
 [![fpk](https://img.shields.io/badge/fpk-v0.5.54-defc798?style=flat-square)](#版本与文档)
-[![插件](https://img.shields.io/badge/插件-v0.4.43-defc798?style=flat-square)](#版本与文档)
+[![插件](https://img.shields.io/badge/插件-v0.4.44-defc798?style=flat-square)](#版本与文档)
 [![Docker](https://img.shields.io/badge/Docker-v0.5.46-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/kwink/kwinkguide)
 [![平台](https://img.shields.io/badge/fpk-x86_%20%7C%20docker-amd64%2Barm64-6b7a90?style=flat-square)](#已知边界)
 [![Gitee](https://img.shields.io/badge/Gitee-主仓库-7352ff?logo=gitee&logoColor=white)](https://gitee.com/cool_fashion_palace_2514978304/kwink-guide)
@@ -420,6 +420,7 @@ node scripts/release.mjs --show-tokens                        # 查看状态（�
 
 | 版本 | 日期 | 变更要点 |
 |---|---|---
+| 插件 0.4.44 | 2026-12-13 | 新标签页右下角新增「源码」胶囊，沿用 NAS 端同款深色玻璃胶囊样式与交互：点击在新标签页打开项目主仓库（Gitee），带 GitHub 图标、悬停提亮与键盘焦点环；窄屏自动收成图标胶囊，避免遮挡内容。应用端无改动，仅发插件三端包 |
 | 0.5.54 | 2026-12-13 | NAS 端「添加导航」磁贴前移到所有导航之前；重建 `app/www` 带入新前端资源。同步发布插件 0.4.43：编辑/添加弹窗字段与 NAS 端对齐（所属分类 / 内网地址 / 外网地址），双端保存字段一致 |
 | 插件 0.4.43 | 2026-12-13 | 插件「编辑导航 / 添加导航」弹窗字段与 NAS 端对齐：新增「所属分类」「内网地址」「外网地址」，原「地址」字段改名为「主地址」；保存时同时写入 `url / lan_url / wan_url / group_id`，校验改为「标题必填 + 主地址/内网/外网至少填一个」，空的内网/外网自动回填主地址。双端（NAS 应用 + 插件）网格中的「添加导航」磁贴统一移动到所有导航之前 |
 | 插件 0.4.42 | 2026-12-13 | 修复 0.4.41 插件 zip 的严重打包缺陷：压缩包内条目分隔符被写成反斜杠（`assets\...` / `icons\icon16.png` / `shared\...`），Chrome/Edge 加载时报 `Could not load icon 'icons/icon16.png' specified in 'icons'` 而无法启用。本版重新打包，条目路径统一为正斜杠，并校验 `manifest.json` 在根、`icons/icon16.png` 等图标与 `assets/`、`shared/` 均可被正常解析 |
