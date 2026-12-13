@@ -369,9 +369,27 @@ function search() {
   const tpl = (allEngines.value[engine.value] || engines.bing).url
   window.open(tpl.replace('%s', encodeURIComponent(q)), '_blank')
 }
-function openNew() { editing.value = { _title: '', _url: '', _icon: '' } }
+function normUrl(u) {
+  u = (u || '').trim()
+  if (u && !/^[a-z][a-z0-9+.-]*:\/\//i.test(u)) u = 'http://' + u
+  return u
+}
+function openNew() {
+  editing.value = {
+    _title: '', _url: '', _lan: '', _wan: '', _icon: '',
+    _group: activeGroup.value === '__all__' ? '' : activeGroup.value,
+  }
+}
 function openEdit(it) {
-  editing.value = { id: it.id, _title: it.title || '', _url: it.url || '', _icon: it.icon || '' }
+  editing.value = {
+    id: it.id,
+    _title: it.title || '',
+    _url: it.url || '',
+    _lan: it.lan_url || '',
+    _wan: it.wan_url || '',
+    _icon: it.icon || '',
+    _group: it.group_id || '',
+  }
 }
 async function removeItem(it) {
   if (!window.confirm(`删除「${it.title}」？`)) return
@@ -382,13 +400,19 @@ async function removeItem(it) {
 async function save() {
   const e = editing.value
   const t = (e._title || '').trim()
-  const u = (e._url || '').trim()
-  if (!t || !u) { showToast('标题与地址必填'); return }
-  const url = /^[a-z][a-z0-9+.-]*:\/\//i.test(u) ? u : 'http://' + u
+  const rawUrl = (e._url || '').trim()
+  const rawLan = (e._lan || '').trim()
+  const rawWan = (e._wan || '').trim()
+  if (!t) { showToast('请填写标题'); return }
+  if (!rawUrl && !rawLan && !rawWan) { showToast('主地址 / 内网 / 外网至少填一个'); return }
+  const url = normUrl(rawUrl || rawLan || rawWan)
+  const lan = normUrl(rawLan || url)
+  const wan = normUrl(rawWan || url)
   const pos = e.id ? undefined : items.value.reduce((m, x) => Math.max(m, x.pos || 0), 0) + 1
   await localUpsert({
-    id: e.id, title: t, url, icon: (e._icon || '').trim(), pos,
-    group_id: e.id ? undefined : (activeGroup.value === '__all__' ? '' : activeGroup.value),
+    id: e.id, title: t, url, lan_url: lan, wan_url: wan,
+    icon: (e._icon || '').trim(), pos,
+    group_id: e._group,
   })
   editing.value = null
   await loadItems()
@@ -796,6 +820,10 @@ onBeforeUnmount(() => clearInterval(clockTimer))
           <button class="kg-empty-add" type="button" @click="openNew">＋ 添加导航</button>
         </div>
         <div v-else-if="visibleItems.length || items.length" class="grid">
+          <div class="tile tile-add" @click="openNew">
+            <div class="tile-icon"><span class="plus">＋</span></div>
+            <div class="tile-title dim">添加导航</div>
+          </div>
           <div v-for="it in visibleItems" :key="it.id" class="tile" role="button" tabindex="0"
                :aria-label="`打开 ${it.title || '未命名'}`" :title="it.url"
                @click="openItem(it)" @keydown.enter.prevent="openItem(it)" @keydown.space.prevent="openItem(it)">
@@ -809,10 +837,6 @@ onBeforeUnmount(() => clearInterval(clockTimer))
               <button class="op" @click.stop="openEdit(it)">编</button>
               <button class="op op-danger" @click.stop="removeItem(it)">删</button>
             </div>
-          </div>
-          <div class="tile tile-add" @click="openNew">
-            <div class="tile-icon"><span class="plus">＋</span></div>
-            <div class="tile-title dim">添加导航</div>
           </div>
         </div>
         </div>
@@ -1057,12 +1081,29 @@ onBeforeUnmount(() => clearInterval(clockTimer))
             <input v-model="editing._title" type="text" placeholder="例如：Jellyfin 影视" @keydown.enter="save" />
           </label>
           <label class="field">
-            <span class="field-label">地址 <i class="req">*</i></span>
-            <input v-model="editing._url" type="text" placeholder="192.168.1.10:8096（自动补 http://）" @keydown.enter="save" />
+            <span class="field-label">主地址 <i class="req">*</i></span>
+            <input v-model="editing._url" type="text" placeholder="例如：192.168.1.10:8096（自动补 http://）" @keydown.enter="save" />
           </label>
           <label class="field">
+            <span class="field-label">所属分类</span>
+            <select v-model="editing._group" class="field-select">
+              <option value="">默认</option>
+              <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.icon }} {{ g.name }}</option>
+            </select>
+          </label>
+          <div class="two-col">
+            <label class="field">
+              <span class="field-label">内网地址</span>
+              <input v-model="editing._lan" type="text" placeholder="局域网访问用" @keydown.enter="save" />
+            </label>
+            <label class="field">
+              <span class="field-label">外网地址</span>
+              <input v-model="editing._wan" type="text" placeholder="公网/域名访问用" @keydown.enter="save" />
+            </label>
+          </div>
+          <label class="field">
             <span class="field-label">图标 URL <span class="opt">可选</span></span>
-            <input v-model="editing._icon" type="text" placeholder="留空显示首字母色块" @keydown.enter="save" />
+            <input v-model="editing._icon" type="text" placeholder="留空则显示首字母色块" @keydown.enter="save" />
           </label>
 
           <div class="actions">
@@ -1337,6 +1378,35 @@ onBeforeUnmount(() => clearInterval(clockTimer))
 .field input:focus {
   border-color: var(--accent); background: var(--card-solid);
   box-shadow: 0 0 0 3px var(--accent-weak);
+}
+.field-select {
+  width: 100%; box-sizing: border-box; min-height: 42px;
+  padding: 9px 36px 9px 12px;
+  font: inherit; font-size: var(--fs-body); color: var(--text);
+  background-color: var(--input-bg);
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--text-dim) 50%),
+    linear-gradient(135deg, var(--text-dim) 50%, transparent 50%);
+  background-position:
+    calc(100% - 18px) calc(50% + 1px),
+    calc(100% - 13px) calc(50% + 1px);
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-control);
+  outline: none;
+  appearance: none; -webkit-appearance: none;
+  cursor: pointer;
+  transition: border-color .15s, box-shadow .15s, background-color .15s;
+}
+.field-select:hover { border-color: var(--border-strong); }
+.field-select:focus {
+  border-color: var(--accent); background-color: var(--card-solid);
+  box-shadow: 0 0 0 3px var(--accent-weak);
+}
+.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); }
+@media (max-width: 420px) {
+  .two-col { grid-template-columns: 1fr; gap: 0; }
 }
 
 .actions {

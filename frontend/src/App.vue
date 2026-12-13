@@ -707,6 +707,10 @@ onBeforeUnmount(() => {
             >＋ 添加导航</button>
           </div>
           <div v-else class="grid">
+            <div v-if="!readOnly" class="tile tile-add" @click="openAddItem">
+              <div class="tile-icon"><span class="plus">＋</span></div>
+              <div class="tile-title dim">添加导航</div>
+            </div>
             <div
               v-for="it in visibleItems"
               :key="it.id"
@@ -738,11 +742,6 @@ onBeforeUnmount(() => {
                 <button class="op" title="编辑" @click.stop="editing = it">编</button>
                 <button class="op op-danger" title="删除" @click.stop="removeItem(it)">删</button>
               </div>
-            </div>
-
-            <div v-if="!readOnly" class="tile tile-add" @click="openAddItem">
-              <div class="tile-icon"><span class="plus">＋</span></div>
-              <div class="tile-title dim">添加导航</div>
             </div>
           </div>
         </div>
