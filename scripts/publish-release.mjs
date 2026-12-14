@@ -646,6 +646,11 @@ async function main() {
     return 0;
   }
 
+  // --skip-tag-push 必须在这里落到环境变量上：
+  // ensureTagOnPlatform() 只读 PUBLISH_SKIP_TAG_PUSH（不接 args），
+  // 早期版本只解析了开关却没接线 → 传了也照样去推 tag（实测：HTTPS 被墙时白白超时 300s）。
+  if (args.skipTagPush) process.env.PUBLISH_SKIP_TAG_PUSH = "1";
+
   const repoRoot = path.resolve(args.repoRoot || findRepoRoot(SCRIPT_DIR));
   log(`📦 仓库根：${repoRoot}`);
 
