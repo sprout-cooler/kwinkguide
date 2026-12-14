@@ -59,7 +59,7 @@ export const SETTINGS_SCHEMA = [
       { key: 'dock.iconStyle', label: 'Dock 图标描边', type: 'dockiconstyle', default: 'none',
         desc: '无描边（与 NAS 端一致）/ 淡描边 / 实描边' },
       { key: 'net.mode', label: '地址模式', type: 'netmode', default: 'auto',
-        desc: '自动判断内外网，或强制内网 / 强制外网' },
+        desc: '自动按当前网络环境选地址（内网开内网地址、外网开外网地址），或强制内网 / 强制外网；只有一个地址的条目不检测' },
     ],
   },
   {

@@ -22,6 +22,8 @@ import {
   DOCK_POSITIONS, DOCK_ALIGNS,
   parseDockIconStyle, dockIconStyleLabel, DOCK_ICON_STYLES,
 } from '../../../shared/dock.js'
+// 内外网判断与「打开哪个地址」与 NAS 端共用同一份（shared/net-env.js）
+import { resolveNavUrl, NET_TIP_NO_URL } from '../../../shared/net-env.js'
 
 const items = ref([])
 const groups = ref([])
@@ -475,7 +477,6 @@ function onGroupsChange(e) {
 
 // ---- 条目操作 ----
 const netMode = ref('auto')
-const probeCache = new Map()
 // ---- 壁纸（与 Web 端共用 settings wallpaper） ----
 // 壁纸预设取自主题变量（shared/theme.css），组件里不写死颜色
 const WALLPAPER_PRESETS = {
@@ -506,33 +507,14 @@ const pageClass = computed(() => {
   //    教训：**页面根的 class 绝不能与子组件的定位 class 同名**。
   return [wp, 'dock-page-pos-' + dockLook.value.position].filter(Boolean).join(' ')
 })
-async function probeUrl(url) {
-  const hit = probeCache.get(url)
-  if (hit && Date.now() - hit.ts < 60000) return hit.ok
-  let ok = false
-  const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), 1500)
-  try {
-    await fetch(url, { mode: 'no-cors', signal: ctrl.signal })
-    ok = true
-  } catch { ok = false }
-  clearTimeout(timer)
-  probeCache.set(url, { ok, ts: Date.now() })
-  return ok
-}
-async function pickUrl(it) {
-  const url = it.url || ''
-  const lan = it.lan_url || ''
-  const wan = it.wan_url || ''
-  if (netMode.value === 'lan') return lan || url
-  if (netMode.value === 'wan') return wan || url
-  if (lan && wan) return (await probeUrl(lan)) ? lan : wan
-  return url || lan || wan
-}
+// 内外网判断与「打开哪个地址」只在 shared/net-env.js 里实现（与 NAS 端同一份）：
+//   · 内外网都填了 → 内网环境开内网地址、外网环境开外网地址；
+//   · 只有一个地址 → 不探测，直接打开；
+//   · 判断失败 → 回落外网地址，保证点得开。
 async function openItem(it) {
-  const u = await pickUrl(it)
-  if (!u) { showToast('该条目未设置地址'); return }
-  window.open(u, '_blank')
+  const r = await resolveNavUrl(it, { mode: netMode.value })
+  if (!r.url) { showToast(NET_TIP_NO_URL); return }
+  window.open(r.url, '_blank')
 }
 function setEngine(e) { engine.value = e; localStorage.setItem('kwinkguide.engine', e) }
 function search() {

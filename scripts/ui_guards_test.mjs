@@ -822,4 +822,27 @@ ok('Dock 外观参数：样式与解析同源、无写死值、四个位置齐�
   ok('独立 Docker 形态：与 fnOS 版 compose 严格分离（无 fnOS 变量 / host 网络 / 数据卷 / sock 默认注释 / 双架构构建）')
 }
 
-console.log(`\n前端守卫（格式化 + 主题 + Vue 导入 + 结构 + 下线残留 + UI 升级 + 设置一致性 + 模板绑定 + 重复声明 + 职责边界 + 控件同源 + 壁纸预设 + Dock 同源 + Dock 添加现有导航）：${passed} 项通过`)
+// ---- 内外网地址选择同源守卫（2026-12-15）----
+// 条目有 url / lan_url / wan_url 三个地址，"点开时用哪个"的规则曾两端各写一份
+// （frontend/src/App.vue 与 extension/src/newtab/App.vue 各自内联 probeUrl / pickUrl，
+//   几乎逐字重复）。规则一分叉就会出现"NAS 上能打开、插件里打开错的地址"。
+// 现在规则收敛在 shared/net-env.js，两端只传 net.mode —— 任一端再出现本地探测即视为漂移。
+{
+  const netEnv = read('../shared/net-env.js')
+  assert.ok(netEnv.includes('export async function resolveNavUrl'),
+    'shared/net-env.js 必须导出 resolveNavUrl（两端唯一入口）')
+  assert.ok(netEnv.includes('export function sameUrl'),
+    'shared/net-env.js 必须导出 sameUrl（识别内外网被回填成同一地址）')
+  assert.ok(netEnv.includes('export function isPrivateHost'),
+    'shared/net-env.js 必须导出 isPrivateHost（页面主机快路径）')
+  for (const f of ['../frontend/src/App.vue', '../extension/src/newtab/App.vue']) {
+    const src = read(f)
+    assert.ok(src.includes('shared/net-env.js'), `${f} 必须从 shared/net-env.js 引入内外网判断`)
+    assert.ok(/resolveNavUrl\(/.test(src), `${f} 必须通过 resolveNavUrl 决定打开哪个地址`)
+    assert.ok(!/function\s+(pickUrl|probeUrl)\s*\(/.test(src),
+      `${f} 不得再自己写地址探测/选择（规则只允许存在于 shared/net-env.js）`)
+  }
+  ok('内外网地址选择：两端共用 shared/net-env.js（无敌两份探测实现）')
+}
+
+console.log(`\n前端守卫（格式化 + 主题 + Vue 导入 + 结构 + 下线残留 + UI 升级 + 设置一致性 + 模板绑定 + 重复声明 + 职责边界 + 控件同源 + 壁纸预设 + Dock 同源 + Dock 添加现有导航 + 内外网同源）：${passed} 项通过`)

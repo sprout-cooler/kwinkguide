@@ -29,6 +29,8 @@ import {
   DOCK_POSITIONS, DOCK_ALIGNS,
   parseDockIconStyle, dockIconStyleLabel, DOCK_ICON_STYLES,
 } from '../../shared/dock.js'
+// 内外网判断与「打开哪个地址」与插件端共用同一份（shared/net-env.js），不允许各写一份
+import { resolveNavUrl, NET_TIP_NO_URL } from '../../shared/net-env.js'
 
 // ---- 状态 ----
 const items = ref([])
@@ -473,40 +475,19 @@ function hostOf(it) {
   if (!u) return ''
   try { return new URL(u).host } catch { return u.replace(/^https?:\/\//i, '').split('/')[0] }
 }
-// 打开优先级：按网络环境（net.mode: auto/lan/wan）选择地址；
-// auto 且内外网地址都填时，探测内网可达（no-cors，1.5s 超时，60s 缓存）。
+// 打开优先级：按网络环境（net.mode: auto/lan/wan）选择地址。
+// 判断规则与兜底全部在 shared/net-env.js（两端同一份），这里只传当前模式：
+//   · 内外网都填了 → 内网环境开内网地址、外网环境开外网地址；
+//   · 只有一个地址 → 不探测，直接打开；
+//   · 判断失败 → 回落外网地址，保证点得开。
 const netMode = ref('auto')
-const probeCache = new Map()
-async function probeUrl(url) {
-  const hit = probeCache.get(url)
-  if (hit && Date.now() - hit.ts < 60000) return hit.ok
-  let ok = false
-  const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), 1500)
-  try {
-    await fetch(url, { mode: 'no-cors', signal: ctrl.signal })
-    ok = true
-  } catch { ok = false }
-  clearTimeout(timer)
-  probeCache.set(url, { ok, ts: Date.now() })
-  return ok
-}
-async function pickUrl(it) {
-  const url = it.url || ''
-  const lan = it.lan_url || ''
-  const wan = it.wan_url || ''
-  if (netMode.value === 'lan') return lan || url
-  if (netMode.value === 'wan') return wan || url
-  if (lan && wan) return (await probeUrl(lan)) ? lan : wan
-  return url || lan || wan
-}
 async function openItem(it) {
-  const u = await pickUrl(it)
-  if (!u) {
-    showToast('该条目未设置地址，请编辑补充')
+  const r = await resolveNavUrl(it, { mode: netMode.value })
+  if (!r.url) {
+    showToast(NET_TIP_NO_URL)
     return
   }
-  window.open(u, '_blank')
+  window.open(r.url, '_blank')
 }
 function setEngine(e) {
   engine.value = e

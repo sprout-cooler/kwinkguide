@@ -523,7 +523,7 @@ onMounted(load)
       <div class="sec-title">打开偏好</div>
       <div class="row">
         <div class="row-info"><div class="row-name">网络环境</div>
-          <div class="dim">条目同时填了内网/外网地址时按此选择；「自动」探测内网可达性</div></div>
+          <div class="dim">条目同时填了内网/外网地址时按此选择；「自动」按当前网络环境选（内网开内网地址、外网开外网地址），只有一个地址的条目不检测</div></div>
         <select v-model="netMode" class="sp-select" @change="saveNetMode">
           <option value="auto">自动（探测）</option>
           <option value="lan">内网优先</option>
