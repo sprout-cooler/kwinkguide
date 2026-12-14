@@ -48,6 +48,164 @@ const manifestVersion = chrome.runtime.getManifest().version
 // 右下角「源码」胶囊：与 NAS 端 fn-app-chrome 同款，链接项目主仓库（Gitee）
 const repoUrl = 'https://gitee.com/cool_fashion_palace_2514978304/kwink-guide'
 
+// ── 检查更新（沿用应用端 update-check 的判定语义与提示口径）─────────────
+// 应用端由 NAS 服务端代理 Gitee 取「最新发行版」再比版本；插件没有后端，
+// 改为直接读 Gitee 发行版列表（实测该接口对 chrome-extension 源返回 CORS 头，
+// 不需要额外 host 权限），失败时用 GitHub 列表兜底。
+// ⚠️ 与应用端的关键差异：插件的 latest 必须从发行版**附件名**里取
+// （`kwinkguide-ext-<ver>-<target>_<date>.zip`）。应用发行版也会附带插件包，
+// 直接比 tag（如 v0.5.55）会把应用版本误当成插件新版本。
+const RELEASES_URL = repoUrl + '/releases'
+const UPDATE_CACHE_KEY = 'kwinkguide.update'
+const UPDATE_TTL = 6 * 60 * 60 * 1000
+const updateState = ref('idle') // idle | checking | latest | available | failed
+const latestVersion = ref('')
+const releaseUrl = ref(RELEASES_URL)
+
+// parseVer / compareVer 与应用端 app/server/update_check.go 同规则：
+// 只看前三段数字，忽略 v 前缀与后缀；任一侧解析不出就当「无更新」，避免误报。
+function parseVer(v) {
+  const s = String(v || '').trim().replace(/^[vV]/, '')
+  if (!s) return null
+  const out = [0, 0, 0]
+  const fields = s.split('.')
+  for (let i = 0; i < fields.length && i < 3; i++) {
+    const m = /^\d+/.exec(fields[i])
+    if (!m) break
+    out[i] = Number(m[0])
+  }
+  return out
+}
+function compareVer(a, b) {
+  const pa = parseVer(a)
+  const pb = parseVer(b)
+  if (!pa || !pb) return 0
+  for (let i = 0; i < 3; i++) {
+    if (pa[i] !== pb[i]) return pa[i] < pb[i] ? -1 : 1
+  }
+  return 0
+}
+function pluginVersionOfAsset(name) {
+  const m = /^kwinkguide-ext-(\d+\.\d+\.\d+)-(?:chrome|edge|firefox)_/.exec(String(name || ''))
+  return m ? m[1] : ''
+}
+// 在发行版列表里找插件最高版本；地址只认「tag 与插件版本同名」的发行版，
+// 其他情况退回发行版列表页，避免把用户带到应用版本页面。
+function pickPluginRelease(list) {
+  const rows = Array.isArray(list) ? list : []
+  let best = ''
+  for (const rel of rows) {
+    const assets = (rel && rel.assets) || []
+    for (const a of assets) {
+      const ver = pluginVersionOfAsset(a.name)
+      if (ver && (!best || compareVer(ver, best) > 0)) best = ver
+    }
+  }
+  if (!best) return null
+  let hit = null
+  for (const rel of rows) {
+    if (rel && String(rel.tag_name || '').replace(/^[vV]/, '') === best) { hit = rel; break }
+  }
+  return {
+    version: best,
+    url: (hit && hit.html_url) || `${RELEASES_URL}/tag/v${best}`,
+    notes: (hit && hit.body) || '',
+    publishedAt: (hit && hit.created_at) || '',
+  }
+}
+async function fetchJson(url, ms) {
+  const ctrl = typeof AbortController === 'function' ? new AbortController() : null
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), ms) : 0
+  try {
+    const res = await fetch(url, {
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+      signal: ctrl ? ctrl.signal : undefined,
+    })
+    if (!res.ok) throw new Error('HTTP ' + res.status)
+    return await res.json()
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+async function checkUpdate(manual) {
+  if (updateState.value === 'checking') return
+  updateState.value = 'checking'
+  let release = null
+  try {
+    const list = await fetchJson(
+      'https://gitee.com/api/v5/repos/cool_fashion_palace_2514978304/kwink-guide/releases?per_page=100',
+      8000,
+    )
+    release = pickPluginRelease(list)
+  } catch { /* 换 GitHub 兜底 */ }
+  if (!release) {
+    try {
+      const list = await fetchJson('https://api.github.com/repos/sprout-cooler/kwinkguide/releases?per_page=100', 8000)
+      release = pickPluginRelease(list)
+    } catch { /* 两个源都取不到 */ }
+  }
+  if (!release) {
+    updateState.value = 'failed'
+    if (manual) showToast('暂时无法检查更新，可打开发行版页面手动查看')
+    return
+  }
+  latestVersion.value = release.version
+  releaseUrl.value = release.url || RELEASES_URL
+  updateState.value = compareVer(release.version, manifestVersion) > 0 ? 'available' : 'latest'
+  try {
+    await chrome.storage.local.set({
+      [UPDATE_CACHE_KEY]: {
+        at: Date.now(), current: manifestVersion, latest: latestVersion.value,
+        hasUpdate: updateState.value === 'available', url: releaseUrl.value,
+      },
+    })
+  } catch { /* 缓存失败不影响本次结果 */ }
+  if (manual) {
+    showToast(updateState.value === 'available'
+      ? `发现新版本 v${latestVersion.value}，点击胶囊打开发行版页面`
+      : `已是最新版本 v${manifestVersion}`)
+  }
+}
+// 缓存 6 小时内不再重复请求；版本号变了则缓存直接作废（升级后立刻重新判断）
+async function applyUpdateCache() {
+  try {
+    const got = await chrome.storage.local.get(UPDATE_CACHE_KEY)
+    const cache = got && got[UPDATE_CACHE_KEY]
+    if (!cache || cache.current !== manifestVersion) return false
+    if (!(Date.now() - Number(cache.at || 0) < UPDATE_TTL)) return false
+    latestVersion.value = String(cache.latest || '')
+    releaseUrl.value = String(cache.url || RELEASES_URL)
+    updateState.value = cache.hasUpdate ? 'available' : 'latest'
+    return true
+  } catch {
+    return false
+  }
+}
+const updateLabel = computed(() => {
+  if (updateState.value === 'checking') return '检查中…'
+  if (updateState.value === 'available') return `v${manifestVersion} → v${latestVersion.value}`
+  if (updateState.value === 'latest') return `v${manifestVersion} · 已最新`
+  if (updateState.value === 'failed') return `v${manifestVersion} · 重试`
+  return `v${manifestVersion} · 检查更新`
+})
+const updateTitle = computed(() => {
+  if (updateState.value === 'available') return `发现新版本 v${latestVersion.value}，点击打开发行版页面`
+  if (updateState.value === 'checking') return '正在检查更新…'
+  if (updateState.value === 'failed') return '暂时无法检查更新，点击重试'
+  if (updateState.value === 'latest') return `当前 v${manifestVersion}，已是最新；点击重新检查`
+  return '检查插件更新（读取项目发行版）'
+})
+function onUpdateClick() {
+  if (updateState.value === 'checking') return
+  // 有新版时这一下就是「去更新」：直接打开发行版页面，其余状态先查一次
+  if (updateState.value === 'available') {
+    window.open(releaseUrl.value, '_blank', 'noopener')
+    return
+  }
+  checkUpdate(true)
+}
+
 const engines = {
   bing: { name: '必应', url: 'https://www.bing.com/search?q=%s' },
   baidu: { name: '百度', url: 'https://www.baidu.com/s?wd=%s' },
@@ -613,6 +771,12 @@ onMounted(async () => {
     await syncNow().catch(() => {})
     await Promise.all([loadItems(), loadSettings().catch(() => {})])
     probeDocker()
+  }
+
+  // ⑤ 检查更新：有 6 小时内的缓存就直接用；没有则空闲时静默查一次（失败不打扰）
+  const cachedUpdate = await applyUpdateCache()
+  if (!cachedUpdate && navigator.onLine !== false) {
+    setTimeout(() => { checkUpdate(false) }, 1200)
   }
 })
 onBeforeUnmount(() => {
@@ -1182,14 +1346,27 @@ onBeforeUnmount(() => {
       <div v-if="toast" class="toast">{{ toast }}</div>
     </transition>
 
-    <!-- 右下角源码胶囊：与 NAS 端同款深色玻璃胶囊，链接到项目主仓库 -->
-    <a class="repo-pill" :href="repoUrl" target="_blank" rel="noopener noreferrer"
-       title="查看源码仓库" aria-label="查看源码仓库">
-      <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-        <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.42 7.42 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/>
-      </svg>
-      <span>源码</span>
-    </a>
+    <!-- 右下角胶囊组：源码 + 检查更新（胶囊上直接给出当前版本与可更新状态） -->
+    <div class="corner-pills">
+      <a class="repo-pill" :href="repoUrl" target="_blank" rel="noopener noreferrer"
+         title="查看源码仓库" aria-label="查看源码仓库">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.42 7.42 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/>
+        </svg>
+        <span>源码</span>
+      </a>
+      <button type="button" class="repo-pill update-pill"
+              :class="{ 'has-update': updateState === 'available', 'is-checking': updateState === 'checking' }"
+              :title="updateTitle" :aria-label="updateTitle" @click="onUpdateClick">
+        <svg class="up-icon" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor"
+             stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M13.5 8a5.5 5.5 0 1 1-1.9-4.16" />
+          <path d="M13.5 2.2V6h-3.6" />
+        </svg>
+        <span>{{ updateLabel }}</span>
+        <i v-if="updateState === 'available'" class="up-dot" aria-hidden="true"></i>
+      </button>
+    </div>
   </div>
 </template>
 
@@ -1965,8 +2142,12 @@ input, select, textarea { font: inherit; color: var(--text); }
 }
 
 /* ── 右下角源码胶囊（与 NAS 端 fn-app-chrome 同款） ───────────── */
-.repo-pill {
+/* ── 右下角胶囊组（源码 + 检查更新） ─────────────────────────── */
+.corner-pills {
   position: fixed; right: 14px; bottom: 14px; z-index: 50;
+  display: flex; align-items: center; gap: 8px;
+}
+.repo-pill {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 7px 12px;
   border-radius: var(--radius-pill);
@@ -1978,19 +2159,40 @@ input, select, textarea { font: inherit; color: var(--text); }
   text-decoration: none;
   box-shadow: var(--shadow);
   -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
-  transition: background .15s, transform .15s;
+  transition: background .15s, transform .15s, box-shadow .15s;
 }
 .repo-pill:hover { filter: brightness(1.18); transform: translateY(-1px); }
 .repo-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .repo-pill svg { display: block; }
+/* 更新胶囊：常态显示「当前版本 · 检查更新」；有新版本时整颗转强调色 + 呼吸点 */
+.update-pill { cursor: pointer; }
+.update-pill.is-checking { opacity: .85; }
+.update-pill.is-checking .up-icon { animation: kg-spin .9s linear infinite; }
+.update-pill.has-update {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--on-accent);
+  box-shadow: 0 8px 24px var(--accent-weak);
+}
+.up-dot {
+  width: 6px; height: 6px; flex-shrink: 0; border-radius: 50%;
+  background: var(--on-accent);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.28);
+  animation: kg-pulse 1.4s ease-in-out infinite;
+}
+@keyframes kg-spin { to { transform: rotate(360deg); } }
 @media (max-width: 720px) {
-  .repo-pill { right: 10px; bottom: 10px; padding: 7px 9px; }
-  .repo-pill span { display: none; }
+  .corner-pills { right: 10px; bottom: 10px; gap: 6px; }
+  .repo-pill { padding: 7px 9px; }
+  /* 窄屏只收「源码」文字，更新胶囊保留版本号，避免用户看不到当前版本 */
+  .repo-pill:not(.update-pill) span { display: none; }
+  .update-pill span { font-size: 10px; }
 }
 
 /* ── 动效可关闭（尊重 prefers-reduced-motion）──────────────────── */
 @media (prefers-reduced-motion: reduce) {
   .tile, .ghost-btn, .search-btn, .panel-add, .dock-item, .widget,
+  .update-pill .up-icon, .up-dot,
   .dialog-enter-active, .dialog-leave-active,
   .dialog-enter-active .modal, .dialog-leave-active .modal {
     transition: none !important;
