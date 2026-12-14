@@ -4,7 +4,7 @@
 > 容器起来了自动出现在导航里，插件离线加的书签会自动合并回 NAS，多端不丢、不串。
 
 [![fpk](https://img.shields.io/badge/fpk-v0.5.54-defc798?style=flat-square)](#版本与文档)
-[![插件](https://img.shields.io/badge/插件-v0.4.44-defc798?style=flat-square)](#版本与文档)
+[![插件](https://img.shields.io/badge/插件-v0.4.45-defc798?style=flat-square)](#版本与文档)
 [![Docker](https://img.shields.io/badge/Docker-v0.5.46-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/kwink/kwinkguide)
 [![平台](https://img.shields.io/badge/fpk-x86_%20%7C%20docker-amd64%2Barm64-6b7a90?style=flat-square)](#已知边界)
 [![Gitee](https://img.shields.io/badge/Gitee-主仓库-7352ff?logo=gitee&logoColor=white)](https://gitee.com/cool_fashion_palace_2514978304/kwink-guide)
@@ -420,6 +420,7 @@ node scripts/release.mjs --show-tokens                        # 查看状态（�
 
 | 版本 | 日期 | 变更要点 |
 |---|---|---
+| 插件 0.4.45 | 2026-12-14 | 插件新标签页整套 UI 重做（HUD 控制台方向），只动布局与交互、功能逻辑未改：① 补齐全页基线 —— 字体、背景渐变与按钮/输入框重置，修复深色主题下 body 仍是白底、按钮带浏览器默认外观；② 顶栏改为吸顶状态条（品牌 + 同步 LED + 同步时间 + 设置），版本号从页面末尾收回侧栏；③ 时钟与搜索改为「左读数、右命令条」双栏，窄屏自动堆叠；④ 组件区改为 12 列 5/7 拼贴（待办/系统状态窄、笔记/热榜宽），窄屏退化为两列/单列；⑤ 导航矩阵新增面板头（当前分组 + 条目数 + 就地「新建导航」），磁贴改为模块卡：站点主机副标题、悬浮扫光与上浮、编辑/删除按钮，并补 role/tabindex 与键盘操作；⑥ 新增 Ctrl / ⌘ + K 聚焦搜索、搜索框自动聚焦、磁贴入场错峰。应用端（fpk）无改动，本次仅发插件三端包 |
 | 插件 0.4.44 | 2026-12-13 | 新标签页右下角新增「源码」胶囊，沿用 NAS 端同款深色玻璃胶囊样式与交互：点击在新标签页打开项目主仓库（Gitee），带 GitHub 图标、悬停提亮与键盘焦点环；窄屏自动收成图标胶囊，避免遮挡内容。应用端无改动，仅发插件三端包 |
 | 0.5.54 | 2026-12-13 | NAS 端「添加导航」磁贴前移到所有导航之前；重建 `app/www` 带入新前端资源。同步发布插件 0.4.43：编辑/添加弹窗字段与 NAS 端对齐（所属分类 / 内网地址 / 外网地址），双端保存字段一致 |
 | 插件 0.4.43 | 2026-12-13 | 插件「编辑导航 / 添加导航」弹窗字段与 NAS 端对齐：新增「所属分类」「内网地址」「外网地址」，原「地址」字段改名为「主地址」；保存时同时写入 `url / lan_url / wan_url / group_id`，校验改为「标题必填 + 主地址/内网/外网至少填一个」，空的内网/外网自动回填主地址。双端（NAS 应用 + 插件）网格中的「添加导航」磁贴统一移动到所有导航之前 |
@@ -450,7 +451,7 @@ node scripts/release.mjs --show-tokens                        # 查看状态（�
 | 组件 | 当前版本 |
 |---|---|
 | NAS 应用（fpk，飞牛 fnOS） | **0.5.50** |
-| 浏览器插件 | **0.4.42**（Chrome / Edge / Firefox 同源） |
+| 浏览器插件 | **0.4.45**（Chrome / Edge / Firefox 同源） |
 | Docker 镜像（第三方 NAS / Linux） | **0.5.46**（linux/amd64 + linux/arm64） |
 
 - 详细设计与开发计划：[`开发说明.md`](开发说明.md)（含架构、Roadmap、历次踩坑与取舍）

@@ -279,143 +279,251 @@ function onNoteInput() {
 </template>
 
 <style scoped>
-/* 天气 */
-.wx-main { display: flex; align-items: baseline; gap: 8px; }
-.wx-temp { font-size: 32px; font-weight: 800; color: var(--accent); font-variant-numeric: tabular-nums; }
-.wx-text { font-size: 14px; color: var(--text); }
-.wx-meta { font-size: 11.5px; color: var(--text-dim); margin-top: 2px; }
-.wx-forecast { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.wx-day { font-size: 11px; padding: 3px 8px; border-radius: 999px; background: var(--accent-weak); color: var(--text-dim); }
+/* 组件行：纪念日 / 天气 / 待办 / 笔记 / 系统状态 / 热榜（HUD 版，2026-12-14）
+ * 布局改成 12 列「拼贴」：宽卡与窄卡交替，信息密度可读又不呆板；
+ * 卡片仍是独立单元（结构守卫要求卡片不得互相嵌套）。
+ * 只改样式，数据读写逻辑一律未动。 */
 
-/* 待办 */
-.t-add input {
-  width: 100%; box-sizing: border-box; padding: 7px 10px; font-size: 12.5px;
-  border: 1px solid var(--border); border-radius: 8px; background: var(--card-solid);
-  color: var(--text); outline: none;
-}
-.t-add input:focus { border-color: var(--accent); }
-.t-list { list-style: none; margin: 8px 0 0; padding: 0; max-height: 150px; overflow-y: auto; }
-.t-list li { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--divider); }
-.t-list li:last-child { border-bottom: none; }
-.t-check input { accent-color: var(--accent); }
-.t-text { flex: 1; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.t-list li.done .t-text { text-decoration: line-through; color: var(--text-dim); }
-.t-del { font-size: 13px; color: var(--text-dim); visibility: hidden; }
-.t-list li:hover .t-del { visibility: visible; }
-.t-del:hover { color: var(--danger); }
-.t-empty { font-size: 12px; color: var(--text-dim); padding: 8px 0; }
-
-/* 笔记 */
-.n-area {
-  width: 100%; box-sizing: border-box; min-height: 96px; resize: vertical;
-  border: 1px solid var(--border); border-radius: 8px; background: var(--card-solid);
-  color: var(--text); padding: 8px 10px; font-size: 12.5px; line-height: 1.7; outline: none;
-  font-family: inherit;
-}
-.n-area:focus { border-color: var(--accent); }
-
-/* 原有组件样式（合并进同一 style 块） */
 .widget-row {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: var(--sp-4); max-width: var(--shell-width); margin: 0 auto var(--sp-5);
-  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-auto-flow: dense;
+  gap: var(--sp-3);
+  max-width: var(--shell-width);
+  margin: 0 auto var(--sp-4);
 }
-/* ── 卡片边界（2026-10-17）─────────────────────────────────────────────
- * 之前卡片依赖 var(--card)/var(--border)/var(--shadow)，而插件端从未定义这些变量，
- * 结果背景/边框/阴影全部落空，整页看起来"一片平"。
- * 现在：① 变量来自 shared/theme.css（两端同一份）② 卡片同时具备
- *   背景 + 描边 + 双层阴影 + 头部细分隔线，深浅主题下都立得住。 */
+
+/* ── 卡片本体 ───────────────────────────────────────────────────── */
 .widget {
+  position: relative; overflow: hidden;
+  grid-column: span 6;
+  min-height: 136px;
+  padding: var(--sp-3) var(--sp-4) var(--sp-4);
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-card);
   box-shadow: var(--card-shadow);
-  /* 玻璃面：模糊 + 轻微提饱和；不支持的浏览器自动退化为半透明纯色，仍有描边兜边界 */
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  padding: var(--sp-4);
   cursor: pointer;
-  transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease;
-  min-height: 128px;
-  /* 顶部一道极淡高光，卡片在深色主题下更有体积感 */
-  position: relative;
-  overflow: hidden;
+  transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease;
 }
+/* 顶部一道强调色高光：卡片在深浅主题下都有“仪表面”的体积感 */
 .widget::before {
   content: '';
   position: absolute; inset: 0 0 auto 0; height: 2px;
-  background: linear-gradient(90deg, var(--accent) 0%, transparent 70%);
+  background: linear-gradient(90deg, var(--accent) 0%, transparent 62%);
   opacity: .5;
+}
+/* 右下角刻度：与导航矩阵的四角刻度同一套语言 */
+.widget::after {
+  content: '';
+  position: absolute; right: 8px; bottom: 8px; width: 13px; height: 13px;
+  border-right: 1px solid var(--kg-tick, var(--border-strong));
+  border-bottom: 1px solid var(--kg-tick, var(--border-strong));
+  border-radius: 0 0 3px 0;
+  opacity: .45; pointer-events: none;
+  transition: opacity .18s ease;
 }
 .widget:hover {
   transform: translateY(-2px);
   box-shadow: var(--card-shadow-hover);
   border-color: var(--border-strong);
 }
-/* 卡片头部与内容之间的分隔线：让"标题行"和"数据区"各自成块 */
+.widget:hover::after { opacity: .9; }
+
+/* 宽窄交替：待办/系统状态窄，笔记/热榜宽 */
+.widget.todo { grid-column: span 5; }
+.widget.note { grid-column: span 7; }
+.widget.sysmon { grid-column: span 5; }
+.widget.hot { grid-column: span 7; }
+
+/* 卡片头：标题 + 右侧读数，之间一条分隔线 */
 .w-head {
   display: flex; align-items: center; justify-content: space-between;
-  margin: -2px -2px 10px;
-  padding-bottom: 8px;
+  gap: var(--sp-2);
+  margin-bottom: 10px; padding-bottom: 8px;
   border-bottom: 1px solid var(--divider);
 }
-.w-title { font-size: var(--fs-h2); font-weight: 650; color: var(--text); }
-/* 小节标签（来源/分组标识，吸收参考 C 的做法） */
+.w-title { font-size: var(--fs-h2); font-weight: 650; letter-spacing: .01em; }
+.w-more {
+  font-family: var(--kg-font-mono, ui-monospace, monospace);
+  font-size: 10px; letter-spacing: .04em; color: var(--text-dim);
+}
 .w-tag {
-  font-size: var(--fs-caption); letter-spacing: .02em; color: var(--text-dim);
-  padding: 2px 6px; border-radius: 6px; background: var(--tile-icon-bg);
+  padding: 2px 6px; border-radius: 6px;
+  font-size: var(--fs-caption); letter-spacing: .02em;
+  color: var(--text-dim); background: var(--tile-icon-bg);
 }
 .w-sub { display: flex; align-items: center; gap: var(--sp-2); }
-.w-more { font-size: 11px; color: var(--text-dim); }
-.w-refresh { font-size: 13px; color: var(--text-dim); }
-.w-refresh:hover { color: var(--accent); }
-.m-days { font-size: 34px; font-variant-numeric: tabular-nums; font-weight: 800; line-height: 1.15; color: var(--accent); font-variant-numeric: tabular-nums; }
+.w-refresh {
+  width: 22px; height: 22px;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 6px; font-size: 12px; line-height: 1;
+  color: var(--text-dim);
+  transition: color .15s, background .15s;
+}
+.w-refresh:hover { color: var(--accent); background: var(--accent-weak); }
+
+/* ── 纪念日 ─────────────────────────────────────────────────────── */
+.m-days {
+  font-family: var(--kg-font-display, inherit);
+  font-size: 34px; font-weight: 700; line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+}
 .m-days.today { color: var(--danger); }
-.m-sub { font-size: 12px; color: var(--text-dim); margin-top: 2px; }
+.m-sub { margin-top: 4px; font-size: 11.5px; color: var(--text-dim); }
 .m-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .m-chip {
-  font-size: 11px; padding: 3px 8px; border-radius: 999px;
-  background: var(--accent-weak); color: var(--text-dim);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 130px;
+  max-width: 140px;
+  padding: 3px 8px; border-radius: var(--radius-pill);
+  font-size: 10.5px; color: var(--text-dim);
+  background: var(--accent-weak);
+  border: 1px solid var(--kg-hairline-soft, var(--divider));
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.n-list { list-style: none; margin: 0; padding: 0; counter-reset: news; }
-.n-list li { padding: 5px 0; border-bottom: 1px solid var(--divider); counter-increment: news; }
-.n-list li:last-child { border-bottom: none; }
-.n-list a {
-  font-size: 13px; color: var(--text); text-decoration: none;
-  display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.n-list a::before {
-  content: counter(news); display: inline-block; width: 18px; height: 18px; line-height: 18px;
-  text-align: center; background: var(--accent-weak); color: var(--accent);
-  border-radius: 6px; font-size: 11px; margin-right: 8px;
-}
-.n-list a:hover { color: var(--accent); }
-.n-loading { font-size: 12px; color: var(--text-dim); padding: 12px 0; }
 
-/* 系统监控 */
-/* ⚠️ 必须用 minmax(0,1fr)：默认 1fr 的最小尺寸是 min-content，
-   长数字（如未格式化的 22.78350515463997）会把列撑破并压到相邻列上，出现文字重叠。 */
-.s-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; margin-top: 4px; }
+/* ── 天气 ───────────────────────────────────────────────────────── */
+.wx-main { display: flex; align-items: baseline; gap: 8px; }
+.wx-temp {
+  font-family: var(--kg-font-display, inherit);
+  font-size: 32px; font-weight: 700; letter-spacing: -.01em;
+  color: var(--accent); font-variant-numeric: tabular-nums;
+}
+.wx-text { font-size: 13px; color: var(--text); }
+.wx-meta {
+  margin-top: 2px;
+  font-family: var(--kg-font-mono, ui-monospace, monospace);
+  font-size: 10.5px; color: var(--text-dim);
+}
+.wx-forecast { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.wx-day {
+  padding: 3px 8px; border-radius: var(--radius-pill);
+  font-size: 10.5px; color: var(--text-dim);
+  background: var(--accent-weak);
+}
+
+/* ── 待办 ───────────────────────────────────────────────────────── */
+.t-add input {
+  width: 100%;
+  padding: 7px 10px; font-size: 12px;
+  color: var(--text); background: var(--input-bg);
+  border: 1px solid var(--input-border); border-radius: 8px;
+  outline: none;
+  transition: border-color .15s, box-shadow .15s;
+}
+.t-add input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-weak); }
+.t-list { list-style: none; margin: 8px 0 0; padding: 0; max-height: 152px; overflow-y: auto; }
+.t-list li {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 4px; border-radius: 6px;
+  border-bottom: 1px solid var(--divider);
+  transition: background .15s;
+}
+.t-list li:hover { background: var(--accent-weak); }
+.t-list li:last-child { border-bottom: none; }
+.t-check input { width: 14px; height: 14px; accent-color: var(--accent); }
+.t-text { flex: 1; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.t-list li.done .t-text { text-decoration: line-through; color: var(--text-dim); }
+.t-del {
+  width: 18px; height: 18px;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 5px; font-size: 12px; line-height: 1;
+  color: var(--text-dim); opacity: 0;
+  transition: opacity .15s, color .15s, background .15s;
+}
+.t-list li:hover .t-del, .t-del:focus-visible { opacity: 1; }
+.t-del:hover { color: var(--danger); background: var(--card-solid); }
+.t-empty { padding: 10px 0; font-size: 12px; color: var(--text-dim); }
+
+/* ── 笔记 ───────────────────────────────────────────────────────── */
+.n-area {
+  width: 100%; min-height: 104px; resize: vertical;
+  padding: 8px 10px;
+  font: inherit; font-size: 12.5px; line-height: 1.7;
+  color: var(--text); background: var(--input-bg);
+  border: 1px solid var(--input-border); border-radius: 8px;
+  outline: none;
+  transition: border-color .15s, box-shadow .15s;
+}
+.n-area:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-weak); }
+.n-loading { padding: 12px 0; font-size: 12px; color: var(--text-dim); }
+
+/* ── 系统状态 ───────────────────────────────────────────────────── */
+/* ⚠️ minmax(0,1fr)：默认 1fr 的最小尺寸是 min-content，
+   长数字会把列撑破并压到相邻列（文字重叠）。 */
+.s-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; margin-top: 4px; }
 .s-cell { min-width: 0; }
-.s-val { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.2;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-.s-label { font-size: 11.5px; color: var(--text-dim); margin-top: 2px;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.s-bar { height: 4px; border-radius: 3px; background: var(--tile-icon-bg, rgba(120,140,180,.18)); margin-top: 6px; overflow: hidden; }
-.s-bar i { display: block; height: 100%; background: var(--accent); border-radius: 3px; transition: width .4s ease; }
-.s-bar > i { max-width: 100%; }
-.s-uptime { font-size: 11.5px; color: var(--text-dim); margin-top: 10px; }
+.s-val {
+  font-family: var(--kg-font-display, inherit);
+  font-size: 19px; font-weight: 700; line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
+}
+.s-label {
+  margin-top: 2px;
+  font-family: var(--kg-font-mono, ui-monospace, monospace);
+  font-size: 10.5px; letter-spacing: .01em;
+  color: var(--text-dim);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.s-bar {
+  height: 4px; margin-top: 6px; border-radius: 3px;
+  background: var(--tile-icon-bg, rgba(120, 140, 180, .18));
+  overflow: hidden;
+}
+.s-bar i {
+  display: block; height: 100%; max-width: 100%;
+  border-radius: 3px; background: var(--accent);
+  box-shadow: 0 0 8px var(--accent-weak);
+  transition: width .4s ease;
+}
+.s-uptime {
+  margin-top: 10px;
+  font-family: var(--kg-font-mono, ui-monospace, monospace);
+  font-size: 10.5px; color: var(--text-dim);
+}
 
-/* 热榜 */
+/* ── 热榜 ───────────────────────────────────────────────────────── */
 .hot-list { list-style: none; margin: 6px 0 0; padding: 0; max-height: 230px; overflow-y: auto; }
 .hot-list li { border-bottom: 1px solid var(--divider); }
 .hot-list li:last-child { border-bottom: none; }
-.hot-list a { display: flex; align-items: center; gap: 9px; padding: 6px 0; color: var(--text); text-decoration: none; font-size: 13px; }
+.hot-list a {
+  display: flex; align-items: center; gap: 9px;
+  padding: 7px 4px; border-radius: 6px;
+  color: var(--text); text-decoration: none; font-size: 12.5px;
+  transition: background .15s;
+}
+.hot-list a:hover { background: var(--accent-weak); }
 .hot-list a:hover .hot-title { color: var(--accent); }
-.hot-rank { flex-shrink: 0; width: 19px; height: 19px; border-radius: 5px; background: var(--tile-icon-bg, rgba(120,140,180,.18));
-  color: var(--text-dim); font-size: 11px; display: flex; align-items: center; justify-content: center; font-weight: 700; }
-.hot-rank.top { background: var(--danger); color: var(--on-accent); }
+.hot-rank {
+  flex-shrink: 0; width: 19px; height: 19px;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 5px;
+  font-family: var(--kg-font-mono, ui-monospace, monospace);
+  font-size: 10.5px; font-weight: 700;
+  background: var(--tile-icon-bg, rgba(120, 140, 180, .18));
+  color: var(--text-dim);
+}
+.hot-rank.top { background: var(--accent); color: var(--on-accent); }
 .hot-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hot-score { flex-shrink: 0; font-size: 11.5px; color: var(--text-dim); }
+.hot-score {
+  flex-shrink: 0;
+  font-family: var(--kg-font-mono, ui-monospace, monospace);
+  font-size: 10.5px; color: var(--text-dim);
+}
+
+/* ── 响应式：拼贴退化为两列 / 单列 ─────────────────────────────── */
+@media (max-width: 980px) {
+  .widget-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3); }
+  .widget, .widget.todo, .widget.note, .widget.sysmon, .widget.hot { grid-column: span 1; }
+}
+@media (max-width: 640px) {
+  .widget-row { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .widget, .t-list li, .t-del, .hot-list a { transition: none; }
+  .widget:hover { transform: none; }
+}
 </style>
