@@ -6,8 +6,11 @@
 
 html, body, #app { height: 100%; }
 
+/* 字体栈与插件新标签页保持一致（同一产品，两端观感不漂移） */
 body {
-  font-family: 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-family: "HarmonyOS Sans SC", "MiSans VF", "MiSans", "PingFang SC",
+               "Microsoft YaHei UI", "Microsoft YaHei",
+               "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   color: var(--text);
   background: var(--bg-grad) fixed;
   -webkit-font-smoothing: antialiased;
@@ -21,10 +24,13 @@ button {
   color: inherit;
 }
 
-input, select {
+input, select, textarea {
   font: inherit;
   color: var(--text);
 }
 
+::selection { background: var(--accent-weak); }
+
 ::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 4px; }

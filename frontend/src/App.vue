@@ -74,6 +74,18 @@ const allEngines = computed(() => {
 })
 const engine = ref(localStorage.getItem('kwinkguide.engine') || 'bing')
 const keyword = ref('')
+const searchInput = ref(null)
+
+/**
+ * ⌘/Ctrl + K 聚焦搜索框。
+ * 只新增键盘焦点这一层交互（搜索是导航页最高频动作），搜索本身的逻辑未改。
+ */
+function focusSearch(e) {
+  if ((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === 'k') {
+    e.preventDefault()
+    if (searchInput.value) { searchInput.value.focus(); searchInput.value.select() }
+  }
+}
 
 // ---- 时钟 ----
 const now = ref(new Date())
@@ -455,6 +467,12 @@ function hue(str) {
 function initial(title) {
   return (title || '?').trim().slice(0, 1).toUpperCase()
 }
+// 磁贴副标题：只显示主机名（去掉协议与路径），让"模块卡"有可读的第二行信息
+function hostOf(it) {
+  const u = (it && (it.url || it.lan_url || it.wan_url)) || ''
+  if (!u) return ''
+  try { return new URL(u).host } catch { return u.replace(/^https?:\/\//i, '').split('/')[0] }
+}
 // 打开优先级：按网络环境（net.mode: auto/lan/wan）选择地址；
 // auto 且内外网地址都填时，探测内网可达（no-cors，1.5s 超时，60s 缓存）。
 const netMode = ref('auto')
@@ -562,7 +580,7 @@ function wsConnect() {
 }
 
 // 深链：?settings=1（可选 &tab=devices）→ 直接打开设置中心。
-// 插件新标签页的「设置」按钮就是用它跳到 NAS 端这套设置界面的。
+// 插件新标签页的「设置」按钮就是用它跳到 NAS 端这套设置界面。
 function readSettingsDeepLink() {
   try {
     const q = new URLSearchParams(location.search)
@@ -573,6 +591,8 @@ function readSettingsDeepLink() {
 }
 
 onMounted(async () => {
+  // 快捷键先挂上：初始化失败也不影响搜索聚焦
+  window.addEventListener('keydown', focusSearch)
   clockTimer = setInterval(() => (now.value = new Date()), 1000)
   try {
     if (readOnly.value) {
@@ -603,6 +623,7 @@ onMounted(async () => {
   }
 })
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', focusSearch)
   clearInterval(clockTimer)
   clearTimeout(wsTimer)
   try { if (wsConn) wsConn.close() } catch { /* ignore */ }
@@ -634,46 +655,68 @@ onBeforeUnmount(() => {
               <path d="M4.6 21.2h6.2M13.2 21.2h6.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
             </svg>
           </div>
-          <span class="brand-name">{{ activeGroupName }}</span>
+          <div class="brand-text">
+            <span class="brand-eyebrow">KWINK · NAV CONSOLE</span>
+            <span class="brand-name">{{ activeGroupName }}</span>
+          </div>
         </div>
 
-        <!-- 次级操作：同步 / 容器 / 设置（不再与时钟抢视觉权重） -->
+        <!-- 次级操作：同步 / 容器 / 设置（不与时钟抢视觉权重） -->
         <div class="top-actions">
-          <button v-if="!readOnly" class="ghost-btn" :disabled="syncing" @click="doSync"
-                  :title="syncing ? '同步中' : '从 NAS 拉取最新数据'">{{ syncing ? '同步中…' : '同步' }}</button>
+          <button v-if="!readOnly" class="ghost-btn sync-btn" :disabled="syncing" @click="doSync"
+                  :title="syncing ? '同步中' : '从 NAS 拉取最新数据'">
+            <i class="led" :class="{ busy: syncing }" aria-hidden="true"></i>
+            <span>{{ syncing ? '同步中…' : '同步' }}</span>
+          </button>
           <button v-if="!readOnly && dockerAvailable" class="ghost-btn" @click="showDocker = true" title="管理 Docker 容器">容器</button>
           <button v-if="!readOnly" class="ghost-btn" @click="showSettings = true" title="设置">设置</button>
           <span v-else class="ro-badge">只读分享</span>
         </div>
       </header>
 
-      <!-- 主角区：时钟 + 搜索（参考极简版：时钟居中作视觉焦点，搜索独立成条） -->
+      <!-- 主角区：左侧读数（时钟 + 概览），右侧命令条（引擎 + 搜索） -->
       <div class="hero">
-        <div class="clock">
-          <div class="clock-time" aria-label="当前时间">{{ timeText }}</div>
-          <div class="clock-date">{{ dateText }}</div>
+        <div class="hero-clock">
+          <span class="hero-kicker">LOCAL TIME · NAS 控制台</span>
+          <div class="clock">
+            <div class="clock-time" aria-label="当前时间">{{ timeText }}</div>
+            <div class="clock-date">{{ dateText }}</div>
+          </div>
+          <div class="hero-stat">
+            <span class="stat"><b>{{ visibleItems.length }}</b> 条导航</span>
+            <span class="stat-sep" aria-hidden="true"></span>
+            <span class="stat">{{ groups.length }} 个分组</span>
+          </div>
         </div>
-        <div class="search" role="search">
-          <label class="sr-only" for="kg-search">搜索</label>
-          <select id="kg-engine" class="search-engine" :value="engine" @change="setEngine($event.target.value)"
-                  aria-label="搜索引擎">
-            <option v-for="(e, k) in allEngines" :key="k" :value="k">{{ e.name }}</option>
-          </select>
-          <input
-            id="kg-search"
-            v-model="keyword"
-            class="search-input"
-            type="text"
-            placeholder="搜索一下…"
-            autocomplete="off"
-            @keydown.enter="search"
-          />
-          <button class="search-btn" aria-label="搜索" @click="search">
-            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-              <circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8" />
-              <path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-            </svg>
-          </button>
+
+        <div class="hero-search">
+          <div class="search" role="search">
+            <label class="sr-only" for="kg-search">搜索</label>
+            <select id="kg-engine" class="search-engine" :value="engine" @change="setEngine($event.target.value)"
+                    aria-label="搜索引擎">
+              <option v-for="(e, k) in allEngines" :key="k" :value="k">{{ e.name }}</option>
+            </select>
+            <input
+              id="kg-search"
+              ref="searchInput"
+              v-model="keyword"
+              class="search-input"
+              type="text"
+              placeholder="搜索关键词，回车直达…"
+              autocomplete="off"
+              @keydown.enter="search"
+            />
+            <kbd class="search-kbd" aria-hidden="true">Ctrl K</kbd>
+            <button class="search-btn" aria-label="搜索" @click="search">
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                <circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8" />
+                <path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              </svg>
+            </button>
+          </div>
+          <div class="search-hint">
+            引擎 {{ allEngines[engine]?.name || '必应' }} · Ctrl / ⌘ + K 聚焦搜索 · 更多引擎在「设置 → 搜索」
+          </div>
         </div>
       </div>
 
@@ -688,13 +731,24 @@ onBeforeUnmount(() => {
           />
 
         <div class="tiles-panel">
+          <!-- 面板头：分组 + 数量 + 就地新建（长列表里不必再滚回「添加导航」磁贴） -->
+          <div class="panel-head">
+            <div class="panel-title">
+              <span class="panel-kicker">NAV MATRIX</span>
+              <h2>{{ activeGroupName }}<span class="panel-count">{{ visibleItems.length }}</span></h2>
+            </div>
+            <button v-if="!readOnly" type="button" class="panel-add" @click="openAddItem">
+              <span aria-hidden="true">＋</span> 新建导航
+            </button>
+          </div>
+
           <!-- 🔴 空态必须自带「添加导航」入口（2026-10-23 修复）
                此前「添加导航」磁贴只存在于 v-else 的 grid 分支里，
                → 分类下无条目时它根本不渲染，空态只有一句"点「添加导航」新建"的提示文字，
                用户点不到任何东西 → 表现为"点击添加条目无响应"。
                实测：纯 Docker 容器版首次使用（数据为空）必然命中；
                fnOS 版用同一份 App.vue，同样受影响。
-               修法：空态里放一个真正的按钮，走同一条 openEdit 路径。 -->
+               修法：空态里放一个真正的按钮，走同一条 openAddItem 路径。 -->
           <div v-if="visibleItems.length === 0" class="empty">
             <div class="empty-icon">+</div>
             <p>这个分类还没有条目</p>
@@ -707,14 +761,17 @@ onBeforeUnmount(() => {
             >＋ 添加导航</button>
           </div>
           <div v-else class="grid">
-            <div v-if="!readOnly" class="tile tile-add" @click="openAddItem">
+            <div v-if="!readOnly" class="tile tile-add" role="button" tabindex="0" aria-label="添加导航"
+                 @click="openAddItem" @keydown.enter.prevent="openAddItem" @keydown.space.prevent="openAddItem">
               <div class="tile-icon"><span class="plus">＋</span></div>
               <div class="tile-title dim">添加导航</div>
+              <div class="tile-host">NEW · 新建条目</div>
             </div>
             <div
-              v-for="it in visibleItems"
+              v-for="(it, idx) in visibleItems"
               :key="it.id"
               class="tile"
+              :style="{ '--i': idx }"
               role="button"
               tabindex="0"
               :aria-label="`打开 ${it.title || '未命名'}`"
@@ -737,10 +794,11 @@ onBeforeUnmount(() => {
                 >{{ initial(it.title) }}</span>
               </div>
               <div class="tile-title">{{ it.title || '未命名' }}</div>
+              <div class="tile-host">{{ hostOf(it) || '未设置地址' }}</div>
               <span v-if="it.type === 'container'" class="badge">容器</span>
               <div v-if="!readOnly" class="tile-ops">
-                <button class="op" title="编辑" @click.stop="editing = it">编</button>
-                <button class="op op-danger" title="删除" @click.stop="removeItem(it)">删</button>
+                <button class="op" title="编辑" @click.stop="editing = it">✎</button>
+                <button class="op op-danger" title="删除" @click.stop="removeItem(it)">✕</button>
               </div>
             </div>
           </div>
@@ -1000,201 +1058,462 @@ onBeforeUnmount(() => {
 
 <style scoped>
 /* ═══════════════════════════════════════════════════════════════════
- * KwinkGuide 页面样式（Web 与插件两端内容一致，改动必须同步）
- * 设计基调：透明玻璃 + 现代简洁克制
- *   · 玻璃 = 半透明底 + 背景模糊 + 亮描边（描边不能省，否则浅色下会"融"进背景）
- *   · 间距只用 --sp-1..6 六级刻度，圆角只用 --radius-* 四级刻度
- *   · 强调色总面积 ≤5%，彩色只来自站点/应用图标本身
+ * KwinkGuide 主页 —— HUD 控制台风格（2026-12-14 重做布局与交互）
+ *
+ * 设计取向：把导航页当成一块「仪表盘」来排，与插件新标签页（v0.4.45）同一套语言
+ *   · 左：读数区（大号等宽数字时钟 + 概览），右：命令条（引擎 + 搜索）
+ *   · 玻璃面 + 发丝线 + 四角刻度，网格与光晕只做背景氛围，不抢内容
+ *   · 强调色仍来自 shared/theme.css，本文件只新增页面专属令牌（--kg-*）
+ *   · 交互只增强「看得见」的部分：悬浮扫光、入场错峰、Ctrl/⌘+K 聚焦
+ *
+ * ⚠️ 只改布局与观感，数据读写、同步、Dock 规则与校验逻辑一行未动。
+ * ⚠️ 样式里不允许出现硬编码色值（统一走变量 / rgba 令牌），由 ui_guards_test 守卫。
  * ═══════════════════════════════════════════════════════════════════ */
 
-/* 玻璃工具类：@supports 不支持时自动退化为不透明面，保证可读 */
-.glass {
-  background: var(--glass-bg);
-  border: 1px solid var(--glass-border);
+/* ── 页面专属令牌（挂在 .page 上，不污染共享主题）────────────────── */
+.page {
+  min-height: 100vh;
+  display: flex;
+  position: relative;
+  isolation: isolate;
+
+  --kg-font-display: "DIN Alternate", "Bahnschrift SemiBold", "Segoe UI Variable Display",
+                     "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  --kg-font-mono: "Cascadia Mono", "JetBrains Mono", ui-monospace,
+                  "SFMono-Regular", Menlo, Consolas, monospace;
+  --kg-grid-line: rgba(59, 111, 224, 0.055);
+  --kg-halo-a: rgba(59, 111, 224, 0.16);
+  --kg-halo-b: rgba(13, 148, 166, 0.13);
+  --kg-hairline: rgba(15, 40, 80, 0.10);
+  --kg-hairline-soft: rgba(15, 40, 80, 0.06);
+  --kg-accent-line: rgba(59, 111, 224, 0.42);
+  --kg-tick: rgba(59, 111, 224, 0.50);
+  --kg-plate: rgba(255, 255, 255, 0.46);
+  --kg-plate-strong: rgba(255, 255, 255, 0.78);
+  --kg-sheen: rgba(255, 255, 255, 0.62);
+  --kg-inset: rgba(255, 255, 255, 0.90);
+  --kg-kbd-bg: rgba(15, 40, 80, 0.06);
+  --kg-shadow-tile-hover: 0 2px 6px rgba(15, 40, 80, 0.08), 0 18px 36px rgba(15, 40, 80, 0.14);
 }
-@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .glass {
-    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+@media (prefers-color-scheme: dark) {
+  .page {
+    --kg-grid-line: rgba(122, 162, 247, 0.075);
+    --kg-halo-a: rgba(122, 162, 247, 0.20);
+    --kg-halo-b: rgba(45, 212, 191, 0.12);
+    --kg-hairline: rgba(255, 255, 255, 0.10);
+    --kg-hairline-soft: rgba(255, 255, 255, 0.06);
+    --kg-accent-line: rgba(122, 162, 247, 0.55);
+    --kg-tick: rgba(122, 162, 247, 0.60);
+    --kg-plate: rgba(255, 255, 255, 0.035);
+    --kg-plate-strong: rgba(255, 255, 255, 0.08);
+    --kg-sheen: rgba(255, 255, 255, 0.14);
+    --kg-inset: rgba(255, 255, 255, 0.10);
+    --kg-kbd-bg: rgba(255, 255, 255, 0.08);
+    --kg-shadow-tile-hover: 0 2px 8px rgba(0, 0, 0, 0.45), 0 18px 40px rgba(0, 0, 0, 0.55);
   }
 }
 
-.page { min-height: 100vh; display: flex; }
-.main-area { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-
-/* ── 顶栏：只放品牌与次级操作 ───────────────────────────────────── */
-.topbar {
-  display: flex; align-items: center; gap: var(--sp-4);
-  padding: var(--sp-4) var(--sp-5) var(--sp-2);
+/* 背景氛围层：细网格 + 两团光晕。壁纸（.wp-*）仍在最底层，氛围层不遮挡。
+   ⚠️ 用 absolute 而不是 fixed：fixed 只覆盖视口，长页面滚动到下方就没有网格了。 */
+.page::before {
+  content: ''; position: absolute; inset: 0; z-index: 0; pointer-events: none;
+  background-image:
+    linear-gradient(var(--kg-grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--kg-grid-line) 1px, transparent 1px);
+  background-size: 56px 56px;
+  -webkit-mask-image: radial-gradient(120% 88% at 50% 0%, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.30) 58%, transparent 100%);
+  mask-image: radial-gradient(120% 88% at 50% 0%, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.30) 58%, transparent 100%);
 }
-.brand { display: flex; align-items: center; gap: var(--sp-3); flex-shrink: 0; min-width: 132px; }
+.page::after {
+  content: ''; position: absolute; inset: 0; z-index: 0; pointer-events: none;
+  background:
+    radial-gradient(46% 38% at 6% 0%, var(--kg-halo-a) 0%, transparent 72%),
+    radial-gradient(42% 34% at 94% 2%, var(--kg-halo-b) 0%, transparent 70%);
+}
+
+.main-area { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; z-index: 1; }
+
+/* ── 顶栏：品牌 + 次级操作（滚动时吸顶）──────────────────────────── */
+.topbar {
+  position: sticky; top: 0; z-index: 14;
+  display: flex; align-items: center; gap: var(--sp-4);
+  padding: 10px var(--sp-5);
+  background: var(--glass-bg);
+  border-bottom: 1px solid var(--kg-hairline-soft);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+}
+.brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex-shrink: 0; }
 .logo {
-  width: 34px; height: 34px; border-radius: var(--radius-control);
+  width: 36px; height: 36px; flex-shrink: 0;
+  border-radius: 11px;
   background: var(--accent); color: var(--on-accent);
   display: flex; align-items: center; justify-content: center;
-  box-shadow: 0 2px 8px var(--accent-weak);
+  box-shadow: inset 0 1px 0 var(--kg-inset), 0 8px 20px var(--accent-weak);
 }
-.brand-name { font-weight: 650; font-size: var(--fs-h1); letter-spacing: 0.2px; }
+.brand-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+.brand-eyebrow {
+  font-family: var(--kg-font-mono); font-size: 9px; letter-spacing: 0.22em;
+  text-transform: uppercase; color: var(--text-dim);
+}
+.brand-name {
+  font-size: var(--fs-h1); font-weight: 650; letter-spacing: 0.01em;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 
 .top-actions { display: flex; align-items: center; gap: var(--sp-2); margin-left: auto; flex-shrink: 0; }
 .ghost-btn {
-  min-height: 34px; padding: var(--sp-2) var(--sp-3);
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 34px; padding: 0 14px;
   font-size: var(--fs-label); color: var(--text);
-  background: var(--glass-bg); border: 1px solid var(--glass-border);
-  border-radius: var(--radius-control);
-  -webkit-backdrop-filter: blur(var(--glass-blur));
-  backdrop-filter: blur(var(--glass-blur));
-  transition: color .15s, border-color .15s, background .15s;
+  background: var(--kg-plate);
+  border: 1px solid var(--kg-hairline);
+  border-radius: 9px;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  transition: color .15s, border-color .15s, background .15s, transform .1s;
 }
-.ghost-btn:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
+.ghost-btn:hover:not(:disabled) { color: var(--accent); border-color: var(--kg-accent-line); background: var(--accent-weak); }
+.ghost-btn:active:not(:disabled) { transform: translateY(1px); }
 .ghost-btn:disabled { opacity: .55; cursor: default; }
+.led {
+  width: 7px; height: 7px; flex-shrink: 0; border-radius: 50%;
+  background: var(--ok);
+  box-shadow: 0 0 0 3px var(--accent-weak);
+}
+.led.busy { background: var(--warn); animation: kg-pulse 1s ease-in-out infinite; }
 
-/* ── 主角区：时钟 + 搜索 ───────────────────────────────────────── */
+/* ── 主角区：左读数 / 右命令条 ─────────────────────────────────── */
 .hero {
-  display: flex; flex-direction: column; align-items: center;
-  gap: var(--sp-4); padding: var(--sp-5) var(--sp-5) var(--sp-5);
+  width: 100%; max-width: calc(var(--shell-width) + var(--sp-5) * 2);
+  margin: 0 auto;
+  padding: var(--sp-5) var(--sp-5) var(--sp-4);
+  display: grid;
+  grid-template-columns: minmax(220px, 0.85fr) minmax(320px, 1.15fr);
+  align-items: end;
+  gap: var(--sp-5);
 }
-.clock { text-align: center; }
+.hero-clock { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.hero-kicker {
+  font-family: var(--kg-font-mono); font-size: 9.5px; letter-spacing: 0.2em;
+  text-transform: uppercase; color: var(--text-dim);
+}
+.clock { text-align: left; }
 .clock-time {
-  font-size: var(--fs-display); font-weight: 650; line-height: var(--lh-tight);
-  letter-spacing: 0.5px; font-variant-numeric: tabular-nums;
+  font-family: var(--kg-font-display);
+  font-size: 60px; font-weight: 600; line-height: 0.94; letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
 }
-.clock-date { font-size: var(--fs-label); color: var(--text-dim); margin-top: var(--sp-1); }
+.clock-date {
+  margin-top: 6px;
+  font-family: var(--kg-font-mono); font-size: 11.5px; letter-spacing: 0.06em;
+  color: var(--text-dim);
+}
+.hero-stat {
+  display: flex; align-items: center; gap: 10px; margin-top: 2px;
+  font-size: var(--fs-caption); color: var(--text-dim);
+}
+.hero-stat b { font-family: var(--kg-font-mono); font-size: 12px; font-weight: 600; color: var(--accent); }
+.stat-sep { width: 1px; height: 10px; background: var(--kg-hairline); }
 
+.hero-search {
+  min-width: 0;
+  padding-left: var(--sp-5);
+  border-left: 1px solid var(--kg-hairline-soft);
+}
 .search {
-  width: 100%; max-width: 560px;
   display: flex; align-items: center; gap: var(--sp-2);
-  padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-3);
-  background: var(--glass-bg-strong); border: 1px solid var(--glass-border);
-  border-radius: var(--radius-pill);
-  box-shadow: var(--shadow);
+  padding: 6px;
+  background: var(--glass-bg-strong);
+  border: 1px solid var(--glass-border);
+  border-radius: 14px;
+  box-shadow: var(--card-shadow);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  transition: border-color .15s, box-shadow .15s;
+  transition: border-color .18s, box-shadow .18s, background .18s;
 }
-.search:focus-within { border-color: var(--accent); box-shadow: var(--focus-ring); }
+.search:focus-within {
+  border-color: var(--kg-accent-line);
+  background: var(--card-solid);
+  box-shadow: 0 0 0 3px var(--accent-weak), var(--card-shadow-hover);
+}
 .search-engine {
-  border: none; background: var(--accent-weak); color: var(--accent);
-  border-radius: var(--radius-pill); padding: 6px 10px;
-  font-size: var(--fs-label); outline: none; cursor: pointer; flex-shrink: 0;
+  flex-shrink: 0; max-width: 96px;
+  padding: 7px 24px 7px 10px;
+  font-size: 11.5px; color: var(--text-dim);
+  background-color: var(--kg-plate);
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--text-dim) 50%),
+    linear-gradient(135deg, var(--text-dim) 50%, transparent 50%);
+  background-position:
+    calc(100% - 12px) calc(50% + 1px),
+    calc(100% - 8px) calc(50% + 1px);
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
+  border: 1px solid var(--kg-hairline);
+  border-radius: 9px;
+  outline: none; cursor: pointer;
+  appearance: none; -webkit-appearance: none;
+  transition: color .15s, border-color .15s;
 }
+.search-engine:hover { color: var(--text); border-color: var(--kg-accent-line); }
 .search-input {
-  flex: 1; min-width: 0; border: none; background: transparent; outline: none;
-  padding: var(--sp-2) 0; font-size: var(--fs-body); color: var(--text);
+  flex: 1; min-width: 0; border: 0; background: transparent; outline: none;
+  padding: 8px 2px; font-size: 14px; letter-spacing: 0.01em;
 }
-.search-input::placeholder { color: var(--text-dim); }
+.search-input::placeholder { color: var(--text-dim); opacity: .9; }
+.search-kbd {
+  flex-shrink: 0; padding: 3px 5px; line-height: 1;
+  font-family: var(--kg-font-mono); font-size: 9.5px; letter-spacing: 0.06em;
+  color: var(--text-dim); background: var(--kg-kbd-bg);
+  border: 1px solid var(--kg-hairline-soft); border-radius: 5px;
+}
 .search-btn {
-  width: 34px; height: 34px; flex-shrink: 0; border-radius: 50%;
+  width: 38px; height: 38px; flex-shrink: 0; border-radius: 10px;
   display: flex; align-items: center; justify-content: center;
   background: var(--accent); color: var(--on-accent);
-  transition: filter .15s, transform .15s;
+  box-shadow: 0 6px 16px var(--accent-weak);
+  transition: filter .15s, transform .15s, box-shadow .15s;
 }
-.search-btn:hover { filter: brightness(1.08); transform: scale(1.04); }
+.search-btn:hover { filter: brightness(1.08); transform: translateY(-1px); box-shadow: 0 10px 22px var(--accent-weak); }
+.search-btn:active { transform: translateY(0); }
+.search-hint {
+  margin-top: var(--sp-2);
+  font-family: var(--kg-font-mono); font-size: 10px; letter-spacing: 0.02em;
+  color: var(--text-dim);
+}
 
-/* ── 内容区：组件卡与磁贴共用 --shell-width，保证左右边界对齐 ────── */
+/* ── 内容区：组件卡与磁贴区共用 --shell-width，保证左右边界对齐 ────── */
 /* Dock 悬浮在内容之上，内容区必须为它预留空间，否则最后一行磁贴会被压住。
    ⚠️ 预留的**方向**取决于 Dock 位置（底部/顶部/左/右），规则在 shared/dock.css
-   里按 .page.dock-pos-* 切换 —— 这里不再写死 padding-bottom。 */
-.content { flex: 1; padding: 0 var(--sp-5); }
+   里按 .page.dock-page-pos-* 切换 —— 这里不再写死 padding-bottom。 */
+.content {
+  flex: 1; width: 100%;
+  max-width: calc(var(--shell-width) + var(--sp-5) * 2);
+  margin: 0 auto;
+  padding: 0 var(--sp-5);
+}
 .hint, .empty { text-align: center; color: var(--text-dim); padding-top: var(--sp-6); }
 .hint { padding-top: 72px; }
+.empty { padding: var(--sp-6) var(--sp-4); }
+.empty p { margin: 0; font-size: var(--fs-body); }
+.empty p + p { margin-top: 4px; }
 .empty-icon {
-  width: 64px; height: 64px; margin: 0 auto var(--sp-3);
-  border-radius: var(--radius-icon); background: var(--glass-bg);
-  border: 1px dashed var(--accent); color: var(--accent);
-  display: flex; align-items: center; justify-content: center; font-size: 28px;
+  width: 62px; height: 62px; margin: 0 auto var(--sp-3);
+  border-radius: 18px;
+  background: var(--accent-weak);
+  border: 1px dashed var(--kg-accent-line);
+  color: var(--accent);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 26px;
 }
 .dim { color: var(--text-dim); }
 /* 空态的「添加导航」按钮样式在 shared/empty-state.css（与插件端同源，单一定义）。 */
-.source-tip {
-  max-width: var(--shell-width); margin: 0 auto var(--sp-3);
-  padding: var(--sp-3) var(--sp-4); border-radius: var(--radius-control);
-  background: var(--notice-bg); color: var(--notice-text);
-  border: 1px solid var(--notice-border);
-  font-size: var(--fs-label); line-height: var(--lh-body);
-}
 
-/* ── 磁贴区 ──────────────────────────────────────────────────── */
+/* ── 导航矩阵 ──────────────────────────────────────────────────── */
 .tiles-panel {
-  max-width: var(--shell-width); margin: 0 auto;
-  padding: var(--sp-5);
-  background: var(--glass-bg); border: 1px solid var(--glass-border);
-  border-radius: var(--radius-card); box-shadow: var(--card-shadow);
+  position: relative;
+  padding: var(--sp-4);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--card-shadow);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
 }
+/* 四角刻度：只做“仪表盘”暗示，不挡点击、不挡内容 */
+.tiles-panel::after {
+  content: ''; position: absolute; inset: 7px; pointer-events: none;
+  background:
+    linear-gradient(var(--kg-tick), var(--kg-tick)) left top / 12px 1px no-repeat,
+    linear-gradient(var(--kg-tick), var(--kg-tick)) left top / 1px 12px no-repeat,
+    linear-gradient(var(--kg-tick), var(--kg-tick)) right top / 12px 1px no-repeat,
+    linear-gradient(var(--kg-tick), var(--kg-tick)) right top / 1px 12px no-repeat,
+    linear-gradient(var(--kg-tick), var(--kg-tick)) left bottom / 12px 1px no-repeat,
+    linear-gradient(var(--kg-tick), var(--kg-tick)) left bottom / 1px 12px no-repeat,
+    linear-gradient(var(--kg-tick), var(--kg-tick)) right bottom / 12px 1px no-repeat,
+    linear-gradient(var(--kg-tick), var(--kg-tick)) right bottom / 1px 12px no-repeat;
+  opacity: .5;
+}
+
+.panel-head {
+  display: flex; align-items: flex-end; justify-content: space-between;
+  gap: var(--sp-3);
+  padding: 2px 4px var(--sp-3);
+  margin-bottom: var(--sp-3);
+  border-bottom: 1px solid var(--kg-hairline-soft);
+}
+.panel-title { min-width: 0; }
+.panel-kicker {
+  display: block; margin-bottom: 3px;
+  font-family: var(--kg-font-mono); font-size: 9.5px; letter-spacing: 0.2em;
+  text-transform: uppercase; color: var(--text-dim);
+}
+.panel-title h2 {
+  display: flex; align-items: center; gap: var(--sp-2);
+  margin: 0; font-size: 18px; font-weight: 650; letter-spacing: 0.01em;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.panel-count {
+  font-family: var(--kg-font-mono); font-size: 10.5px; font-weight: 600;
+  color: var(--accent); background: var(--accent-weak);
+  border: 1px solid var(--kg-accent-line);
+  border-radius: var(--radius-pill);
+  padding: 1px 7px;
+}
+.panel-add {
+  display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0;
+  height: 32px; padding: 0 13px;
+  font-size: var(--fs-label); color: var(--text-dim);
+  background: var(--kg-plate);
+  border: 1px solid var(--kg-hairline);
+  border-radius: 9px;
+  transition: color .15s, border-color .15s, background .15s;
+}
+.panel-add:hover { color: var(--accent); border-color: var(--kg-accent-line); background: var(--accent-weak); }
+
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
-  gap: var(--sp-3) var(--sp-4);
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: var(--sp-3);
 }
 .tile {
-  position: relative; padding: var(--sp-3) var(--sp-2) var(--sp-2);
-  text-align: center; cursor: pointer; border-radius: var(--radius-icon);
-  border: 1px solid transparent; background: transparent;
-  transition: background .15s, border-color .15s, transform .15s;
+  position: relative; overflow: hidden;
+  padding: 14px 8px 11px;
+  text-align: center; cursor: pointer;
+  background: var(--kg-plate);
+  border: 1px solid var(--kg-hairline-soft);
+  border-radius: 12px;
+  transition: transform .18s ease, border-color .18s, background .18s, box-shadow .18s;
+  /* 入场错峰：--i 由模板按序号注入；backwards 只保留起始态，结束后不压住 :hover 的位移 */
+  animation: kg-rise .48s cubic-bezier(.2, .8, .3, 1) backwards;
+  animation-delay: calc(var(--i, 0) * 18ms);
 }
-.tile:hover { background: var(--glass-bg-strong); border-color: var(--glass-border); transform: translateY(-2px); }
+/* 悬浮扫光：一道斜向高光从左扫到右，科技感来自“运动”而不是堆颜色 */
+.tile::before {
+  content: ''; position: absolute; top: 0; bottom: 0; left: -45%; width: 45%;
+  background: linear-gradient(100deg, transparent 0%, var(--kg-sheen) 50%, transparent 100%);
+  transform: skewX(-12deg);
+  opacity: 0; pointer-events: none;
+  transition: left .55s ease, opacity .2s ease;
+}
+.tile::after {
+  content: ''; position: absolute; left: 12px; right: 12px; top: 0; height: 1px;
+  background: linear-gradient(90deg, transparent, var(--kg-accent-line), transparent);
+  opacity: 0; transition: opacity .2s ease;
+}
+.tile:hover {
+  transform: translateY(-3px);
+  background: var(--kg-plate-strong);
+  border-color: var(--kg-accent-line);
+  box-shadow: var(--kg-shadow-tile-hover);
+}
+.tile:hover::before { left: 110%; opacity: .9; }
+.tile:hover::after { opacity: 1; }
+.tile:active { transform: translateY(-1px); }
+
 .tile-icon {
-  width: 46px; height: 46px; margin: 0 auto var(--sp-2);
-  border-radius: var(--radius-icon); overflow: hidden;
+  width: 44px; height: 44px; margin: 0 auto var(--sp-2);
+  border-radius: 12px; overflow: hidden;
   display: flex; align-items: center; justify-content: center;
   background: var(--tile-icon-bg);
+  border: 1px solid var(--kg-hairline-soft);
+  box-shadow: inset 0 1px 0 var(--kg-inset);
+  transition: border-color .18s, box-shadow .18s;
 }
+.tile:hover .tile-icon { border-color: var(--kg-accent-line); box-shadow: inset 0 1px 0 var(--kg-inset), 0 6px 16px var(--accent-weak); }
 .tile-icon img { width: 100%; height: 100%; object-fit: cover; }
-.tile-letter { color: var(--on-accent); font-size: 22px; font-weight: 700; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
+.tile-letter {
+  width: 100%; height: 100%;
+  display: flex; align-items: center; justify-content: center;
+  color: var(--on-accent); font-size: 20px; font-weight: 700;
+}
 .tile-title {
-  font-size: var(--fs-label); line-height: 1.4; color: var(--text);
+  font-size: var(--fs-label); font-weight: 550; line-height: 1.4;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.tile-host {
+  margin-top: 1px;
+  font-family: var(--kg-font-mono); font-size: 9.5px; line-height: 1.4;
+  letter-spacing: 0.01em; color: var(--text-dim); opacity: .85;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .badge {
-  position: absolute; top: var(--sp-2); left: var(--sp-2);
-  font-size: var(--fs-caption); padding: 1px 5px; border-radius: 6px;
-  background: var(--accent-weak); color: var(--accent);
+  position: absolute; top: 6px; left: 6px;
+  padding: 0 5px;
+  font-size: 9px; line-height: 15px;
+  color: var(--accent); background: var(--accent-weak);
+  border: 1px solid var(--kg-accent-line);
+  border-radius: 5px;
 }
-.tile-ops { position: absolute; top: var(--sp-1); right: var(--sp-1); display: none; gap: var(--sp-1); }
-.tile:hover .tile-ops, .tile:focus-within .tile-ops { display: flex; }
+/* 操作按钮常驻 DOM 但默认隐形：鼠标或键盘焦点进入磁贴才出现 */
+.tile-ops {
+  position: absolute; top: 5px; right: 5px;
+  display: flex; gap: 4px;
+  opacity: 0; pointer-events: none;
+  transition: opacity .15s ease;
+}
+.tile:hover .tile-ops, .tile:focus-within .tile-ops { opacity: 1; pointer-events: auto; }
 .op {
-  font-size: var(--fs-caption); padding: 3px 6px; border-radius: 6px;
-  background: var(--card-solid); border: 1px solid var(--border); color: var(--text);
+  width: 21px; height: 21px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 10px; line-height: 1;
+  color: var(--text); background: var(--card-solid);
+  border: 1px solid var(--kg-hairline);
+  border-radius: 6px;
+  transition: color .15s, border-color .15s, transform .15s;
 }
-.op:hover { color: var(--accent); border-color: var(--accent); }
+.op:hover { color: var(--accent); border-color: var(--accent); transform: translateY(-1px); }
 .op-danger:hover { color: var(--danger); border-color: var(--danger); }
-.tile-add { border-style: dashed; border-color: var(--border); }
-.tile-add:hover { border-color: var(--accent); }
-.plus { font-size: 22px; color: var(--accent); line-height: 46px; }
 
-/* ── 底部容器 Dock（保留参考 A 的底部 dock 形态）────────────────── */
-/* ⚠️ Dock 的基础样式（.dock-wrap / .dock / .dock-item / 位置 class）已抽到
-   shared/dock.css，两端共用同一份 —— 间隙/圆角/透明度/位置四项参数一旦各写一份
-   必然分叉。此处只保留与本页面布局强相关的部分。 */
+.tile-add { border-style: dashed; border-color: var(--kg-hairline); background: transparent; }
+.tile-add:hover { border-color: var(--kg-accent-line); background: var(--accent-weak); }
+.tile-add .tile-icon { background: var(--accent-weak); border-style: dashed; border-color: var(--kg-accent-line); }
+.plus { font-size: 20px; color: var(--accent); line-height: 1; }
+
+/* ── 底部容器 Dock（基础样式在 shared/dock.css，两端共用）────────── */
 
 /* ── Dock 管理浮层 ──────────────────────────────────────────────
    遮罩 fixed + blur：与插件端偏好浮层同一形态，悬浮在页面之上不挤压内容。 */
 .dock-mask {
   position: fixed; inset: 0; z-index: 60;
-  background: var(--mask);
-  -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
   display: flex; align-items: center; justify-content: center;
   padding: var(--sp-4);
+  background: var(--mask);
+  -webkit-backdrop-filter: blur(6px) saturate(1.1);
+  backdrop-filter: blur(6px) saturate(1.1);
 }
 .dock-dialog {
-  width: min(640px, 100%); max-height: 86vh; overflow-y: auto;
-  background: var(--card); border: 1px solid var(--border);
-  border-radius: var(--radius-card); box-shadow: var(--shadow);
+  width: min(680px, 100%); max-height: 86vh; overflow-y: auto;
   padding: var(--sp-5);
+  background: var(--card-solid);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-card);
+  box-shadow: var(--panel-shadow);
 }
-@media (max-width: 760px) {
-  .dock-dialog { width: 100vw; max-height: 100vh; height: 100vh; border-radius: 0; padding: var(--sp-4); }
+.dock-dialog-head h3 { display: flex; align-items: center; gap: var(--sp-2); }
+.dock-dialog-head h3::before {
+  content: ''; width: 3px; height: 15px; border-radius: 2px; background: var(--accent);
 }
+.dock-warn { margin: 0; }
 
 /* ── 轻提示 ──────────────────────────────────────────────────── */
 .toast {
   position: fixed; top: var(--sp-5); left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: var(--sp-2);
   background: var(--toast-bg); color: var(--on-accent);
-  padding: var(--sp-3) var(--sp-4); border-radius: var(--radius-control);
-  font-size: var(--fs-label); z-index: 99; box-shadow: var(--shadow);
-  max-width: min(90vw, 420px); text-align: center;
+  padding: 10px var(--sp-4);
+  border: 1px solid var(--kg-hairline);
+  border-radius: var(--radius-control);
+  font-size: var(--fs-label); line-height: 1.5; z-index: 99;
+  box-shadow: var(--shadow);
+  max-width: min(90vw, 480px);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+.toast::before {
+  content: ''; width: 3px; align-self: stretch; flex-shrink: 0;
+  border-radius: 2px; background: var(--accent);
 }
 .fade-enter-active, .fade-leave-active { transition: opacity .25s; }
 .fade-enter-from, .fade-leave-to { opacity: 0; }
@@ -1203,7 +1522,7 @@ onBeforeUnmount(() => {
 .ro-badge {
   align-self: center; font-size: var(--fs-caption); color: var(--accent);
   padding: 5px var(--sp-3); border-radius: var(--radius-pill);
-  background: var(--accent-weak); border: 1px solid var(--accent);
+  background: var(--accent-weak); border: 1px solid var(--kg-accent-line);
   cursor: default;
 }
 
@@ -1219,38 +1538,65 @@ onBeforeUnmount(() => {
 }
 .tile:focus-visible { border-color: var(--accent); }
 
+/* ── 动效 ─────────────────────────────────────────────────────── */
+@keyframes kg-rise {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes kg-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .35; }
+}
+
 /* ── 动效可关闭（尊重 prefers-reduced-motion）──────────────────── */
 @media (prefers-reduced-motion: reduce) {
-  .tile, .dock-item, .ghost-btn, .search-btn, .widget { transition: none !important; transform: none !important; }
+  .tile, .ghost-btn, .search-btn, .panel-add, .dock-item, .widget {
+    transition: none !important;
+    animation: none !important;
+    transform: none !important;
+  }
+  .tile::before { display: none; }
+  .led.busy { animation: none; }
 }
 
 /* ── 响应式：五级断点 ────────────────────────────────────────── */
 @media (max-width: 1120px) {
-  .tiles-panel { padding: var(--sp-4); }
-  .grid { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); }
+  .topbar { padding: 10px var(--sp-4); }
+  .hero { padding: var(--sp-4) var(--sp-4) var(--sp-3); gap: var(--sp-4); }
+  .content { padding-left: var(--sp-4); padding-right: var(--sp-4); }
+  .grid { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
 }
 @media (max-width: 920px) {
-  .hero { padding: var(--sp-4) var(--sp-4) var(--sp-4); }
-  .clock-time { font-size: 26px; }
-  .content { padding: 0 var(--sp-4) var(--sp-6); }
-  .grid { grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: var(--sp-2) var(--sp-3); }
-  .topbar { padding: var(--sp-3) var(--sp-4) var(--sp-1); }
+  .hero { grid-template-columns: 1fr; align-items: start; gap: var(--sp-3); }
+  .hero-search { padding-left: 0; border-left: 0; }
+  .clock-time { font-size: 46px; }
+  .grid { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; }
   .brand { min-width: auto; }
 }
 @media (max-width: 720px) {
+  .topbar { padding: 8px var(--sp-3); }
+  .hero { padding: var(--sp-3) var(--sp-3) var(--sp-2); }
+  .content { padding-left: var(--sp-3); padding-right: var(--sp-3); }
+  .clock-time { font-size: 38px; }
+  .search-kbd { display: none; }
+  .search-hint { display: none; }
+  .search-engine { max-width: 80px; }
   .tiles-panel { padding: var(--sp-3); border-radius: var(--radius-control); }
-  .clock-time { font-size: 22px; }
-  .search { max-width: none; }
-  .grid { grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); }
-  .tile-icon { width: 42px; height: 42px; }
+  .panel-head { flex-wrap: wrap; }
+  .grid { grid-template-columns: repeat(auto-fill, minmax(90px, 1fr)); }
+  .tile-icon { width: 40px; height: 40px; }
+  /* 窄屏：管理面板占满，避免 680px 面板在手机上左右留白、内容被压扁 */
+  .dock-dialog { width: 100vw; max-height: 100vh; height: 100vh; border-radius: 0; padding: var(--sp-4); }
+  .dock-mask { padding: 0; }
 }
 @media (max-width: 480px) {
-  .topbar { flex-wrap: wrap; gap: var(--sp-2); }
+  .brand-eyebrow { display: none; }
   .brand-name { font-size: var(--fs-h2); }
-  .top-actions { margin-left: auto; }
-  .grid { grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: var(--sp-2); }
-  .tile-icon { width: 38px; height: 38px; }
-  /* Dock 的窄屏适配（隐藏文字只留图标）已随基础样式迁到 shared/dock.css */
+  .top-actions .ghost-btn { padding: 0 10px; }
+  .grid { grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); gap: var(--sp-2); }
+  .tile { padding: 11px 6px 9px; }
+  .tile-icon { width: 36px; height: 36px; }
+  .tile-host { display: none; }
+  .hero-stat { flex-wrap: wrap; }
 }
 </style>
-

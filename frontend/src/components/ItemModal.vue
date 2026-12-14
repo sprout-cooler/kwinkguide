@@ -82,36 +82,39 @@ async function save() {
 
 <template>
   <div class="modal-mask" @click.self="emit('close')">
-    <div class="modal">
-      <h3>{{ isEdit ? '编辑导航' : '添加导航' }}</h3>
+    <div class="modal" role="dialog" aria-modal="true" :aria-label="isEdit ? '编辑导航' : '添加导航'">
+      <header class="modal-head">
+        <h3>{{ isEdit ? '编辑导航' : '添加导航' }}</h3>
+        <button type="button" class="modal-close" aria-label="关闭" @click="emit('close')">✕</button>
+      </header>
 
       <label class="field">
-        <span>标题 *</span>
+        <span class="field-label">标题 <i class="req">*</i></span>
         <input v-model="title" type="text" placeholder="例如：Jellyfin 影视" @keydown.enter="save" />
       </label>
       <label class="field">
-        <span>主地址 *</span>
+        <span class="field-label">主地址 <i class="req">*</i></span>
         <input v-model="url" type="text" placeholder="例如：192.168.1.10:8096（自动补 http://）" @keydown.enter="save" />
       </label>
       <label class="field">
-        <span>所属分类</span>
-        <select v-model="groupId" class="sel">
+        <span class="field-label">所属分类</span>
+        <select v-model="groupId" class="field-select">
           <option value="">默认</option>
           <option v-for="g in props.groups" :key="g.id" :value="g.id">{{ g.icon }} {{ g.name }}</option>
         </select>
       </label>
       <div class="two-col">
         <label class="field">
-          <span>内网地址</span>
+          <span class="field-label">内网地址</span>
           <input v-model="lanUrl" type="text" placeholder="局域网访问用" @keydown.enter="save" />
         </label>
         <label class="field">
-          <span>外网地址</span>
+          <span class="field-label">外网地址</span>
           <input v-model="wanUrl" type="text" placeholder="公网/域名访问用" @keydown.enter="save" />
         </label>
       </div>
       <label class="field">
-        <span>图标 URL（可选）</span>
+        <span class="field-label">图标 URL <span class="opt">可选</span></span>
         <input v-model="icon" type="text" placeholder="留空则显示首字母色块" @keydown.enter="save" />
       </label>
 
@@ -128,34 +131,104 @@ async function save() {
 </template>
 
 <style scoped>
+/* 条目编辑浮层（添加 / 编辑导航）—— 与插件端弹窗同一套规格（2026-12-14）
+ * 只改观感：字段顺序、校验与保存逻辑一行未动。 */
 .modal-mask {
-  position: fixed; inset: 0; z-index: 60;
-  background: var(--mask);
+  position: fixed; inset: 0; z-index: 80;
   display: flex; align-items: center; justify-content: center;
-  padding: 20px;
+  padding: var(--sp-4);
+  background: var(--mask);
+  -webkit-backdrop-filter: blur(6px) saturate(1.1);
+  backdrop-filter: blur(6px) saturate(1.1);
 }
 .modal {
-  width: 100%; max-width: 460px;
-  background: var(--card-solid); border-radius: 16px;
+  width: min(468px, 100%);
+  max-height: min(86vh, 720px);
+  overflow-y: auto;
+  padding: var(--sp-5);
+  background: var(--card-solid);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-card);
   box-shadow: var(--panel-shadow);
-  padding: 22px 24px;
 }
-.modal h3 { font-size: 16px; margin-bottom: 16px; }
-.field { display: block; margin-bottom: 12px; }
-.field span { display: block; font-size: 12px; color: var(--text-dim); margin-bottom: 5px; }
-.field input {
-  width: 100%; padding: 9px 12px;
-  border: 1px solid var(--input-border); border-radius: 10px;
-  outline: none; font-size: 14px; background: var(--input-bg);
+.modal-head { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-4); }
+.modal-head h3 {
+  display: flex; align-items: center; gap: var(--sp-2);
+  margin: 0; font-size: var(--fs-h1); font-weight: 650; letter-spacing: .2px;
 }
-.field input:focus { border-color: var(--accent); }
-.sel { width: 100%; padding: 9px 12px; border: 1px solid var(--input-border); border-radius: 10px;
-  outline: none; font-size: 14px; background: var(--input-bg); }
-.sel:focus { border-color: var(--accent); }
-.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.err { color: var(--danger); font-size: 13px; margin: 4px 0 8px; }
-.actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
-.btn { padding: 8px 18px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--card-solid); }
-.btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
-.btn.primary:disabled { opacity: 0.6; }
+.modal-head h3::before {
+  content: ''; width: 3px; height: 18px; border-radius: 2px; background: var(--accent);
+}
+.modal-close {
+  margin-left: auto; width: 32px; height: 32px; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: var(--radius-control);
+  color: var(--text-dim); font-size: 13px; line-height: 1;
+  transition: color .15s, background .15s;
+}
+.modal-close:hover { color: var(--text); background: var(--tile-icon-bg); }
+
+.field { display: block; margin-bottom: var(--sp-4); }
+.field-label {
+  display: block; margin-bottom: 6px;
+  font-size: var(--fs-label); font-weight: 600; color: var(--text-dim);
+  letter-spacing: .02em;
+}
+.req { color: var(--danger); font-style: normal; margin-left: 2px; }
+.opt {
+  margin-left: 6px; padding: 1px 6px; border-radius: var(--radius-pill);
+  font-size: var(--fs-caption); font-weight: 500;
+  color: var(--text-dim); background: var(--tile-icon-bg);
+}
+.field input, .field-select {
+  width: 100%; min-height: 42px;
+  padding: 9px 12px;
+  font: inherit; font-size: var(--fs-body); color: var(--text);
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-control);
+  outline: none;
+  transition: border-color .15s, box-shadow .15s, background .15s;
+}
+.field-select {
+  padding-right: 36px;
+  appearance: none; -webkit-appearance: none;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--text-dim) 50%),
+    linear-gradient(135deg, var(--text-dim) 50%, transparent 50%);
+  background-position:
+    calc(100% - 18px) calc(50% + 1px),
+    calc(100% - 13px) calc(50% + 1px);
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  cursor: pointer;
+}
+.field input::placeholder { color: var(--text-dim); opacity: .72; }
+.field input:hover, .field-select:hover { border-color: var(--border-strong); }
+.field input:focus, .field-select:focus {
+  border-color: var(--accent); background-color: var(--card-solid);
+  box-shadow: 0 0 0 3px var(--accent-weak);
+}
+.two-col { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); }
+@media (max-width: 420px) {
+  .two-col { grid-template-columns: 1fr; gap: 0; }
+}
+.err { color: var(--danger); font-size: var(--fs-label); margin: 0 0 var(--sp-3); }
+.actions {
+  display: flex; justify-content: flex-end; align-items: center; gap: var(--sp-2);
+  margin-top: var(--sp-5); padding-top: var(--sp-4);
+  border-top: 1px solid var(--divider);
+}
+.btn {
+  min-height: 38px; padding: 0 18px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-strong); background: var(--card-solid);
+  color: var(--text); font-size: var(--fs-body);
+  transition: color .15s, border-color .15s, transform .1s, filter .15s;
+}
+.btn:hover { border-color: var(--accent); color: var(--accent); }
+.btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
+.btn.primary:hover { color: var(--on-accent); filter: brightness(1.08); }
+.btn:active { transform: translateY(1px); }
+.btn.primary:disabled { opacity: .6; }
 </style>

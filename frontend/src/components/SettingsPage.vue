@@ -365,16 +365,19 @@ function deviceSeen(iso) {
         <div class="sp-brand">
           <span class="sp-logo" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="17" height="17">
-              <rect x="6" y="4" width="12" height="12.6" rx="2.8" fill="none" stroke="#fff" stroke-width="1.7" />
-              <rect x="7.5" y="6.4" width="9" height="4.4" rx="1.4" fill="#fff" />
-              <circle cx="9.2" cy="14" r="1.3" fill="#fff" />
-              <circle cx="14.8" cy="14" r="1.3" fill="#fff" />
-              <circle cx="9.2" cy="18.7" r="1.9" fill="#fff" />
-              <circle cx="14.8" cy="18.7" r="1.9" fill="#fff" />
-              <path d="M4.6 21.2h6.2M13.2 21.2h6.2" stroke="#fff" stroke-width="1.7" stroke-linecap="round" />
+              <rect x="6" y="4" width="12" height="12.6" rx="2.8" fill="none" stroke="currentColor" stroke-width="1.7" />
+              <rect x="7.5" y="6.4" width="9" height="4.4" rx="1.4" fill="currentColor" />
+              <circle cx="9.2" cy="14" r="1.3" fill="currentColor" />
+              <circle cx="14.8" cy="14" r="1.3" fill="currentColor" />
+              <circle cx="9.2" cy="18.7" r="1.9" fill="currentColor" />
+              <circle cx="14.8" cy="18.7" r="1.9" fill="currentColor" />
+              <path d="M4.6 21.2h6.2M13.2 21.2h6.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
             </svg>
           </span>
-          设置中心
+          <span class="sp-brand-text">
+            <span class="sp-kicker">CONFIG CONSOLE</span>
+            <span class="sp-brand-name">设置中心</span>
+          </span>
         </div>
         <button
           v-for="t in tabs" :key="t.id"
@@ -387,9 +390,17 @@ function deviceSeen(iso) {
       </aside>
 
       <main class="sp-main">
+        <header class="sp-head">
+          <div class="sp-head-main">
+            <span class="sp-head-kicker">SETTINGS · {{ serverVersion ? 'v' + serverVersion : 'NAS' }}</span>
+            <h1>设置中心</h1>
+          </div>
+          <span class="sp-head-note">改动即时保存 · 跨端同步</span>
+        </header>
+
         <!-- 常规 -->
         <section v-show="tab === 'general'">
-          <h2>常规</h2>
+          <div class="sec-head"><span class="sec-kicker">GENERAL</span><h2>常规</h2></div>
           <div class="row">
             <div class="row-info">
               <div class="row-name">默认搜索引擎</div>
@@ -424,7 +435,7 @@ function deviceSeen(iso) {
 
         <!-- 外观 -->
         <section v-show="tab === 'appearance'">
-          <h2>外观</h2>
+          <div class="sec-head"><span class="sec-kicker">APPEARANCE</span><h2>外观</h2></div>
           <div class="row">
             <div class="row-info">
               <div class="row-name">主题模式</div>
@@ -482,7 +493,7 @@ function deviceSeen(iso) {
 
         <!-- 组件 -->
         <section v-show="tab === 'widgets'">
-          <h2>组件</h2>
+          <div class="sec-head"><span class="sec-kicker">WIDGETS</span><h2>组件</h2></div>
 
           <div class="row col">
             <div class="row-info">
@@ -526,7 +537,7 @@ function deviceSeen(iso) {
 
         <!-- 搜索 -->
         <section v-show="tab === 'search'">
-          <h2>搜索</h2>
+          <div class="sec-head"><span class="sec-kicker">SEARCH</span><h2>搜索</h2></div>
           <div class="row">
             <div class="row-info">
               <div class="row-name">默认搜索引擎</div>
@@ -559,7 +570,7 @@ function deviceSeen(iso) {
 
         <!-- 设备 -->
         <section v-show="tab === 'devices'">
-          <h2>设备</h2>
+          <div class="sec-head"><span class="sec-kicker">DEVICES</span><h2>设备</h2></div>
           <div class="row col">
             <div class="row-info">
               <div class="row-name">已授权设备</div>
@@ -695,7 +706,7 @@ function deviceSeen(iso) {
 
         <!-- 关于 -->
         <section v-show="tab === 'about'">
-          <h2>关于</h2>
+          <div class="sec-head"><span class="sec-kicker">ABOUT</span><h2>关于</h2></div>
           <div class="row"><div class="row-info"><div class="row-name">KwinkGuide <span class="ver">v{{ serverVersion || '…' }}</span></div>
             <div class="row-desc">个人导航 · NAS 权威副本 · 多端增量同步。自托管于你的飞牛 NAS，数据不出家门。</div></div></div>
           <div class="row">
@@ -715,94 +726,196 @@ function deviceSeen(iso) {
 </template>
 
 <style scoped>
-.settings-mask { position: fixed; inset: 0; z-index: 70; background: var(--bg-grad) fixed; overflow: auto; }
-.settings-page { display: flex; min-height: 100%; }
-.sp-side {
-  width: 200px; flex-shrink: 0;
-  background: var(--card); border-right: 1px solid var(--border);
-  padding: 18px 10px;
-  display: flex; flex-direction: column; gap: 4px;
-  position: sticky; top: 0; height: 100vh;
+/* 设置中心（管理界面）—— HUD 控制台风格（2026-12-14 重做布局与观感）
+ * 左：玻璃竖栏导航（分组 + 返回）；右：分节卡片（同一时间只显示一节）。
+ * 控件规格仍走 shared/controls.css（.kg-controls），这里只管版面与导航。
+ * 只改样式与版式，设置读写、校验与提示逻辑一行未动。 */
+
+.settings-mask {
+  position: fixed; inset: 0; z-index: 70;
+  overflow: auto;
+  background: var(--bg-grad) fixed;
 }
-.sp-brand { display: flex; align-items: center; gap: 8px; font-weight: 700; padding: 4px 10px 14px; }
-.sp-logo { width: 28px; height: 28px; border-radius: 8px; background: linear-gradient(135deg, #3d7bff, #7a5cff);
-  color: #fff; display: flex; align-items: center; justify-content: center; font-size: 14px; }
-.sp-tab { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 10px;
-  font-size: 13.5px; color: var(--text); text-align: left; }
-.sp-tab:hover { background: var(--accent-weak); }
-.sp-tab.active { background: var(--accent-weak); color: var(--accent); font-weight: 600; }
-.sp-close { margin-top: auto; padding: 9px 12px; border-radius: 10px; font-size: 12.5px;
-  color: var(--text-dim); border: 1px solid var(--border); }
+.settings-page {
+  display: flex; align-items: stretch;
+  min-height: 100%;
+  max-width: 1180px; margin: 0 auto;
+}
+
+/* ── 左侧导航 ─────────────────────────────────────────────────── */
+.sp-side {
+  width: 224px; flex-shrink: 0;
+  position: sticky; top: 0; height: 100vh;
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 16px 12px;
+  background: var(--glass-bg);
+  border-right: 1px solid var(--glass-border);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+}
+.sp-brand {
+  display: flex; align-items: center; gap: 10px;
+  padding: 4px 8px 14px; margin-bottom: 8px;
+  border-bottom: 1px solid var(--kg-hairline-soft, var(--divider));
+}
+.sp-logo {
+  width: 32px; height: 32px; flex-shrink: 0; border-radius: 10px;
+  background: var(--accent); color: var(--on-accent);
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: inset 0 1px 0 var(--kg-inset, transparent), 0 8px 18px var(--accent-weak);
+}
+.sp-brand-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.sp-kicker {
+  font-family: var(--kg-font-mono, ui-monospace, monospace);
+  font-size: 8.5px; letter-spacing: .2em; text-transform: uppercase;
+  color: var(--text-dim);
+}
+.sp-brand-name { font-size: 14px; font-weight: 700; letter-spacing: .01em; }
+
+.sp-tab {
+  display: flex; align-items: center; gap: 10px;
+  position: relative;
+  padding: 10px 12px; border-radius: 9px;
+  font-size: 13.5px; color: var(--text); text-align: left;
+  transition: background .15s, color .15s;
+}
+.sp-tab:hover { background: var(--kg-plate-strong, var(--accent-weak)); }
+.sp-tab.active {
+  background: var(--accent-weak); color: var(--accent); font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--kg-accent-line, var(--accent-weak));
+}
+.sp-tab.active::before {
+  content: ''; position: absolute; left: 0; top: 50%; transform: translateY(-50%);
+  width: 3px; height: 16px; border-radius: 0 3px 3px 0; background: var(--accent);
+}
+.sp-close {
+  margin-top: auto; height: 36px;
+  padding: 0 12px; border-radius: 9px;
+  font-size: var(--fs-label); color: var(--text-dim);
+  background: var(--kg-plate, var(--input-bg));
+  border: 1px solid var(--kg-hairline, var(--border));
+  transition: color .15s, border-color .15s;
+}
 .sp-close:hover { color: var(--accent); border-color: var(--accent); }
 
-.sp-main { flex: 1; padding: 30px 40px; max-width: 860px; }
-.sp-main h2 { font-size: 18px; margin-bottom: 16px; }
-.row {
-  display: flex; align-items: center; justify-content: space-between; gap: 16px;
-  padding: 14px 0; border-bottom: 1px solid var(--row-border);
+/* ── 右侧内容：页头 + 分节卡片 ─────────────────────────────────── */
+.sp-main { flex: 1; min-width: 0; max-width: 920px; padding: 26px 32px 72px; }
+.sp-head {
+  display: flex; align-items: flex-end; justify-content: space-between; gap: var(--sp-4);
+  padding-bottom: 14px; margin-bottom: var(--sp-4);
+  border-bottom: 1px solid var(--kg-hairline-soft, var(--divider));
 }
+.sp-head-main { min-width: 0; }
+.sp-head-kicker {
+  display: block; margin-bottom: 4px;
+  font-family: var(--kg-font-mono, ui-monospace, monospace);
+  font-size: 9.5px; letter-spacing: .2em; text-transform: uppercase;
+  color: var(--text-dim);
+}
+.sp-head h1 { margin: 0; font-size: 22px; font-weight: 650; letter-spacing: .01em; }
+.sp-head-note {
+  flex-shrink: 0; white-space: nowrap;
+  font-family: var(--kg-font-mono, ui-monospace, monospace);
+  font-size: 10px; letter-spacing: .04em; color: var(--text-dim);
+}
+
+section {
+  padding: var(--sp-4) var(--sp-5) var(--sp-5);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--card-shadow);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+}
+.sec-head { display: flex; flex-direction: column; gap: 3px; margin-bottom: var(--sp-3); }
+.sec-kicker {
+  font-family: var(--kg-font-mono, ui-monospace, monospace);
+  font-size: 9px; letter-spacing: .2em; text-transform: uppercase;
+  color: var(--text-dim);
+}
+section h2 {
+  display: flex; align-items: center; gap: var(--sp-2);
+  margin: 0; font-size: 17px; font-weight: 650;
+}
+section h2::before {
+  content: ''; width: 3px; height: 15px; border-radius: 2px; background: var(--accent);
+}
+
+/* 行、输入框、开关、按钮的规格统一由 shared/controls.css 提供 */
+
 .ver {
-  font-size: 11.5px; font-weight: 600; color: var(--accent);
+  font-family: var(--kg-font-mono, ui-monospace, monospace);
+  font-size: 11px; font-weight: 600; color: var(--accent);
   background: var(--accent-weak); border-radius: 6px; padding: 2px 8px; margin-left: 6px;
   font-variant-numeric: tabular-nums;
 }
-.sp-select { padding: 8px 12px; border-radius: 10px; border: 1px solid var(--input-border);
-  background: var(--input-bg); color: var(--text); outline: none; }
-.sp-input { padding: 8px 10px; border-radius: 10px; border: 1px solid var(--input-border);
-  background: var(--input-bg); color: var(--text); outline: none; font-size: 13px; }
-.seg { display: flex; background: var(--input-bg); border-radius: 10px; padding: 3px; gap: 2px; }
-.seg-btn { padding: 7px 14px; border-radius: 8px; font-size: 13px; color: var(--text-dim); }
-.seg-btn.active { background: var(--accent); color: #fff; }
-.mem-list { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
-.mem-row { display: flex; align-items: center; gap: 12px; font-size: 13.5px;
-  background: var(--input-bg); border-radius: 10px; padding: 8px 12px; }
-.mem-date { flex: 1; color: var(--text-dim); font-size: 12px; text-align: right; }
-.mini-btn { font-size: 12px; color: var(--danger); }
-.mem-add { display: flex; gap: 8px; align-items: center; }
-.mem-add .sp-input { flex: 1; }
-.btn { padding: 8px 16px; border-radius: 10px; border: 1px solid var(--border-strong);
-  background: var(--card-solid); color: var(--text); cursor: pointer; font-size: 13px; }
-.btn.primary:hover { filter: brightness(1.08); }
-/* 危险操作（清理历史记录）：红色描边，且未满足条件时置灰不可点 */
-.btn.danger:hover:not(:disabled) { background: var(--danger, #e5484d); color: #fff; }
-.switch { position: relative; width: 44px; height: 24px; flex-shrink: 0; }
-.slider::before { content: ''; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px;
-  border-radius: 50%; background: #fff; transition: .2s; }
-.switch input:checked + .slider { background: var(--accent); }
-.switch input:checked + .slider::before { transform: translateX(20px); }
-.dim { color: var(--text-dim); font-size: 12.5px; }
-.eng-list { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
-.eng-row { display: flex; align-items: center; gap: 12px; font-size: 13.5px;
-  background: var(--input-bg); border-radius: 10px; padding: 8px 12px; }
-.eng-name { font-weight: 600; flex-shrink: 0; }
-.eng-url { flex: 1; color: var(--text-dim); font-size: 12px; overflow: hidden;
-  text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: right; }
-.wp-grid { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0; }
-.wp-chip {
-  width: 64px; height: 40px; border-radius: 10px; cursor: pointer;
-  border: 2px solid transparent; box-shadow: inset 0 0 0 1px rgba(15,40,80,.08);
-}
-.wp-chip.active { border-color: var(--accent); }
 
-/* 响应式（1.8）：窄屏设置中心侧栏横向化 */
-@media (max-width: 760px) {
-  .settings-page { flex-direction: column; }
-  .sp-side { width: 100%; height: auto; position: static;
-    flex-direction: row; align-items: center; overflow-x: auto; padding: 10px; }
-  .sp-brand { padding: 0 10px 0 4px; white-space: nowrap; }
-  .sp-tab { white-space: nowrap; }
-  .sp-close { margin-top: 0; margin-left: auto; white-space: nowrap; }
-  .sp-main { padding: 18px 16px 40px; }
-  .row { flex-direction: column; align-items: flex-start; gap: 8px; }
+/* 分段选择器（主题模式） */
+.seg { display: flex; background: var(--input-bg); border-radius: var(--radius-control); padding: 3px; gap: 2px; }
+.seg-btn {
+  padding: 7px 14px; border-radius: 7px; font-size: 13px; color: var(--text-dim);
+  transition: background .15s, color .15s;
 }
-.dev-list { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; width: 100%; }
-.dev-row { display: flex; align-items: center; gap: 12px; font-size: 13.5px;
-  background: var(--input-bg); border-radius: 10px; padding: 8px 12px; }
+.seg-btn:hover { color: var(--text); }
+.seg-btn.active { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+
+/* 列表行（纪念日 / 引擎 / 设备 / 分享） */
+.mem-list, .eng-list, .dev-list { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.dev-list { width: 100%; }
+.mem-row, .eng-row, .dev-row {
+  display: flex; align-items: center; gap: 12px; font-size: 13.5px;
+  background: var(--input-bg); border-radius: var(--radius-control); padding: 8px 12px;
+  border: 1px solid var(--kg-hairline-soft, transparent);
+}
+.mem-date { flex: 1; color: var(--text-dim); font-size: 12px; text-align: right; }
+.eng-name { font-weight: 600; flex-shrink: 0; }
+.eng-url {
+  flex: 1; color: var(--text-dim); font-size: 12px; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: right;
+}
 .dev-name { font-weight: 600; flex-shrink: 0; }
-.dev-cur { font-size: 10.5px; background: var(--accent-weak); color: var(--accent);
-  border-radius: 6px; padding: 1px 6px; margin-left: 6px; font-weight: 400; }
+.dev-cur {
+  font-size: 10.5px; background: var(--accent-weak); color: var(--accent);
+  border-radius: 6px; padding: 1px 6px; margin-left: 6px; font-weight: 400;
+}
 .dev-meta { flex: 1; color: var(--text-dim); font-size: 12px; text-align: right; }
+.mem-add { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.mem-add .sp-input { flex: 1; }
 .mini-btn { font-size: 12px; color: var(--danger); }
 .mini-btn:disabled { color: var(--text-dim); cursor: not-allowed; }
+.dim { color: var(--text-dim); font-size: 12.5px; }
+
+/* 壁纸缩略图：色值一律走 class（shared/theme.css 的 .wp-*） */
+.wp-grid { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0; }
+.wp-chip {
+  width: 64px; height: 40px; border-radius: var(--radius-control); cursor: pointer;
+  border: 2px solid transparent;
+  box-shadow: inset 0 0 0 1px var(--border);
+  transition: border-color .15s, transform .15s;
+}
+.wp-chip:hover { transform: translateY(-1px); }
+.wp-chip.active { border-color: var(--accent); }
+
 a { color: var(--accent); }
+
+/* 响应式：窄屏侧栏横向化，内容占满 */
+@media (max-width: 760px) {
+  .settings-page { flex-direction: column; }
+  .sp-side {
+    width: 100%; height: auto; position: static;
+    flex-direction: row; align-items: center; gap: 4px;
+    overflow-x: auto; padding: 10px;
+  }
+  .sp-brand { padding: 0 10px 0 4px; margin-bottom: 0; border-bottom: 0; white-space: nowrap; }
+  .sp-tab { white-space: nowrap; }
+  .sp-tab.active::before { display: none; }
+  .sp-close { margin-top: 0; margin-left: auto; white-space: nowrap; }
+  .sp-main { max-width: none; padding: 18px 16px 48px; }
+  .sp-head { flex-direction: column; align-items: flex-start; gap: 4px; }
+  .sp-head-note { white-space: normal; }
+  .row { flex-direction: column; align-items: flex-start; gap: 8px; }
+  .kg-controls .row { align-items: stretch; } /* 窄屏控件占满整行，避免被压成一条 */
+  section { padding: var(--sp-3) var(--sp-4) var(--sp-4); }
+}
 </style>
