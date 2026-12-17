@@ -1,7 +1,7 @@
 <script setup>
 // 新标签页侧栏：分类切换 + 分类管理（与 Web 端同设计；数据经同步通道）
 import { ref } from 'vue'
-import { saveGroups, localUpsert } from '../../shared/sync.js'
+import { saveGroups, localUpsert, pickGroupIcon } from '../../shared/sync.js'
 import * as db from '../../shared/db.js'
 
 const props = defineProps({
@@ -12,14 +12,11 @@ const emit = defineEmits(['select', 'change'])
 
 const managing = ref('')
 const manifestVersion = chrome.runtime.getManifest().version
-const ICONS = ['📁', '⭐', '🛠️', '🎬', '🎮', '📚', '💼', '🌐', '🎵', '🛒']
-
-function pickIcon() { return ICONS[Math.floor(Math.random() * ICONS.length)] }
 
 async function addGroup() {
   const name = window.prompt('新分类名称：')
   if (!name || !name.trim()) return
-  const g = { id: crypto.randomUUID(), name: name.trim(), icon: pickIcon() }
+  const g = { id: crypto.randomUUID(), name: name.trim(), icon: pickGroupIcon() }
   const list = [...props.groups, g]
   await saveGroups(list)
   emit('change', { groups: list })

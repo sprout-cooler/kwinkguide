@@ -5,7 +5,7 @@ import * as db from '../shared/db.js'
 import {
   localUpsert, localDelete, syncNow, getConfig, isConfigured,
   describeSyncResult, apiBase, loadLocalRows, saveItemsSnapshot, dockerStatus,
-  loadGroups, loadMemorials, getSetting, setSetting,
+  loadGroups, loadMemorials, getSetting, setSetting, saveGroups, pickGroupIcon,
 } from '../shared/sync.js'
 import Sidebar from './components/Sidebar.vue'
 import WidgetRow from './components/WidgetRow.vue'
@@ -475,6 +475,16 @@ function onGroupsChange(e) {
   if (e.reloadItems) loadItems()
 }
 
+// 新建分类：只走一条路径（nav.groups + saveGroups，与 NAS 端共用同一份数据），
+// 侧栏「＋」与条目弹窗的「＋ 新建分类…」都落在同一份分类列表上。
+// 返回新建的分类，供弹窗建完即选中。
+async function createGroup(name) {
+  const g = { id: crypto.randomUUID(), name: String(name || '').trim(), icon: pickGroupIcon() }
+  groups.value = [...groups.value, g]
+  await saveGroups(groups.value)
+  return g
+}
+
 // ---- 条目操作 ----
 const netMode = ref('auto')
 // ---- 壁纸（与 Web 端共用 settings wallpaper） ----
@@ -527,6 +537,31 @@ function normUrl(u) {
   u = (u || '').trim()
   if (u && !/^[a-z][a-z0-9+.-]*:\/\//i.test(u)) u = 'http://' + u
   return u
+}
+// 所属分类下拉里代表「新建」的哨兵值：不能与真实分类 id 冲突（真实 id 都是 uuid）
+const NEW_GROUP = '__new_group__'
+// 选到「＋ 新建分类…」时当场建分类，建完即选中。
+// 文案与侧栏分类管理完全一致（「新分类名称：」），与 NAS 端同一套交互。
+async function onGroupPick(ev) {
+  const el = ev.target
+  const v = el.value
+  if (v !== NEW_GROUP) {
+    if (editing.value) editing.value._group = v
+    return
+  }
+  // 先复位下拉：取消新建时不能停在一个"不存在的分类"上
+  el.value = (editing.value && editing.value._group) || ''
+  const name = window.prompt('新分类名称：')
+  if (!name || !name.trim()) return
+  try {
+    const g = await createGroup(name.trim())
+    if (editing.value && g && g.id) editing.value._group = g.id
+  } catch (e) {
+    showToast('新建分类失败：' + ((e && e.message) || String(e)))
+  }
+  // 新分类选项要等 groups 更新后才存在，下一帧再把下拉对齐到选中值
+  await nextTick()
+  el.value = (editing.value && editing.value._group) || ''
 }
 function openNew() {
   editing.value = {
@@ -1315,9 +1350,10 @@ onBeforeUnmount(() => {
           </label>
           <label class="field">
             <span class="field-label">所属分类</span>
-            <select v-model="editing._group" class="field-select">
+            <select :value="editing._group" class="field-select" @change="onGroupPick">
               <option value="">默认</option>
               <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.icon }} {{ g.name }}</option>
+              <option :value="NEW_GROUP">＋ 新建分类…</option>
             </select>
           </label>
           <div class="two-col">

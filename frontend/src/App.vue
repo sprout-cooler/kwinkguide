@@ -4,7 +4,7 @@ import { ref, computed, reactive, onMounted, onBeforeUnmount, nextTick } from 'v
 import { api, ensureAuth, selfPair, clearAuth, getAuth, pushDelete, pushUpsert, apiUrl } from './api.js'
 import { uuidV7 } from './uuid.js'
 import {
-  loadGroups, saveGroups, loadMemorials,
+  loadGroups, saveGroups, loadMemorials, pickGroupIcon,
   getServerSetting, setServerSetting, currentTheme, applyTheme,
 } from './settings.js'
 import Sidebar from './components/Sidebar.vue'
@@ -369,12 +369,20 @@ const activeGroupName = computed(() => {
   return groups.value.find((g) => g.id === activeGroup.value)?.name || ''
 })
 
+// 新建分类：只走一条路径（nav.groups + saveGroups），
+// 侧栏「＋」与条目弹窗的「＋ 新建分类…」都调它，避免出现两套分类创建逻辑。
+// 返回新建的分类，供弹窗建完即选中。
+async function createGroup(name) {
+  const g = { id: uuidV7(), name: String(name || '').trim(), icon: pickGroupIcon() }
+  groups.value.push(g)
+  await saveGroups(groups.value)
+  return g
+}
+
 async function handleGroupChange(e) {
   try {
     if (e.op === 'add') {
-      const g = { id: uuidV7(), name: e.name, icon: e.icon }
-      groups.value.push(g)
-      await saveGroups(groups.value)
+      const g = await createGroup(e.name)
       activeGroup.value = g.id
     } else if (e.op === 'rename') {
       const g = groups.value.find((x) => x.id === e.id)
@@ -820,6 +828,7 @@ onBeforeUnmount(() => {
       :items="items"
       :groups="groups"
       :default-group="activeGroup === '__all__' ? '' : activeGroup"
+      :create-group="createGroup"
       @close="editing = null"
       @saved="onSaved"
     />

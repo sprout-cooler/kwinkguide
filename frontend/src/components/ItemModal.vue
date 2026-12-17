@@ -1,7 +1,7 @@
 <script setup>
 // 条目新增/编辑弹窗。写操作统一走增量同步接口（POST /api/changes），
 // item 字段按 Go itemRow 字段名构造（JSON 匹配大小写不敏感，保持一致便于排查）。
-import { ref, computed } from 'vue'
+import { ref, computed, nextTick } from 'vue'
 import { pushUpsert } from '../api.js'
 import { uuidV7 } from '../uuid.js'
 
@@ -10,8 +10,14 @@ const props = defineProps({
   items: { type: Array, default: () => [] },
   groups: { type: Array, default: () => [] }, // [{id,name,icon}]
   defaultGroup: { type: String, default: '' }, // 新增时的默认分类
+  // 新建分类（由 App 注入）：与侧栏「＋」同一条路径（nav.groups + saveGroups），
+  // 传回新建的分类对象，弹窗据此建完即选中。
+  createGroup: { type: Function, default: null },
 })
 const emit = defineEmits(['close', 'saved'])
+
+// 下拉里代表「新建」的哨兵值：不能与真实分类 id 冲突（真实 id 都是 uuidV7）
+const NEW_GROUP = '__new_group__'
 
 const isEdit = computed(() => !!props.item?.id)
 const title = ref(props.item?.title || '')
@@ -27,6 +33,31 @@ function normUrl(u) {
   u = u.trim()
   if (u && !/^[a-z][a-z0-9+.-]*:\/\//i.test(u)) u = 'http://' + u
   return u
+}
+
+// 所属分类下拉：选到「＋ 新建分类…」时当场建分类，建完即选中。
+// 文案与侧栏分类管理完全一致（「新分类名称：」），用户看到的是同一个流程。
+async function onGroupPick(ev) {
+  const el = ev.target
+  const v = el.value
+  if (v !== NEW_GROUP) {
+    groupId.value = v
+    return
+  }
+  // 先复位下拉：取消新建时不能停在一个"不存在的分类"上
+  el.value = groupId.value || ''
+  if (!props.createGroup) return
+  const name = window.prompt('新分类名称：')
+  if (!name || !name.trim()) return
+  try {
+    const g = await props.createGroup(name.trim())
+    if (g && g.id) groupId.value = g.id
+  } catch (e) {
+    err.value = '新建分类失败：' + (e && e.message ? e.message : String(e))
+  }
+  // 新分类选项要等 props.groups 更新后才存在，下一帧再把下拉对齐到选中值
+  await nextTick()
+  el.value = groupId.value || ''
 }
 
 async function save() {
@@ -98,9 +129,10 @@ async function save() {
       </label>
       <label class="field">
         <span class="field-label">所属分类</span>
-        <select v-model="groupId" class="field-select">
+        <select class="field-select" :value="groupId" @change="onGroupPick">
           <option value="">默认</option>
           <option v-for="g in props.groups" :key="g.id" :value="g.id">{{ g.icon }} {{ g.name }}</option>
+          <option :value="NEW_GROUP">＋ 新建分类…</option>
         </select>
       </label>
       <div class="two-col">

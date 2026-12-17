@@ -29,6 +29,13 @@ export async function saveGroups(groups) {
   return setServerSetting('nav.groups', JSON.stringify(groups))
 }
 
+// 分类图标预设：新建分类时随机分配。
+// 侧栏「＋」与条目弹窗里的「＋ 新建分类…」共用这一份，两处图标风格不允许分叉。
+export const GROUP_ICONS = ['📁', '⭐', '🛠️', '🎬', '🎮', '📚', '💼', '🌐', '🎵', '🛒']
+export function pickGroupIcon() {
+  return GROUP_ICONS[Math.floor(Math.random() * GROUP_ICONS.length)]
+}
+
 // ---- 纪念日（memorials: [{id,name,date,icon,kind}]）----
 // date: 'YYYY-MM-DD' → 周年计数（从那天起第 N 天）；'MM-DD' → 年度倒数（今年已过算明年）
 export async function loadMemorials() {

@@ -1,6 +1,7 @@
 <script setup>
 // 左侧分类栏：分类切换 + 分类管理（增/改名/删除），图标用 emoji 字符（零素材依赖）
 import { ref } from 'vue'
+import { pickGroupIcon } from '../settings.js'
 
 const props = defineProps({
   groups: { type: Array, default: () => [] }, // [{id,name,icon}]
@@ -11,15 +12,10 @@ const emit = defineEmits(['select', 'change'])
 
 const managing = ref(false)
 
-function pickIcon() {
-  const presets = ['📁', '⭐', '🛠️', '🎬', '🎮', '📚', '💼', '🌐', '🎵', '🛒']
-  return presets[Math.floor(Math.random() * presets.length)]
-}
-
 async function addGroup() {
   const name = window.prompt('新分类名称：')
   if (!name || !name.trim()) return
-  emit('change', { op: 'add', name: name.trim(), icon: pickIcon() })
+  emit('change', { op: 'add', name: name.trim(), icon: pickGroupIcon() })
 }
 
 function renameGroup(g) {
