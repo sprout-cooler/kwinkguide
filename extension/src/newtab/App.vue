@@ -1351,9 +1351,9 @@ onBeforeUnmount(() => {
           <label class="field">
             <span class="field-label">所属分类</span>
             <select :value="editing._group" class="field-select" @change="onGroupPick">
+              <option :value="NEW_GROUP">＋ 新建分类…</option>
               <option value="">默认</option>
               <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.icon }} {{ g.name }}</option>
-              <option :value="NEW_GROUP">＋ 新建分类…</option>
             </select>
           </label>
           <div class="two-col">

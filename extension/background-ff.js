@@ -1,6 +1,6 @@
 // Firefox 构建入口：MV3 event page 不支持 ES Module，
 // 由 build.mjs 经 esbuild 打包为单文件 IIFE（内联 sync/db/uuid）。
-import { syncNow, localUpsert, loadGroups, migrateLegacyPullCursor } from './src/shared/sync.js'
+import { syncNow, localUpsert, loadGroups, saveGroups, pickGroupIcon, migrateLegacyPullCursor } from './src/shared/sync.js'
 import { startRealtime } from './src/shared/ws.js'
 
 const ALARM = 'kwinkguide-sync'
@@ -66,6 +66,19 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     loadGroups()
       .then((groups) => sendResponse(groups.map((g) => ({ id: g.id, name: g.name, icon: g.icon }))))
       .catch(() => sendResponse([]))
+    return true
+  }
+  // 网页内收藏浮层（content script）新建分类：与侧栏/弹窗同一条路径（nav.groups + saveGroups）
+  if (msg.type === 'kw-add-group') {
+    const name = String(msg.name || '').trim()
+    if (!name) { sendResponse(null); return false }
+    loadGroups()
+      .then(async (list) => {
+        const g = { id: crypto.randomUUID(), name, icon: pickGroupIcon() }
+        await saveGroups([...list, g])
+        sendResponse(g)
+      })
+      .catch(() => sendResponse(null))
     return true
   }
   if (msg.type === 'kw-quick-add') {
