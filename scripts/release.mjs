@@ -418,7 +418,10 @@ function main() {
     if (args.body) pubArgs.push("--body", args.body);
     // 用 pipe 捕获输出，以便判断「是否真的发布了」—— 不能只看退出码，
     // 也不能在全部平台被跳过时还打「发布完成」。
-    const r = spawnSync("node", pubArgs, {
+    // ⚠️ 必须用 process.execPath 而不是 "node"：PATH 里没有 node 时
+    // spawnSync 会直接 ENOENT（r.status = null，且 stderr 为空），
+    // 表现为「发布发行版失败（退出码 null）」，排查成本极高。
+    const r = spawnSync(process.execPath, pubArgs, {
       cwd: root, encoding: "utf8", shell: false,
     });
     const out = (r.stdout || "") + (r.stderr || "");
@@ -441,7 +444,7 @@ function main() {
     //    只针对 releases/ 下解析得出的旧版本，且 prune 脚本每个分组必保留 1 个文件。
     if (!args.noPrune && !args.noCommit && !args.noPush) {
       log(`\n━━ 清理 releases/ 旧版本包 ━━`);
-      const pr = spawnSync("node", ["scripts/prune-releases.mjs", "--apply"], {
+      const pr = spawnSync(process.execPath, ["scripts/prune-releases.mjs", "--apply"], {
         cwd: root, encoding: "utf8", shell: false,
       });
       const pout = (pr.stdout || "") + (pr.stderr || "");
