@@ -534,6 +534,23 @@ function openNew() {
     _group: activeGroup.value === '__all__' ? '' : activeGroup.value,
   }
 }
+// 扩展图标「手动收藏」：background 打开 newtab.html?add=1&title=&url=&icon=，
+// 这里直接打开现有编辑弹窗并预填；保存仍走同一个 save() → localUpsert。
+// 打开后立刻清掉查询串，刷新页面不会重复弹窗。
+function applyAddQuery() {
+  let q = null
+  try { q = new URLSearchParams(location.search) } catch { return }
+  if (!q || q.get('add') !== '1') return
+  editing.value = {
+    _title: (q.get('title') || '').slice(0, 120),
+    _url: (q.get('url') || '').slice(0, 500),
+    _lan: '',
+    _wan: '',
+    _icon: (q.get('icon') || '').slice(0, 500),
+    _group: '',
+  }
+  try { history.replaceState(null, '', location.pathname) } catch { /* ignore */ }
+}
 function openEdit(it) {
   editing.value = {
     id: it.id,
@@ -730,6 +747,8 @@ onMounted(async () => {
 
   // ① 先渲染本地数据（IndexedDB → 快照兜底）：这一步不依赖网络，刷新后立刻有内容
   await loadItems()
+  // ①-b 若是扩展图标「手动收藏」跳转来的，立刻打开预填好的编辑弹窗
+  applyAddQuery()
 
   // ② 再读连接信息；每步都独立 catch，任何一步失败都不影响已渲染的内容
   try {

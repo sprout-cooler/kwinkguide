@@ -15,11 +15,33 @@ migrateLegacyPullCursor()
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.alarms.create(ALARM, { periodInMinutes: 5 })
-  // 右键菜单：一键收藏当前页
-  chrome.contextMenus.create({
-    id: 'kwinkguide-collect',
-    title: '收藏到 KwinkGuide',
-    contexts: ['page', 'image', 'link', 'selection'],
+  // 右键菜单：页面内「收藏到 KwinkGuide」+ 扩展图标「添加当前网址」两项
+  //   · 一键收藏：直接写入默认分类（group_id 空）并触发同步，无弹窗
+  //   · 手动收藏：打开新标签页的编辑弹窗，预填当前页标题/地址/图标
+  // 先 removeAll：扩展更新时 onInstalled 会重跑，同名 id 重复创建会直接报错。
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({
+      id: 'kwinkguide-collect',
+      title: '收藏到 KwinkGuide',
+      contexts: ['page', 'image', 'link', 'selection'],
+    })
+    chrome.contextMenus.create({
+      id: 'kwinkguide-add',
+      title: '添加当前网址',
+      contexts: ['action'],
+    })
+    chrome.contextMenus.create({
+      id: 'kwinkguide-add-quick',
+      parentId: 'kwinkguide-add',
+      title: '一键收藏（默认分类）',
+      contexts: ['action'],
+    })
+    chrome.contextMenus.create({
+      id: 'kwinkguide-add-edit',
+      parentId: 'kwinkguide-add',
+      title: '手动收藏（编辑信息）',
+      contexts: ['action'],
+    })
   })
   startRealtime()
 })
@@ -72,9 +94,83 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   return false
 })
 
+// ---- 扩展图标右键「添加当前网址」 ----
+// activeTab 已随「点击扩展」临时授权当前标签页，可直接读 tab.title / tab.url；
+// 个别场景拿不到 tab 时再查一次当前窗口的活动标签兜底。
+function resolveTab(tab) {
+  if (tab && tab.url) return Promise.resolve(tab)
+  return new Promise((resolve) => {
+    try {
+      chrome.tabs.query({ active: true, currentWindow: true }, (list) => resolve(list && list[0] ? list[0] : null))
+    } catch {
+      resolve(null)
+    }
+  })
+}
+
+// 图标：优先用浏览器给的 favIconUrl（data:/https 均可）；否则回落站点 /favicon.ico
+function iconOf(tab, url) {
+  if (tab && tab.favIconUrl) return String(tab.favIconUrl).slice(0, 500)
+  try {
+    const u = new URL(url)
+    if (u.protocol === 'http:' || u.protocol === 'https:') return u.origin + '/favicon.ico'
+  } catch { /* 非法地址忽略 */ }
+  return ''
+}
+
+// 一键收藏后的轻反馈：扩展图标角标闪 1.8 秒（无需 notifications 权限）
+function flashBadge(ok) {
+  try {
+    const api = globalThis.browser ?? chrome
+    const action = api.action || api.browserAction
+    if (!action || !action.setBadgeText) return
+    action.setBadgeBackgroundColor({ color: ok ? '#2fa96e' : '#e5484d' })
+    action.setBadgeText({ text: ok ? '✓' : '!' })
+    setTimeout(() => {
+      try { action.setBadgeText({ text: '' }) } catch { /* ignore */ }
+    }, 1800)
+  } catch { /* ignore */ }
+}
+
+// 一键收藏：与页面浮层共用 localUpsert（内部已含 dirty 标记、快照与同步触发），
+// 默认分类 = group_id 空，与设置页/浮层里「默认」选项同一语义。
+async function quickCollect(tab) {
+  const url = String((tab && tab.url) || '').trim().slice(0, 500)
+  if (!/^https?:\/\//i.test(url)) return false
+  const title = String((tab && tab.title) || '').trim().slice(0, 120) || url
+  await localUpsert({ title, url, icon: iconOf(tab, url), group_id: '' })
+  return true
+}
+
+// 手动收藏：打开新标签页，带查询参数预填编辑弹窗；保存仍走页面现有的 save → localUpsert
+function openCollectEditor(tab) {
+  const q = new URLSearchParams()
+  q.set('add', '1')
+  const title = String((tab && tab.title) || '').trim()
+  const url = String((tab && tab.url) || '').trim()
+  if (title) q.set('title', title.slice(0, 120))
+  if (url) q.set('url', url.slice(0, 500))
+  const icon = iconOf(tab, url)
+  if (icon) q.set('icon', icon)
+  chrome.tabs.create({ url: chrome.runtime.getURL('newtab.html') + '?' + q.toString() })
+}
+
 // 右键菜单 → 注入收藏浮层（activeTab 临时授权，无需 <all_urls> 常驻权限）
-chrome.contextMenus?.onClicked.addListener((info, tab) => {
-  if (info.menuItemId !== 'kwinkguide-collect' || !tab || tab.id == null) return
+chrome.contextMenus?.onClicked.addListener(async (info, tab) => {
+  const id = info.menuItemId
+  // 扩展图标菜单：一键收藏 / 手动收藏
+  if (id === 'kwinkguide-add-quick' || id === 'kwinkguide-add-edit') {
+    const t = await resolveTab(tab)
+    if (!t) return
+    if (id === 'kwinkguide-add-quick') {
+      const ok = await quickCollect(t).catch(() => false)
+      flashBadge(ok)
+    } else {
+      openCollectEditor(t)
+    }
+    return
+  }
+  if (id !== 'kwinkguide-collect' || !tab || tab.id == null) return
   const api = globalThis.browser ?? chrome
   if (!api.scripting || !api.scripting.executeScript) {
     // Firefox 等无 scripting 的环境：降级打开设置页

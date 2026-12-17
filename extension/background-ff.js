@@ -12,10 +12,31 @@ migrateLegacyPullCursor()
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.alarms.create(ALARM, { periodInMinutes: 5 })
-  chrome.contextMenus.create({
-    id: 'kwinkguide-collect',
-    title: '收藏到 KwinkGuide',
-    contexts: ['page', 'image', 'link', 'selection'],
+  // 右键菜单：页面内「收藏到 KwinkGuide」+ 扩展图标「添加当前网址」两项
+  // 先 removeAll：更新时 onInstalled 会重跑，同名 id 重复创建会报错
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({
+      id: 'kwinkguide-collect',
+      title: '收藏到 KwinkGuide',
+      contexts: ['page', 'image', 'link', 'selection'],
+    })
+    chrome.contextMenus.create({
+      id: 'kwinkguide-add',
+      title: '添加当前网址',
+      contexts: ['action'],
+    })
+    chrome.contextMenus.create({
+      id: 'kwinkguide-add-quick',
+      parentId: 'kwinkguide-add',
+      title: '一键收藏（默认分类）',
+      contexts: ['action'],
+    })
+    chrome.contextMenus.create({
+      id: 'kwinkguide-add-edit',
+      parentId: 'kwinkguide-add',
+      title: '手动收藏（编辑信息）',
+      contexts: ['action'],
+    })
   })
   startRealtime()
 })
@@ -63,11 +84,75 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   return false
 })
 
+// ---- 扩展图标右键「添加当前网址」 ----
+function resolveTab(tab) {
+  if (tab && tab.url) return Promise.resolve(tab)
+  return new Promise((resolve) => {
+    try {
+      chrome.tabs.query({ active: true, currentWindow: true }, (list) => resolve(list && list[0] ? list[0] : null))
+    } catch {
+      resolve(null)
+    }
+  })
+}
+function iconOf(tab, url) {
+  if (tab && tab.favIconUrl) return String(tab.favIconUrl).slice(0, 500)
+  try {
+    const u = new URL(url)
+    if (u.protocol === 'http:' || u.protocol === 'https:') return u.origin + '/favicon.ico'
+  } catch { /* 非法地址忽略 */ }
+  return ''
+}
+function flashBadge(ok) {
+  try {
+    const api = globalThis.browser ?? chrome
+    const action = api.action || api.browserAction
+    if (!action || !action.setBadgeText) return
+    action.setBadgeBackgroundColor({ color: ok ? '#2fa96e' : '#e5484d' })
+    action.setBadgeText({ text: ok ? '✓' : '!' })
+    setTimeout(() => {
+      try { action.setBadgeText({ text: '' }) } catch { /* ignore */ }
+    }, 1800)
+  } catch { /* ignore */ }
+}
+// 一键收藏：与浮层共用 localUpsert（含 dirty 标记与同步触发）；默认分类 = group_id 空
+async function quickCollect(tab) {
+  const url = String((tab && tab.url) || '').trim().slice(0, 500)
+  if (!/^https?:\/\//i.test(url)) return false
+  const title = String((tab && tab.title) || '').trim().slice(0, 120) || url
+  await localUpsert({ title, url, icon: iconOf(tab, url), group_id: '' })
+  return true
+}
+// 手动收藏：打开新标签页并用查询参数预填编辑弹窗
+function openCollectEditor(tab) {
+  const q = new URLSearchParams()
+  q.set('add', '1')
+  const title = String((tab && tab.title) || '').trim()
+  const url = String((tab && tab.url) || '').trim()
+  if (title) q.set('title', title.slice(0, 120))
+  if (url) q.set('url', url.slice(0, 500))
+  const icon = iconOf(tab, url)
+  if (icon) q.set('icon', icon)
+  chrome.tabs.create({ url: chrome.runtime.getURL('newtab.html') + '?' + q.toString() })
+}
+
 // Firefox 无 chrome.scripting 时降级打开设置页
 const menus = globalThis.browser?.menus ?? chrome.contextMenus
 const scripting = globalThis.browser?.scripting ?? chrome.scripting
-menus?.onClicked.addListener((info, tab) => {
-  if (info.menuItemId !== 'kwinkguide-collect' || !tab || tab.id == null) return
+menus?.onClicked.addListener(async (info, tab) => {
+  const id = info.menuItemId
+  if (id === 'kwinkguide-add-quick' || id === 'kwinkguide-add-edit') {
+    const t = await resolveTab(tab)
+    if (!t) return
+    if (id === 'kwinkguide-add-quick') {
+      const ok = await quickCollect(t).catch(() => false)
+      flashBadge(ok)
+    } else {
+      openCollectEditor(t)
+    }
+    return
+  }
+  if (id !== 'kwinkguide-collect' || !tab || tab.id == null) return
   if (!scripting || !scripting.executeScript) {
     chrome.tabs.create({ url: chrome.runtime.getURL('options.html') })
     return
