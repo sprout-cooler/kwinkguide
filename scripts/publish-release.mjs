@@ -601,6 +601,17 @@ async function ensureTagOnPlatform(platKey, plat, repo, tag, repoRoot, dryRun) {
     : "github.com";
 
   const tokenUrl = `https://x-access-token:${encodeURIComponent(plat.token)}@${host}/${repo.owner}/${repo.repo}.git`;
+  // 匿名地址：Gitee 的 git-over-HTTPS 只认「账号名:令牌」，用 x-access-token 当用户名会被判 403，
+  // 导致「远端明明有 tag」被误判成没有（实测：匿名 ls-remote 能读到，带令牌反而 403）。
+  const anonUrl = `https://${host}/${repo.owner}/${repo.repo}.git`;
+  const tagExists = (url) => {
+    try {
+      const out = execFileSync("git", ["ls-remote", "--tags", url, `refs/tags/${tag}`], {
+        encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
+      });
+      return Boolean(out && out.trim());
+    } catch { return false; }
+  };
 
   // 先看远端有没有这个 tag
   let hasTag = false;
@@ -608,12 +619,7 @@ async function ensureTagOnPlatform(platKey, plat, repo, tag, repoRoot, dryRun) {
     // 自测/离线模式：跳过真实远端探测与推送
     hasTag = true;
   } else {
-    try {
-      const out = execFileSync("git", ["ls-remote", "--tags", tokenUrl, `refs/tags/${tag}`], {
-        encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
-      });
-      hasTag = Boolean(out && out.trim());
-    } catch { /* 查不到就当作没有 */ }
+    hasTag = tagExists(tokenUrl) || tagExists(anonUrl);
   }
 
   if (hasTag) return { ok: true, alreadyThere: true };
@@ -630,6 +636,8 @@ async function ensureTagOnPlatform(platKey, plat, repo, tag, repoRoot, dryRun) {
     log(`   ↗ 已补推 tag ${tag} 到 ${plat.label}`);
     return { ok: true, alreadyThere: false };
   } catch (e) {
+    // 令牌推送失败不代表远端没有：再用匿名地址确认一次（tag 可能已由 release.mjs 用 SSH 推过）
+    if (tagExists(anonUrl)) return { ok: true, alreadyThere: true };
     const msg = (e.stderr || e.stdout || e.message || "").toString().slice(0, 300);
     return { ok: false, reason: `补推 tag 失败：${msg}` };
   }
