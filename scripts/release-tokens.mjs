@@ -38,12 +38,15 @@ export const TOKEN_ENV = {
   github: ["GITHUB_TOKEN", "GH_TOKEN"],
   gitee: ["GITEE_TOKEN"],
   gitcode: ["GITCODE_TOKEN"],
+  // Docker Hub：值写成 "用户名:令牌"（推送要用户名 + 令牌，单令牌无法登录）
+  dockerhub: ["DOCKERHUB_TOKEN", "DOCKER_TOKEN"],
 };
 
 export const PLATFORM_LABEL = {
   github: "GitHub",
   gitee: "Gitee",
   gitcode: "GitCode",
+  dockerhub: "Docker Hub",
 };
 
 const PS_PROTECT = [

@@ -41,7 +41,7 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 function parseArgs(argv) {
   const a = {
     tag: null, dryRun: false, noCommit: false, noPush: false, noPublish: false,
-    noPrune: false,
+    noPrune: false, noDocker: false,
     platform: "all", yes: false, setToken: null, tokenValue: null,
     showTokens: false, help: false, message: null,
     assets: null, name: null, body: null,
@@ -72,6 +72,7 @@ function parseArgs(argv) {
       case "--no-push": a.noPush = true; break;
       case "--no-publish": a.noPublish = true; break;
       case "--no-prune": a.noPrune = true; break;
+      case "--no-docker": a.noDocker = true; break;
       case "--yes": case "-y": a.yes = true; break;
       case "--show-tokens": a.showTokens = true; break;
       case "--help": case "-h": a.help = true; break;
@@ -95,6 +96,7 @@ release.mjs —— 本地一键发三平台发行版
   --no-push          不推 tag 到远端
   --no-publish       只提交与推 tag，不发发行版
   --no-prune         发布后不清理 releases/ 旧版本包（默认会清理）
+  --no-docker        不发 Docker Hub 镜像（默认会构建并推送 amd64+arm64）
   --yes / -y         跳过交互确认
   --set-token <平台> <令牌>   把令牌写入用户级令牌文件
   --show-tokens      查看各平台令牌是否就绪（不显示内容）
@@ -285,7 +287,8 @@ function main() {
     log(`   接下来会：${args.noCommit ? "跳过提交" : "提交变更"} → ` +
         `${args.noPush ? "跳过推 tag" : "打 tag 并推所有远端"} → ` +
         `${args.noPublish ? "跳过发发行版" : "发三平台发行版"}` +
-        `${args.noPrune ? " → 跳过清理旧包" : " → 发布后清理 releases/ 旧版本包"}`);
+        `${args.noPrune ? " → 跳过清理旧包" : " → 发布后清理 releases/ 旧版本包"}` +
+        `${args.noDocker ? " → 跳过镜像推送" : " → 构建并推送多架构镜像（amd64+arm64）"}`);
     if (noToken) log("   ⚠️ 令牌未配置，发发行版那一步会失败");
     return 0;
   }
@@ -475,6 +478,29 @@ function main() {
     }
   } else {
     log(`\n━━ 发布发行版 ━━ 跳过（--no-publish）`);
+  }
+
+  // 10) 同步构建并推送镜像（复用 scripts/build_docker.sh；--no-docker 可关）
+  //     退出码语义必须分清：2=没做（缺令牌/缺 docker，如实说明但不算失败），
+  //     其他非 0=做了没成 —— 此时整体按失败返回，避免把「发行版发了、镜像没发」说成全部成功。
+  if (!args.noDocker) {
+    log(`\n━━ 推送镜像 ━━`);
+    const r = spawnSync(process.execPath, ["scripts/publish-docker.mjs", "--tag", tag], {
+      cwd: root, encoding: "utf8", shell: false,
+    });
+    const out = (r.stdout || "") + (r.stderr || "");
+    if (out.trim()) process.stdout.write(out);
+    if (r.status === 0) {
+      log(`   ✓ 镜像处理完成`);
+    } else if (r.status === 2) {
+      warn("镜像未推送（缺令牌或缺 docker，详见上方提示）—— fpk 与发行版已照常完成");
+    } else {
+      err(`镜像推送失败（退出码 ${r.status}）—— 本次发版仅完成到发行版，镜像未更新`);
+      log("   修好后单独补推：node scripts/publish-docker.mjs --tag " + tag);
+      return 1;
+    }
+  } else {
+    log(`\n━━ 推送镜像 ━━ 跳过（--no-docker）`);
   }
 
   return 0;
