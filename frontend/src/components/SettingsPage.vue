@@ -41,10 +41,12 @@ async function saveAutoIcons() {
 }
 
 // 标签白名单：非法值一律回落到「常规」，避免深链把界面切到不存在的标签
-const TAB_IDS = ['general', 'appearance', 'widgets', 'search', 'devices', 'about']
+const TAB_IDS = ['general', 'groups', 'appearance', 'widgets', 'search', 'devices', 'about']
 const tab = ref(TAB_IDS.includes(props.initialTab) ? props.initialTab : 'general')
 const tabs = [
   { id: 'general', name: '常规', icon: '⚙️' },
+  // 分类管理独立成页（与插件端同名同图标同序：常规 → 分类 → 外观 …）
+  { id: 'groups', name: '分类', icon: '🗂️' },
   { id: 'appearance', name: '外观', icon: '🎨' },
   { id: 'widgets', name: '组件', icon: '🧩' },
   { id: 'search', name: '搜索', icon: '🔍' },
@@ -475,9 +477,14 @@ function deviceSeen(iso) {
               <option value="wan">外网优先</option>
             </select>
           </div>
+        </section>
+
+        <!-- 分类：分类管理的独立页（与插件端同名同图标同序） -->
+        <section v-show="tab === 'groups'">
+          <div class="sec-head"><span class="sec-kicker">GROUPS</span><h2>分类</h2></div>
           <div class="row col">
             <div class="row-info">
-              <div class="row-name">分类管理</div>
+              <div class="row-name">分类列表</div>
               <div class="row-desc">与左侧分类栏、条目编辑弹窗完全同步；删除分类后它下面的条目会自动移到「默认」分类</div>
             </div>
             <div class="dev-list">

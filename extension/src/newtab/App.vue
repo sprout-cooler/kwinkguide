@@ -681,8 +681,10 @@ const showPrefs = ref(false)
 // 标签与 NAS 设置中心（frontend/src/components/SettingsPage.vue）同名同序：
 // 常规 / 外观 / 组件 / 搜索。设备与关于属于 NAS 侧，底部留「前往 NAS 管理」入口。
 const prefTab = ref('general')
+// 与 NAS 设置中心同名同图标同序：常规 → 分类 → 外观 → 组件 → 搜索
 const prefGroups = [
   { id: 'general', label: '常规', icon: '⚙️' },
+  { id: 'groups', label: '分类', icon: '🗂️' },
   { id: 'appearance', label: '外观', icon: '🎨' },
   { id: 'components', label: '组件', icon: '🧩' },
   { id: 'search', label: '搜索', icon: '🔍' },
@@ -734,7 +736,7 @@ async function saveNetMode() {
   await savePref('net.mode', netMode.value || 'auto', '网络环境已保存（条目打开时按此选择内网/外网地址）')
 }
 
-// ---- 分类管理（与 NAS 设置中心「常规 → 分类管理」同功能）----
+// ---- 分类管理（设置里独立成「分类」页，与 NAS 设置中心同名同图标同序）----
 // 落库路径与侧栏「＋」、条目弹窗共用：nav.groups + saveGroups（同一份 settings）。
 // 删除分类时把其下条目迁回「默认」（group_id 置空，本地置脏后随同步推送）。
 const newGroupName = ref('')
@@ -1001,7 +1003,7 @@ onBeforeUnmount(() => {
           </aside>
 
           <div class="prefs-main">
-            <!-- 常规：与 NAS 设置中心「常规」同项（启动分类 / 网络环境 / 分类管理） -->
+            <!-- 常规：与 NAS 设置中心「常规」同项（启动分类 / 网络环境） -->
             <template v-if="prefTab === 'general'">
               <h2>常规</h2>
               <div class="row">
@@ -1025,9 +1027,14 @@ onBeforeUnmount(() => {
                   <option value="wan">外网优先</option>
                 </select>
               </div>
+            </template>
+
+            <!-- 分类：分类管理的独立页（与 NAS 设置中心同名同图标同序） -->
+            <template v-else-if="prefTab === 'groups'">
+              <h2>分类</h2>
               <div class="row col">
                 <div class="row-info">
-                  <div class="row-name">分类管理</div>
+                  <div class="row-name">分类列表</div>
                   <div class="row-desc">与左侧分类栏、条目编辑弹窗完全同步；删除分类后它下面的条目会自动移到「默认」分类</div>
                 </div>
                 <div class="pref-list">
