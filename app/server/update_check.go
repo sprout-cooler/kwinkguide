@@ -161,9 +161,15 @@ func fetchLatestRelease() (giteeRelease, int, error) {
 	if resp.StatusCode != http.StatusOK {
 		return out, resp.StatusCode, fmt.Errorf("更新源返回 HTTP %d", resp.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, updateBodyMax))
+	// 多读 1 字节用来判定「是否超上限」：直接 LimitReader(max) 会静默截断，
+	// 超限响应最后只会表现为「JSON 非法」，看不出真实原因（与其余 6 个应用的
+	// 512 KiB 口径保持一致；实测现网发行版接口响应 2820 字节）。
+	body, err := io.ReadAll(io.LimitReader(resp.Body, updateBodyMax+1))
 	if err != nil {
 		return out, resp.StatusCode, err
+	}
+	if len(body) > updateBodyMax {
+		return out, resp.StatusCode, fmt.Errorf("更新源响应过大（超过 %d KiB）", updateBodyMax>>10)
 	}
 	if err := json.Unmarshal(body, &out); err != nil {
 		return out, resp.StatusCode, fmt.Errorf("更新源响应不是合法 JSON")
