@@ -4,7 +4,7 @@
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { api } from '../api.js'
 import { memorialDays, loadTodos, saveTodos, loadNotes, saveNotes } from '../settings.js'
-import { fmtPercent, barWidth } from '../format.js'
+import { fmtPercent, barWidth } from '../../../shared/format.js'
 
 const props = defineProps({
   memorials: { type: Array, default: () => [] },

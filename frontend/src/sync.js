@@ -24,14 +24,12 @@ let cursor = Number(localStorage.getItem(CURSOR_KEY) || 0) || 0
 let applier = null
 export function setChangeApplier(fn) { applier = fn }
 
-export function syncCursor() { return cursor }
 export function setSyncCursor(n) {
   cursor = n || 0
   try { localStorage.setItem(CURSOR_KEY, String(cursor)) } catch { /* ignore */ }
 }
 // 全量加载后调用：把游标直接推到服务端当前最大 seq，之后只拉更新的变更
 export function initCursorFrom(maxSeq) { if (maxSeq) setSyncCursor(maxSeq) }
-export function resetSyncCursor() { setSyncCursor(0) }
 
 /** 拉取增量并应用到本地列表。返回 {applied}。 */
 export async function pullChanges() {

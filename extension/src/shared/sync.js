@@ -918,21 +918,6 @@ export function memorialDays(dateStr, today = new Date()) {
   return null
 }
 
-// ---- 资讯（服务端 RSS 聚合） ----
-export async function loadNews(source) {
-  const key = 'news:' + (source || 'sina')
-  const cached = await readCard(await chrome.storage.local.get(CARD_CACHE_PREFIX + key))
-  try {
-    const d = await req('/api/news' + (source ? '?source=' + encodeURIComponent(source) : ''))
-    await writeCard(key, d, 10 * 60 * 1000)
-    return d
-  } catch (e) {
-    // 服务端不可达：用缓存兜底（刷新后仍能看到上次的资讯）
-    if (cached) return cached
-    throw e
-  }
-}
-
 // ---- 天气（服务端代理 wttr.in + 缓存） ----
 export async function loadWeather(city) {
   return req('/api/weather?city=' + encodeURIComponent(city || '北京'))

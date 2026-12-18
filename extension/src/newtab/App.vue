@@ -1,12 +1,15 @@
 <script setup>
 // 新标签页（对齐 Web 端）：侧栏分类 + 组件行（纪念日/天气/待办/笔记/系统状态/热榜）+ 导航网格
 import { ref, computed, reactive, onMounted, onBeforeUnmount, nextTick } from 'vue'
-import * as db from '../shared/db.js'
 import {
   localUpsert, localDelete, syncNow, getConfig, isConfigured,
   describeSyncResult, apiBase, loadLocalRows, saveItemsSnapshot, dockerStatus,
-  loadGroups, loadMemorials, saveMemorials, getSetting, setSetting, saveGroups, pickGroupIcon,
+  loadGroups, loadMemorials, saveMemorials, getSetting, setSetting, saveGroups,
 } from '../shared/sync.js'
+// 分类管理动作的单一实现（与侧栏共用，避免两套 add/rename/reicon/remove 漂移）
+import {
+  DEFAULT_GROUP_ICON, makeGroup, renameGroupIn, reiconGroupIn, removeGroupFrom, detachGroupItems,
+} from '../shared/group-ops.js'
 import Sidebar from './components/Sidebar.vue'
 import WidgetRow from './components/WidgetRow.vue'
 // Dock 逻辑与 NAS 端共用同一份（shared/dock.js）——顺序/上限/挑选规则不允许分叉
@@ -326,14 +329,13 @@ async function loadSettings() {
   wallpaperUrl.value = wallpaper.value && wallpaper.value.type === 'url' ? wallpaper.value.value : ''
   // 启动默认分类：读取后立即生效（分类不存在时回落「全部」）
   startupGroup.value = await getSetting('ui.startupGroup', '__all__')
-  try {
-    const gs = await loadGroups()
-    if (Array.isArray(gs) && gs.some((g) => g.id === startupGroup.value)) {
-      activeGroup.value = startupGroup.value
-    } else {
-      startupGroup.value = '__all__'
-    }
-  } catch { /* 分类读取失败就用「全部」 */ }
+  // 复用本函数开头已读到的 groups（此前这里又 loadGroups() 了一次：
+  // 同一个 nav.groups 每轮 loadSettings 多打一次 GET /api/settings，纯属重复请求）
+  if (groups.value.some((g) => g.id === startupGroup.value)) {
+    activeGroup.value = startupGroup.value
+  } else {
+    startupGroup.value = '__all__'
+  }
 }
 
 const visibleItems = computed(() => {
@@ -482,7 +484,7 @@ function onGroupsChange(e) {
 // 侧栏「＋」与条目弹窗的「＋ 新建分类…」都落在同一份分类列表上。
 // 返回新建的分类，供弹窗建完即选中。
 async function createGroup(name) {
-  const g = { id: crypto.randomUUID(), name: String(name || '').trim(), icon: pickGroupIcon() }
+  const g = makeGroup(name)
   groups.value = [...groups.value, g]
   await saveGroups(groups.value)
   return g
@@ -762,18 +764,17 @@ async function addGroupFromPrefs() {
 async function renameGroup(g) {
   const name = window.prompt(`重命名「${g.name}」：`, g.name)
   if (!name || !name.trim() || name.trim() === g.name) return
-  await persistGroups(groups.value.map((x) => (x.id === g.id ? { ...x, name: name.trim() } : x)), '分类已重命名')
+  await persistGroups(renameGroupIn(groups.value, g.id, name.trim()), '分类已重命名')
 }
 async function reiconGroup(g) {
-  const icon = window.prompt(`「${g.name}」图标（输入一个 emoji）：`, g.icon || '📁')
+  const icon = window.prompt(`「${g.name}」图标（输入一个 emoji）：`, g.icon || DEFAULT_GROUP_ICON)
   if (!icon) return
-  await persistGroups(groups.value.map((x) => (x.id === g.id ? { ...x, icon: icon.slice(0, 4) } : x)), '分类图标已更新')
+  await persistGroups(reiconGroupIn(groups.value, g.id, icon), '分类图标已更新')
 }
 async function removeGroup(g) {
   if (!window.confirm(`删除分类「${g.name}」？其下条目将移到「默认」`)) return
-  const rows = (await db.allItems()).filter((i) => i.group_id === g.id)
-  for (const it of rows) await localUpsert({ id: it.id, group_id: '' })
-  const ok = await persistGroups(groups.value.filter((x) => x.id !== g.id), `已删除分类「${g.name}」，其下条目已移到「默认」`)
+  await detachGroupItems(g.id)
+  const ok = await persistGroups(removeGroupFrom(groups.value, g.id), `已删除分类「${g.name}」，其下条目已移到「默认」`)
   if (!ok) return
   if (activeGroup.value === g.id) activeGroup.value = '__all__'
   if (startupGroup.value === g.id) {

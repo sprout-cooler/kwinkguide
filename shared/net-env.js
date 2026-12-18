@@ -92,11 +92,6 @@ export function sameUrl(a, b) {
 // 探测结果缓存：origin → { ok, ts }。同一台内网主机多次点击只探测一次。
 const probeCache = new Map()
 
-/** 清空探测缓存（设置变化 / 调试用；正常流程不需要调用）。 */
-export function clearProbeCache() {
-  probeCache.clear()
-}
-
 /**
  * 当前页面自身是否就在内网（仅 http/https 页面有意义）。
  * 插件页 origin 是 chrome-extension:// —— 直接返回 false，交给地址探测去判断。

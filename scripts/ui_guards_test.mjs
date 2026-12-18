@@ -8,7 +8,7 @@
 import assert from 'node:assert'
 import fs from 'node:fs'
 import path from 'node:path'
-import { fmtPercent, barWidth } from '../frontend/src/format.js'
+import { fmtPercent, barWidth } from '../shared/format.js'
 
 // 项目根目录（本脚本位于 scripts/ 下，根目录是它的上一级）
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -845,4 +845,78 @@ ok('Dock 外观参数：样式与解析同源、无写死值、四个位置齐�
   ok('内外网地址选择：两端共用 shared/net-env.js（无敌两份探测实现）')
 }
 
-console.log(`\n前端守卫（格式化 + 主题 + Vue 导入 + 结构 + 下线残留 + UI 升级 + 设置一致性 + 模板绑定 + 重复声明 + 职责边界 + 控件同源 + 壁纸预设 + Dock 同源 + Dock 添加现有导航 + 内外网同源）：${passed} 项通过`)
+// ---- 单一实现守卫（2026-12-18 内部重构，无行为变化）----
+// 本轮只做"把同一份逻辑的第二份删掉"，因此断言的对象是**实现来源唯一性**，
+// 而不是 UI：以下每一处都曾经真的存在两份，且都出过分叉事故。
+{
+  // 只看代码行：注释里提到某个旧写法是说明文字，不算"还在用"
+  const codeOnly = (src) => src.split('\n')
+    .filter((l) => !l.trim().startsWith('//') && !l.trim().startsWith('*') && !l.trim().startsWith('/*'))
+    .join('\n')
+  // ① 展示格式化：原先 frontend/src/format.js 与 extension/src/shared/format.js 是
+  //    **逐字相同**的两份（连注释都写着"各一份，内容必须一致"）。
+  //    现在只允许 shared/format.js 一份，两端组件从它引入。
+  const fmt = read('../shared/format.js')
+  assert.ok(/export function fmtPercent/.test(fmt) && /export function barWidth/.test(fmt),
+    'shared/format.js 必须导出 fmtPercent / barWidth（两端唯一来源）')
+  for (const f of ['../frontend/src/components/WidgetRow.vue',
+                   '../extension/src/newtab/components/WidgetRow.vue']) {
+    assert.ok(read(f).includes('shared/format.js'), `${f} 必须从 shared/format.js 引入格式化函数`)
+  }
+  for (const dead of ['../frontend/src/format.js', '../extension/src/shared/format.js']) {
+    assert.ok(!fs.existsSync(new URL(dead, import.meta.url)),
+      `${dead} 是历史重复副本，不得回归（已收敛到 shared/format.js）`)
+  }
+
+  // ② 分类图标预设：两端各有一份 GROUP_ICONS，且**无法物理合并** ——
+  //    extension/src/shared/sync.js 会被原样拷进扩展包（MV3 background 以原生 ESM 加载），
+  //    它若 import 仓库根的 shared/，运行时在扩展包内解析不到（构建只拷 extension/src/shared）。
+  //    所以这里不做合并，改为**冻结两份内容必须完全一致**，分叉即失败。
+  const grabIcons = (src) => {
+    const m = src.match(/GROUP_ICONS\s*=\s*\[([^\]]*)\]/)
+    return m ? m[1].replace(/\s/g, '') : ''
+  }
+  const webIcons = grabIcons(read('../frontend/src/settings.js'))
+  const extIcons = grabIcons(read('../extension/src/shared/sync.js'))
+  assert.ok(webIcons.length > 0 && extIcons.length > 0,
+    '两端都必须定义 GROUP_ICONS（新建分类时的图标预设）')
+  assert.equal(webIcons, extIcons,
+    `分类图标预设两端必须逐字一致（Web ${webIcons} / 插件 ${extIcons}）—— 分叉会出现"同一分类两端图标不同"`)
+
+  // ③ 插件端分类管理动作：侧栏与「设置 → 分类」页原先各写一套 add/rename/reicon/remove
+  //    （共 8 个函数，逻辑逐字重复）。现在数据变换只在 shared/group-ops.js。
+  const groupOps = read('../extension/src/shared/group-ops.js')
+  for (const n of ['makeGroup', 'renameGroupIn', 'reiconGroupIn', 'removeGroupFrom', 'detachGroupItems', 'normalizeGroupIcon']) {
+    assert.ok(new RegExp('export\\s+(async\\s+)?function\\s+' + n + '\\b').test(groupOps),
+      `shared/group-ops.js 必须导出 ${n}`)
+  }
+  for (const f of ['../extension/src/newtab/components/Sidebar.vue', '../extension/src/newtab/App.vue']) {
+    const src = codeOnly(read(f))
+    assert.ok(src.includes('shared/group-ops.js'), `${f} 必须从 shared/group-ops.js 引入分类动作`)
+    assert.ok(!/pickGroupIcon\s*\(/.test(src), `${f} 不得再自己生成分类图标（统一走 makeGroup）`)
+    assert.ok(!/group_id:\s*''/.test(src), `${f} 不得再自己写"条目迁回默认"（统一走 detachGroupItems）`)
+    assert.ok(!/icon\.slice\(0,\s*4\)/.test(src), `${f} 不得再自己截断图标（统一走 normalizeGroupIcon）`)
+  }
+  // Web 端侧栏不许再"算了图标又丢掉"：handleGroupChange 只取 name，图标由 createGroup 统一分配
+  const webSidebar = codeOnly(read('../frontend/src/components/Sidebar.vue'))
+  assert.ok(!/pickGroupIcon/.test(webSidebar),
+    'Web 端侧栏不得再调用 pickGroupIcon（事件里的 icon 会被 handleGroupChange 丢弃 → 纯无谓计算）')
+
+  // ④ 设置读取不许重复请求：loadSettings 开头已读一次 nav.groups，
+  //    函数尾部曾又 loadGroups() 一次 —— 每轮设置加载多打一次 GET /api/settings。
+  const extNewtabSrc = read('../extension/src/newtab/App.vue')
+  const loadSettingsBody = extNewtabSrc.slice(
+    extNewtabSrc.indexOf('async function loadSettings'),
+    extNewtabSrc.indexOf('const visibleItems'),
+  )
+  assert.ok(loadSettingsBody.length > 0, '找不到 extension 端 loadSettings 函数体')
+  assert.equal((codeOnly(loadSettingsBody).match(/loadGroups\(\)/g) || []).length, 1,
+    'loadSettings 只能读一次 nav.groups（多读一次 = 每次加载多一个 GET /api/settings）')
+
+  // ⑤ 下线功能的客户端残留：今日资讯已删除，其读取实现（loadNews → /api/news）不得复活
+  assert.ok(!/loadNews|\/api\/news/.test(read('../extension/src/shared/sync.js')),
+    '插件端 sync.js 不得再留有今日资讯的读取实现（该功能已下线）')
+  ok('单一实现：格式化/分类图标/分类动作/设置读取均只有一个来源（跨包无法合并的用一致性断言冻结）')
+}
+
+console.log(`\n前端守卫（格式化 + 主题 + Vue 导入 + 结构 + 下线残留 + UI 升级 + 设置一致性 + 模板绑定 + 重复声明 + 职责边界 + 控件同源 + 壁纸预设 + Dock 同源 + Dock 添加现有导航 + 内外网同源 + 单一实现）：${passed} 项通过`)

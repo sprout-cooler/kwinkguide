@@ -74,20 +74,3 @@ export const SETTINGS_SCHEMA = [
     ],
   },
 ]
-
-/** 所有设置项 key（守卫用）。 */
-export const SETTINGS_KEYS = SETTINGS_SCHEMA.flatMap((g) => g.items.map((i) => i.key))
-
-/** 默认值表：key → string */
-export const SETTINGS_DEFAULTS = Object.fromEntries(
-  SETTINGS_SCHEMA.flatMap((g) => g.items.map((i) => [i.key, i.default])),
-)
-
-/** 按 key 查元信息 */
-export function metaOf(key) {
-  for (const g of SETTINGS_SCHEMA) {
-    const it = g.items.find((i) => i.key === key)
-    if (it) return it
-  }
-  return null
-}

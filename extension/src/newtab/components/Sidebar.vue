@@ -1,8 +1,10 @@
 <script setup>
 // 新标签页侧栏：分类切换 + 分类管理（与 Web 端同设计；数据经同步通道）
 import { ref } from 'vue'
-import { saveGroups, localUpsert, pickGroupIcon } from '../../shared/sync.js'
-import * as db from '../../shared/db.js'
+import { saveGroups } from '../../shared/sync.js'
+import {
+  DEFAULT_GROUP_ICON, makeGroup, renameGroupIn, reiconGroupIn, removeGroupFrom, detachGroupItems,
+} from '../../shared/group-ops.js'
 
 const props = defineProps({
   groups: { type: Array, default: () => [] },
@@ -16,7 +18,7 @@ const manifestVersion = chrome.runtime.getManifest().version
 async function addGroup() {
   const name = window.prompt('新分类名称：')
   if (!name || !name.trim()) return
-  const g = { id: crypto.randomUUID(), name: name.trim(), icon: pickGroupIcon() }
+  const g = makeGroup(name)
   const list = [...props.groups, g]
   await saveGroups(list)
   emit('change', { groups: list })
@@ -26,15 +28,15 @@ async function addGroup() {
 async function renameGroup(g) {
   const name = window.prompt(`重命名「${g.name}」：`, g.name)
   if (!name || !name.trim() || name.trim() === g.name) return
-  const list = props.groups.map((x) => (x.id === g.id ? { ...x, name: name.trim() } : x))
+  const list = renameGroupIn(props.groups, g.id, name.trim())
   await saveGroups(list)
   emit('change', { groups: list })
 }
 
 async function reiconGroup(g) {
-  const icon = window.prompt(`「${g.name}」图标（输入一个 emoji）：`, g.icon || '📁')
+  const icon = window.prompt(`「${g.name}」图标（输入一个 emoji）：`, g.icon || DEFAULT_GROUP_ICON)
   if (!icon) return
-  const list = props.groups.map((x) => (x.id === g.id ? { ...x, icon: icon.slice(0, 4) } : x))
+  const list = reiconGroupIn(props.groups, g.id, icon)
   await saveGroups(list)
   emit('change', { groups: list })
 }
@@ -42,11 +44,8 @@ async function reiconGroup(g) {
 async function removeGroup(g) {
   if (!window.confirm(`删除分类「${g.name}」？其下条目将移到「默认」`)) return
   // 条目迁回默认（本地置脏，随同步推送到 NAS）
-  const rows = (await db.allItems()).filter((i) => i.group_id === g.id)
-  for (const it of rows) {
-    await localUpsert({ id: it.id, group_id: '' })
-  }
-  const list = props.groups.filter((x) => x.id !== g.id)
+  await detachGroupItems(g.id)
+  const list = removeGroupFrom(props.groups, g.id)
   await saveGroups(list)
   emit('change', { groups: list, reloadItems: true })
 }

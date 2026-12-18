@@ -1,7 +1,6 @@
 <script setup>
 // 左侧分类栏：分类切换 + 分类管理（增/改名/删除），图标用 emoji 字符（零素材依赖）
 import { ref } from 'vue'
-import { pickGroupIcon } from '../settings.js'
 
 const props = defineProps({
   groups: { type: Array, default: () => [] }, // [{id,name,icon}]
@@ -12,10 +11,12 @@ const emit = defineEmits(['select', 'change'])
 
 const managing = ref(false)
 
+// 新建分类只传 name：图标由 App 的 createGroup 统一分配（这里原先额外算了一次
+// pickGroupIcon() 并随事件传上去，但 handleGroupChange 只取 name，图标被丢弃 —— 无谓计算）
 async function addGroup() {
   const name = window.prompt('新分类名称：')
   if (!name || !name.trim()) return
-  emit('change', { op: 'add', name: name.trim(), icon: pickGroupIcon() })
+  emit('change', { op: 'add', name: name.trim() })
 }
 
 function renameGroup(g) {

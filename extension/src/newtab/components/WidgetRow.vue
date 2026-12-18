@@ -5,7 +5,7 @@ import {
   memorialDays, loadWeather, getSetting, loadSystem, loadHot,
   loadTodos, saveTodos, loadNotes, saveNotes,
 } from '../../shared/sync.js'
-import { fmtPercent, barWidth } from '../../shared/format.js'
+import { fmtPercent, barWidth } from '../../../../shared/format.js'
 
 const props = defineProps({
   memorials: { type: Array, default: () => [] },
