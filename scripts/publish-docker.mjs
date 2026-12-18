@@ -37,6 +37,7 @@ publish-docker.mjs —— 构建并推送多架构镜像（amd64 + arm64）
   --image <repo>     镜像仓库地址（默认 kwink/kwinkguide）
   --force            远端已存在同 tag 时仍然覆盖（默认不覆盖，幂等跳过）
   --dry-run          只打印计划，不执行 docker 与网络操作
+  --verify-only      只校验远端 manifest 的架构（不构建、不推送）
   --help / -h        显示本帮助
 
 令牌：
@@ -48,7 +49,7 @@ publish-docker.mjs —— 构建并推送多架构镜像（amd64 + arm64）
 `;
 
 function parseArgs(argv) {
-  const a = { tag: "", image: "kwink/kwinkguide", force: false, dryRun: false, help: false };
+  const a = { tag: "", image: "kwink/kwinkguide", force: false, dryRun: false, verifyOnly: false, help: false };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     const next = () => {
@@ -61,6 +62,7 @@ function parseArgs(argv) {
       case "--image": a.image = next(); break;
       case "--force": a.force = true; break;
       case "--dry-run": a.dryRun = true; break;
+      case "--verify-only": a.verifyOnly = true; break;
       case "--help": case "-h": a.help = true; break;
       default: throw new Error(`未知参数：${k}`);
     }
@@ -81,13 +83,37 @@ function splitCred(raw) {
   return { user: raw.slice(0, i).trim(), token: raw.slice(i + 1).trim() };
 }
 
-/** 令牌来源：环境变量 > 用户级令牌文件；返回 { user, token, source } */
+/** 复用本机已登录凭据（与 kwinkvault / KwinkOffice 同一约定：口令只存在 Docker 凭据助手）。
+ *  这里只读用户名（`docker-credential-desktop list`），**不读、不传、不落盘令牌**。
+ *  KG_DOCKER_CRED_HELPER=off 可禁用（测试用）。 */
+function helperUser() {
+  const override = (process.env.KG_DOCKER_CRED_HELPER || "").trim();
+  if (override === "off" || override === "none") return "";
+  const candidates = [
+    override,
+    "docker-credential-desktop.exe",
+    "docker-credential-desktop",
+    path.join(process.env.LOCALAPPDATA || "", "Programs", "DockerDesktop", "resources", "bin", "docker-credential-desktop.exe"),
+  ].filter(Boolean);
+  for (const exe of candidates) {
+    const r = spawnSync(exe, ["list"], { encoding: "utf8", windowsHide: true, shell: false });
+    if (r.status !== 0 || !r.stdout) continue;
+    try {
+      const m = JSON.parse(r.stdout);
+      const u = m["https://index.docker.io/v1/"];
+      if (u) return String(u);
+    } catch { /* 继续试下一个 */ }
+  }
+  return "";
+}
+
+/** 令牌来源：环境变量 > 用户级令牌文件 > 本机已登录的凭据助手；返回 { user, token, source, reuse } */
 function resolveCred() {
   const envTok = (process.env.DOCKERHUB_TOKEN || process.env.DOCKER_TOKEN || "").trim();
   const envUser = (process.env.DOCKERHUB_USER || "").trim();
   if (envTok) {
     const c = splitCred(envTok);
-    return { user: c.user || envUser, token: c.token, source: "env:DOCKERHUB_TOKEN" };
+    return { user: c.user || envUser, token: c.token, source: "env:DOCKERHUB_TOKEN", reuse: false };
   }
   let fromFile = null;
   try {
@@ -97,9 +123,12 @@ function resolveCred() {
   }
   if (fromFile && fromFile.value) {
     const c = splitCred(fromFile.value.trim());
-    return { user: c.user, token: c.token, source: fromFile.source || "token-file" };
+    return { user: c.user, token: c.token, source: fromFile.source || "token-file", reuse: false };
   }
-  return { user: "", token: "", source: "" };
+  // 兜底：本机已 docker login（项目群约定：口令在 Docker 凭据助手里，脚本不接触）
+  const hu = helperUser();
+  if (hu) return { user: hu, token: "", source: "docker-credential-desktop（已登录）", reuse: true };
+  return { user: "", token: "", source: "", reuse: false };
 }
 
 /** 输出脱敏：任何位置出现令牌都换成 *** */
@@ -146,6 +175,21 @@ function manifestArchs(rawJson) {
   } catch { return []; }
 }
 
+/** 读远端 manifest 的平台列表。
+ *  ⚠️ 不能用 `docker manifest inspect --raw`：Docker 29.x 已移除该参数（实测 unknown flag: --raw），
+ *  用它做校验会把「推送成功」误判成「读不回 manifest」。优先 buildx imagetools，其次旧版 manifest inspect。 */
+function remoteArchs(ref, redactToken) {
+  const it = run("docker", ["buildx", "imagetools", "inspect", ref], { redactToken });
+  if (it.status === 0) {
+    const list = [...it.out.matchAll(/Platform:\s+([a-z0-9]+\/[a-z0-9]+)/g)]
+      .map((m) => m[1]).filter((p) => !p.startsWith("unknown/"));
+    if (list.length) return list;
+  }
+  const mk = run("docker", ["manifest", "inspect", ref], { redactToken });
+  if (mk.status === 0) return manifestArchs(mk.out);
+  return null;
+}
+
 function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) { log(HELP); return 0; }
@@ -158,22 +202,38 @@ function main() {
   log(`   构建脚本：scripts/build_docker.sh（复用，不复制构建逻辑）`);
 
   const cred = resolveCred();
+  if (args.verifyOnly) {
+    const archs = remoteArchs(ref);
+    if (!archs) {
+      err(`读不回远端 manifest（${ref}）—— 不能确认双架构`);
+      return 1;
+    }
+    const want = ["linux/amd64", "linux/arm64"];
+    const missing = want.filter((w) => !archs.includes(w));
+    if (missing.length) {
+      err(`远端 ${ref} 缺少架构：${missing.join(", ")}（实际：${archs.join(", ")}）`);
+      return 1;
+    }
+    log(`   ✔ 远端 ${ref} 架构齐全：${archs.join(", ")}`);
+    return 0;
+  }
   if (args.dryRun) {
-    log(`   [dry-run] 令牌：${cred.token ? `已找到（来源 ${cred.source}，用户 ${cred.user || "未指定"}）` : "未找到"}`);
-    log(`   [dry-run] 将执行：docker login（stdin 传令牌） → build_docker.sh --push → manifest 校验双架构`);
+    log(`   [dry-run] 令牌：${cred.token ? `已找到（来源 ${cred.source}，用户 ${cred.user || "未指定"}）` : cred.reuse ? `复用本机已登录凭据（${cred.source}，用户 ${cred.user}）` : "未找到"}`);
+    log(`   [dry-run] 将执行：${cred.reuse ? "跳过 docker login（用已有登录）" : "docker login（stdin 传令牌）"} → build_docker.sh --push → manifest 校验双架构`);
     log(`   [dry-run] 远端已有 ${tag} 时默认幂等跳过${args.force ? "（--force 已指定，将覆盖）" : ""}`);
     return 0;
   }
 
-  // ① 令牌：没有就跳过（不阻断 fpk/发行版，但要说清楚是"没做"）
-  if (!cred.token) {
-    warn("没有 Docker Hub 令牌 —— 跳过镜像推送（fpk 与发行版不受影响）");
-    log(`   配置方式（二选一）：`);
+  // ① 凭据：既没有令牌、也没有本机已登录 → 跳过（不阻断 fpk/发行版，但要说清楚是"没做"）
+  if (!cred.token && !cred.reuse) {
+    warn("没有 Docker Hub 令牌，本机也没有 docker login —— 跳过镜像推送（fpk 与发行版不受影响）");
+    log(`   配置方式（三选一）：`);
+    log(`     · 本机先 docker login（口令留给 Docker 凭据助手，脚本不接触）`);
     log(`     · node scripts/release.mjs --set-token dockerhub 用户名:令牌`);
     log(`     · 环境变量 DOCKERHUB_USER=用户名 DOCKERHUB_TOKEN=dckr_pat_xxx`);
     return 2;
   }
-  if (!cred.user) {
+  if (!cred.reuse && !cred.user) {
     warn("只有令牌、没有用户名 —— Docker Hub 登录必须带用户名，跳过镜像推送");
     log(`   补用户名：环境变量 DOCKERHUB_USER=用户名，或写进令牌值：用户名:令牌`);
     return 2;
@@ -204,18 +264,23 @@ function main() {
     return 0;
   }
 
-  // ④ 登录（令牌走 stdin，不进命令行参数、不进日志）
-  const login = run("docker", ["login", "-u", cred.user, "--password-stdin"], {
-    input: cred.token, redactToken: cred.token,
-  });
-  if (login.status !== 0) {
-    err("docker login 失败 —— 镜像没有推送");
-    log(login.out.trim());
-    log("   常见原因：令牌无 write 权限 / 用户名与令牌不匹配 / 到 registry-1.docker.io 的网络不通");
-    log("   网络排查与替代仓库（阿里云 CCR / ghcr / quay）见 docs/docker-hub-publish.md");
-    return 1;
+  // ④ 登录：有令牌才登录（令牌走 stdin，不进命令行参数、不进日志）；
+  //    走「本机已登录」时直接复用凭据助手里的凭据，脚本不接触口令。
+  if (cred.reuse) {
+    log(`   复用本机已登录凭据：${cred.user}（${cred.source}，脚本不接触口令）`);
+  } else {
+    const login = run("docker", ["login", "-u", cred.user, "--password-stdin"], {
+      input: cred.token, redactToken: cred.token,
+    });
+    if (login.status !== 0) {
+      err("docker login 失败 —— 镜像没有推送");
+      log(login.out.trim());
+      log("   常见原因：令牌无 write 权限 / 用户名与令牌不匹配 / 到 registry-1.docker.io 的网络不通");
+      log("   网络排查与替代仓库（阿里云 CCR / ghcr / quay）见 docs/docker-hub-publish.md");
+      return 1;
+    }
+    log(`   登录成功：${cred.user}（令牌来源 ${cred.source}）`);
   }
-  log(`   登录成功：${cred.user}（令牌来源 ${cred.source}）`);
 
   // ⑤ 构建 + 推送（全部构建逻辑在 build_docker.sh 里，这里只接线）
   const buildArgs = [path.join(ROOT, "scripts", "build_docker.sh"), "--push", "--tag", tag, "--image", image];
@@ -228,12 +293,11 @@ function main() {
   }
 
   // ⑥ 校验：远端确实是双架构 manifest list
-  const raw = run("docker", ["manifest", "inspect", "--raw", ref], { redactToken: cred.token });
-  if (raw.status !== 0) {
+  const archs = remoteArchs(ref, cred.token);
+  if (!archs) {
     err(`镜像已推送但读不回 manifest（${ref}）—— 不能确认双架构，请人工核对`);
     return 1;
   }
-  const archs = manifestArchs(raw.out);
   const want = ["linux/amd64", "linux/arm64"];
   const missing = want.filter((w) => !archs.includes(w));
   if (missing.length) {

@@ -26,6 +26,7 @@ node scripts/publish-docker.mjs --dry-run    # 只打印计划，不碰 docker �
 |---|---|
 | 环境变量 | `DOCKERHUB_USER=用户名` + `DOCKERHUB_TOKEN=dckr_pat_xxx`；或 `DOCKERHUB_TOKEN="用户名:令牌"` |
 | 令牌文件 | `node scripts/release.mjs --set-token dockerhub 用户名:令牌` |
+| **本机已登录（项目群约定，优先复用）** | 凭据留在 Docker 凭据助手（`docker-credential-desktop`），脚本只读用户名、不读不传口令。与 kwinkvault / KwinkOffice 同一套：`前置：本机已 docker login` |
 | 存放位置 | `~/.workbuddy/credentials/fpk-release/tokens.enc`（Windows DPAPI 加密，账号级，不进项目） |
 | 日志 | 登录用 `docker login --password-stdin`，令牌不进命令行参数，输出统一替换为 `***` |
 
@@ -39,14 +40,28 @@ node scripts/publish-docker.mjs --dry-run    # 只打印计划，不碰 docker �
 
 ### 当前实测状态（2026-12-18，本机）
 
-接线与单测已完成（`scripts/docker_publish_test.mjs` 6 项通过），但**此刻推不上去**，两条实测证据：
+**已推送成功**（`docker login` 凭据来自 Docker 凭据助手，用户 `kwink`；CLI 与 buildkit 都走 Clash `http://127.0.0.1:7897`）：
 
-- `docker version` → `failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine`（Docker Desktop 引擎未启动；buildx v0.38.1 已装）
-- `Test-NetConnection registry-1.docker.io -Port 443` → `False`；`curl -m 12 https://registry-1.docker.io/v2/` → `http=000`（连接超时，代理环境变量为空）
+```
+docker.io/kwink/kwinkguide:0.5.59  index sha256:75f50f080819ab7fbf081d36fe3a02b50bf2480dd1ce954c2d3644a8f4e18e7c
+  ├─ linux/amd64  sha256:46d2f757f69284d7fad3b42e584c861981c50670dca57947438796c324401cfe
+  └─ linux/arm64  sha256:ca850084a84d568d3a3ddff50a371f789b53b4b21b73b6a580b80d8c4e254d5b
+docker.io/kwink/kwinkguide:latest  与 0.5.59 同 digest（同批构建）
+```
 
-用户侧要做的事：启动 Docker Desktop →（若受限）在 **Settings → Resources → Proxies** 配好代理，
-或在可达网络上执行；然后 `node scripts/publish-docker.mjs --tag <版本>` 补推。仍不通时的替代仓库见文末
-（`--image` 支持阿里云 CCR / ghcr / quay）。
+校验命令（不构建、不推送，只看远端架构）：
+
+```bash
+node scripts/publish-docker.mjs --tag 0.5.59 --verify-only
+# ✔ 远端 kwink/kwinkguide:0.5.59 架构齐全：linux/amd64, linux/arm64
+```
+
+**网络要点（实测）**：本机直连 `registry-1.docker.io` 是 `http=000`（不通），经 `http://127.0.0.1:7897` 返回 `401`（正常，未带 token）；
+所以推送前需要 `HTTP_PROXY/HTTPS_PROXY=http://127.0.0.1:7897`（`build_docker.sh` 会把 `127.0.0.1` 改写成
+`host.docker.internal` 填进 buildkitd `[worker.proxy]`，CLI 侧（login/manifest）直接读环境变量）。
+
+**踩坑记录**：Docker 29.x 已移除 `docker manifest inspect --raw`（实测 `unknown flag: --raw`），
+用它做推送后校验会把「已成功」误判成「读不回 manifest」；现改用 `docker buildx imagetools inspect` 解析 `Platform:` 行。
 
 ---
 

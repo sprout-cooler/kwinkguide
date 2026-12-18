@@ -19,6 +19,8 @@ const baseEnv = { ...process.env, USERPROFILE: tmpHome, HOME: tmpHome }
 delete baseEnv.DOCKERHUB_TOKEN
 delete baseEnv.DOCKER_TOKEN
 delete baseEnv.DOCKERHUB_USER
+// 禁用「本机已登录凭据」兜底，保证"缺令牌"分支可测（否则本机登录了就会走复用分支）
+baseEnv.KG_DOCKER_CRED_HELPER = 'off'
 
 function runNode(args, env, input) {
   return spawnSync(NODE, args, { cwd: ROOT, encoding: 'utf8', env, input, shell: false })
