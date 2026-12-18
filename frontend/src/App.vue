@@ -383,7 +383,8 @@ async function handleGroupChange(e) {
   try {
     if (e.op === 'add') {
       const g = await createGroup(e.name)
-      activeGroup.value = g.id
+      // 设置页里新建分类不该把侧栏切走（keepView），侧栏「＋」照旧切到新分类
+      if (!e.keepView) activeGroup.value = g.id
     } else if (e.op === 'rename') {
       const g = groups.value.find((x) => x.id === e.id)
       if (g) { g.name = e.name; g.icon = e.icon; await saveGroups(groups.value) }
@@ -1035,6 +1036,7 @@ onBeforeUnmount(() => {
     <SettingsPage
       v-if="showSettings"
       :initial-tab="settingsTab"
+      :change-groups="(e) => handleGroupChange({ ...e, keepView: true })"
       @close="showSettings = false"
       @changed="onSettingsChanged"
     />

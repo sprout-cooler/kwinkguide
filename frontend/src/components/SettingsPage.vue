@@ -13,6 +13,9 @@ const emit = defineEmits(['close', 'changed'])
 const props = defineProps({
   // 深链可指定初始标签：?settings=1&tab=devices 直接落到「设备」
   initialTab: { type: String, default: '' },
+  // 分类增/改名/删（由 App 注入）：走与侧栏「＋」、条目弹窗完全相同的
+  // handleGroupChange（nav.groups + saveGroups，删除时条目迁回「默认」）。
+  changeGroups: { type: Function, default: null },
 })
 
 const serverVersion = ref('')
@@ -138,6 +141,47 @@ function pickTheme(m) {
   theme.value = m
   setTheme(m)
   say('主题已应用（每浏览器生效）')
+}
+
+// ---- 分类管理 ----
+// 落库统一交给 App 的 handleGroupChange（与侧栏「＋」/条目弹窗同一条路径），
+// 本页只负责把结果重新读回来，保证侧栏、编辑弹窗、设置页三处展示同步。
+const newGroupName = ref('')
+async function runGroupOp(e) {
+  if (!props.changeGroups) return
+  await props.changeGroups(e)
+  groups.value = await loadGroups()
+  emit('changed')
+}
+async function addGroup() {
+  const name = newGroupName.value.trim()
+  if (!name) { say('请输入分类名称', false); return }
+  if (groups.value.some((g) => g.name === name)) { say(`分类「${name}」已存在`, false); return }
+  await runGroupOp({ op: 'add', name })
+  newGroupName.value = ''
+  say(`已新建分类「${name}」`)
+}
+async function renameGroup(g) {
+  const name = window.prompt(`重命名「${g.name}」：`, g.name)
+  if (!name || !name.trim() || name.trim() === g.name) return
+  await runGroupOp({ op: 'rename', id: g.id, name: name.trim(), icon: g.icon })
+  say('分类已重命名')
+}
+async function reiconGroup(g) {
+  const icon = window.prompt(`「${g.name}」图标（输入一个 emoji）：`, g.icon || '📁')
+  if (!icon) return
+  await runGroupOp({ op: 'rename', id: g.id, name: g.name, icon: icon.slice(0, 4) })
+  say('分类图标已更新')
+}
+async function removeGroup(g) {
+  if (!window.confirm(`删除分类「${g.name}」？其下条目将移到「默认」`)) return
+  await runGroupOp({ op: 'remove', id: g.id })
+  // 启动分类指向被删的分类时一并复位，避免每次开页都回落到「全部」
+  if (startupGroup.value === g.id) {
+    startupGroup.value = '__all__'
+    await setServerSetting('ui.startupGroup', '__all__')
+  }
+  say(`已删除分类「${g.name}」，其下条目已移到「默认」`)
 }
 
 // ---- 壁纸（跨端同步） ----
@@ -430,6 +474,31 @@ function deviceSeen(iso) {
               <option value="lan">内网优先</option>
               <option value="wan">外网优先</option>
             </select>
+          </div>
+          <div class="row col">
+            <div class="row-info">
+              <div class="row-name">分类管理</div>
+              <div class="row-desc">与左侧分类栏、条目编辑弹窗完全同步；删除分类后它下面的条目会自动移到「默认」分类</div>
+            </div>
+            <div class="dev-list">
+              <div v-for="g in groups" :key="g.id" class="dev-row">
+                <span class="dev-name">{{ g.icon || '📁' }} {{ g.name }}</span>
+                <button class="mini-btn" @click="renameGroup(g)">重命名</button>
+                <button class="mini-btn" @click="reiconGroup(g)">换图标</button>
+                <button class="mini-btn" @click="removeGroup(g)">删除</button>
+              </div>
+              <div v-if="!groups.length" class="dim">还没有分类，先新建一个</div>
+            </div>
+            <div class="mem-add">
+              <input
+                v-model="newGroupName"
+                class="sp-input"
+                type="text"
+                placeholder="新分类名称"
+                @keyup.enter="addGroup"
+              />
+              <button class="btn" @click="addGroup">新建分类</button>
+            </div>
           </div>
         </section>
 
