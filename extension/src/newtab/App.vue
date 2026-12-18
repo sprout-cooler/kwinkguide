@@ -5,7 +5,7 @@ import * as db from '../shared/db.js'
 import {
   localUpsert, localDelete, syncNow, getConfig, isConfigured,
   describeSyncResult, apiBase, loadLocalRows, saveItemsSnapshot, dockerStatus,
-  loadGroups, loadMemorials, getSetting, setSetting, saveGroups, pickGroupIcon,
+  loadGroups, loadMemorials, saveMemorials, getSetting, setSetting, saveGroups, pickGroupIcon,
 } from '../shared/sync.js'
 import Sidebar from './components/Sidebar.vue'
 import WidgetRow from './components/WidgetRow.vue'
@@ -678,11 +678,14 @@ async function openNasSettings(tab = '') {
 // 改完立刻生效且两端一致；NAS 资源管理（设备吊销/容器/回收策略/多用户）留在 NAS 端设置中心，
 // 面板底部给一个「前往 NAS 管理」入口。
 const showPrefs = ref(false)
-const prefTab = ref('appearance')
+// 标签与 NAS 设置中心（frontend/src/components/SettingsPage.vue）同名同序：
+// 常规 / 外观 / 组件 / 搜索。设备与关于属于 NAS 侧，底部留「前往 NAS 管理」入口。
+const prefTab = ref('general')
 const prefGroups = [
+  { id: 'general', label: '常规', icon: '⚙️' },
   { id: 'appearance', label: '外观', icon: '🎨' },
-  { id: 'search', label: '搜索', icon: '🔍' },
   { id: 'components', label: '组件', icon: '🧩' },
+  { id: 'search', label: '搜索', icon: '🔍' },
 ]
 const defaultEngine = ref('bing')
 // 壁纸预设的 class（颜色定义在 shared/theme.css，组件里不写死色值）
@@ -726,6 +729,90 @@ async function saveWallpaperUrl() {
 async function saveStartupGroup() {
   await savePref('ui.startupGroup', startupGroup.value || '__all__', '启动分类已更新')
 }
+// ---- 网络环境（net.mode）：与 NAS 设置中心「常规」同一项 ----
+async function saveNetMode() {
+  await savePref('net.mode', netMode.value || 'auto', '网络环境已保存（条目打开时按此选择内网/外网地址）')
+}
+
+// ---- 分类管理（与 NAS 设置中心「常规 → 分类管理」同功能）----
+// 落库路径与侧栏「＋」、条目弹窗共用：nav.groups + saveGroups（同一份 settings）。
+// 删除分类时把其下条目迁回「默认」（group_id 置空，本地置脏后随同步推送）。
+const newGroupName = ref('')
+async function persistGroups(next, okMsg) {
+  try {
+    await saveGroups(next)
+    groups.value = next
+    say(okMsg, true)
+    return true
+  } catch (e) {
+    say('保存失败：' + (e && e.message ? e.message : String(e)), false)
+    return false
+  }
+}
+async function addGroupFromPrefs() {
+  const name = newGroupName.value.trim()
+  if (!name) { say('请输入分类名称', false); return }
+  if (groups.value.some((g) => g.name === name)) { say(`分类「${name}」已存在`, false); return }
+  const g = await createGroup(name)
+  if (g && g.id) newGroupName.value = ''
+  say(`已新建分类「${name}」`, true)
+}
+async function renameGroup(g) {
+  const name = window.prompt(`重命名「${g.name}」：`, g.name)
+  if (!name || !name.trim() || name.trim() === g.name) return
+  await persistGroups(groups.value.map((x) => (x.id === g.id ? { ...x, name: name.trim() } : x)), '分类已重命名')
+}
+async function reiconGroup(g) {
+  const icon = window.prompt(`「${g.name}」图标（输入一个 emoji）：`, g.icon || '📁')
+  if (!icon) return
+  await persistGroups(groups.value.map((x) => (x.id === g.id ? { ...x, icon: icon.slice(0, 4) } : x)), '分类图标已更新')
+}
+async function removeGroup(g) {
+  if (!window.confirm(`删除分类「${g.name}」？其下条目将移到「默认」`)) return
+  const rows = (await db.allItems()).filter((i) => i.group_id === g.id)
+  for (const it of rows) await localUpsert({ id: it.id, group_id: '' })
+  const ok = await persistGroups(groups.value.filter((x) => x.id !== g.id), `已删除分类「${g.name}」，其下条目已移到「默认」`)
+  if (!ok) return
+  if (activeGroup.value === g.id) activeGroup.value = '__all__'
+  if (startupGroup.value === g.id) {
+    startupGroup.value = '__all__'
+    await savePref('ui.startupGroup', '__all__', '启动分类已复位为「全部」')
+  }
+  await loadItems()
+}
+
+// ---- 纪念日（与 NAS 设置中心「组件 → 纪念日」同一份 settings）----
+const newMem = ref({ name: '', date: '', icon: '📌' })
+function memKind(date) { return /^\d{4}-/.test(date) ? '周年计数' : '年度倒数' }
+async function persistMemorials(next, okMsg) {
+  try {
+    await saveMemorials(next)
+    memorials.value = next
+    say(okMsg, true)
+    return true
+  } catch (e) {
+    say('保存失败：' + (e && e.message ? e.message : String(e)), false)
+    return false
+  }
+}
+async function addMemorial() {
+  const name = (newMem.value.name || '').trim()
+  const date = (newMem.value.date || '').trim()
+  if (!name || !date) { say('名称与日期必填', false); return }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) && !/^\d{2}-\d{2}$/.test(date)) {
+    say('日期格式：MM-DD（年度）或 YYYY-MM-DD（周年）', false)
+    return
+  }
+  const ok = await persistMemorials(
+    [...memorials.value, { id: Date.now().toString(36), name, date, icon: newMem.value.icon || '📌' }],
+    '纪念日已添加',
+  )
+  if (ok) newMem.value = { name: '', date: '', icon: '📌' }
+}
+async function removeMemorial(id) {
+  await persistMemorials(memorials.value.filter((m) => m.id !== id), '已删除')
+}
+
 async function saveDefaultEngine() {
   engine.value = defaultEngine.value
   localStorage.setItem('kwinkguide.engine', defaultEngine.value)
@@ -914,12 +1001,57 @@ onBeforeUnmount(() => {
           </aside>
 
           <div class="prefs-main">
-            <template v-if="prefTab === 'appearance'">
+            <!-- 常规：与 NAS 设置中心「常规」同项（启动分类 / 网络环境 / 分类管理） -->
+            <template v-if="prefTab === 'general'">
+              <h2>常规</h2>
+              <div class="row">
+                <div class="row-info">
+                  <div class="row-name">启动分类</div>
+                  <div class="row-desc">打开主页时默认展示的分类</div>
+                </div>
+                <select class="sp-select" :value="startupGroup" @change="saveStartupGroup">
+                  <option value="__all__">全部</option>
+                  <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.icon || '📁' }} {{ g.name }}</option>
+                </select>
+              </div>
+              <div class="row">
+                <div class="row-info">
+                  <div class="row-name">网络环境</div>
+                  <div class="row-desc">条目同时填了内网/外网地址时按此选择；「自动」按当前网络环境选（内网开内网地址、外网开外网地址），只有一个地址的条目不检测</div>
+                </div>
+                <select class="sp-select" :value="netMode" @change="saveNetMode">
+                  <option value="auto">自动（探测）</option>
+                  <option value="lan">内网优先</option>
+                  <option value="wan">外网优先</option>
+                </select>
+              </div>
+              <div class="row col">
+                <div class="row-info">
+                  <div class="row-name">分类管理</div>
+                  <div class="row-desc">与左侧分类栏、条目编辑弹窗完全同步；删除分类后它下面的条目会自动移到「默认」分类</div>
+                </div>
+                <div class="pref-list">
+                  <div v-for="g in groups" :key="g.id" class="pref-row">
+                    <span class="pref-row-name">{{ g.icon || '📁' }} {{ g.name }}</span>
+                    <button class="mini-btn" @click="renameGroup(g)">重命名</button>
+                    <button class="mini-btn" @click="reiconGroup(g)">换图标</button>
+                    <button class="mini-btn" @click="removeGroup(g)">删除</button>
+                  </div>
+                  <div v-if="!groups.length" class="row-desc">还没有分类，先新建一个</div>
+                </div>
+                <div class="row-btns">
+                  <input v-model="newGroupName" class="sp-input" type="text" placeholder="新分类名称" @keyup.enter="addGroupFromPrefs" />
+                  <button class="btn" @click="addGroupFromPrefs">新建分类</button>
+                </div>
+              </div>
+            </template>
+
+            <template v-else-if="prefTab === 'appearance'">
               <h2>外观</h2>
               <div class="row col">
                 <div class="row-info">
                   <div class="row-name">壁纸</div>
-                  <div class="row-desc">预设渐变或自定义图片地址；与 NAS 网页端共用同一份设置，改一处两端都生效</div>
+                  <div class="row-desc">预设渐变或自定义图片地址（跨端同步；不填恢复默认）</div>
                 </div>
                 <div class="wp-grid">
                   <button
@@ -945,56 +1077,43 @@ onBeforeUnmount(() => {
                 </div>
                 <input v-model="wallpaperUrl" class="sp-input" type="text" placeholder="https://…/wall.jpg" @change="saveWallpaperUrl" />
               </div>
-              <div class="row">
-                <div class="row-info">
-                  <div class="row-name">启动分类</div>
-                  <div class="row-desc">打开新标签页默认显示的分类</div>
-                </div>
-                <select class="sp-select" :value="startupGroup" @change="saveStartupGroup">
-                  <option value="__all__">全部</option>
-                  <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.icon || '📁' }} {{ g.name }}</option>
-                </select>
-              </div>
             </template>
 
-            <template v-else-if="prefTab === 'search'">
-              <h2>搜索</h2>
-              <div class="row">
-                <div class="row-info">
-                  <div class="row-name">默认搜索引擎</div>
-                  <div class="row-desc">搜索框左侧默认选中的引擎</div>
-                </div>
-                <select class="sp-select" :value="defaultEngine" @change="saveDefaultEngine">
-                  <option v-for="e in allEngines" :key="e.id" :value="e.id">{{ e.name }}</option>
-                </select>
-              </div>
+            <template v-else-if="prefTab === 'components'">
+              <h2>组件</h2>
               <div class="row col">
                 <div class="row-info">
-                  <div class="row-name">自定义搜索引擎</div>
-                  <div class="row-desc">地址里的 %s 会被替换成关键词；与 NAS 端共用列表</div>
+                  <div class="row-name">纪念日</div>
+                  <div class="row-desc">周年计数用 YYYY-MM-DD；节日倒数用 MM-DD。展示最近的一条。</div>
+                </div>
+                <div class="pref-list">
+                  <div v-for="m in memorials" :key="m.id" class="pref-row">
+                    <span class="pref-row-name">{{ m.icon }} {{ m.name }}</span>
+                    <span class="pref-row-meta">{{ m.date }}（{{ memKind(m.date) }}）</span>
+                    <button class="mini-btn" @click="removeMemorial(m.id)">删除</button>
+                  </div>
+                  <div v-if="!memorials.length" class="row-desc">还没有纪念日，添加一个吧</div>
                 </div>
                 <div class="row-btns">
-                  <button class="btn" @click="addCustomEngine">添加</button>
-                </div>
-                <div v-for="e in customEngines" :key="e.id" class="row">
-                  <div class="row-info">
-                    <div class="row-name">{{ e.name }}</div>
-                    <div class="row-desc">{{ e.url }}</div>
-                  </div>
-                  <button class="mini-btn" @click="removeCustomEngine(e.id)">删除</button>
+                  <input v-model="newMem.icon" class="sp-input icon" type="text" placeholder="📌" maxlength="4" />
+                  <input v-model="newMem.name" class="sp-input" type="text" placeholder="名称（如：与酱结婚）" />
+                  <input v-model="newMem.date" class="sp-input" type="text" placeholder="MM-DD 或 YYYY-MM-DD" />
+                  <button class="btn primary" @click="addMemorial">添加</button>
                 </div>
               </div>
-            </template>
-
-            <template v-else>
-              <h2>组件</h2>
               <div class="row">
                 <div class="row-info">
                   <div class="row-name">天气</div>
-                  <div class="row-desc">NAS 侧代理公开天气源（30 分钟缓存），无需 API Key</div>
+                  <div class="row-desc">NAS 侧代理公开天气源（wttr.in，30 分钟缓存），无需 API Key</div>
                 </div>
-                <input class="sp-input" type="text" :value="weatherCity" @change="saveWeatherCity" />
                 <label class="switch"><input type="checkbox" :checked="weatherEnabled" @change="toggleWeather" /><span class="slider"></span></label>
+              </div>
+              <div v-if="weatherEnabled" class="row">
+                <div class="row-info">
+                  <div class="row-name">城市</div>
+                  <div class="row-desc">支持中文城市名（如：北京/上海/深圳）</div>
+                </div>
+                <input v-model="weatherCity" class="sp-input" type="text" placeholder="北京" @change="saveWeatherCity" />
               </div>
               <div class="row">
                 <div class="row-info">
@@ -1010,11 +1129,42 @@ onBeforeUnmount(() => {
                 </div>
                 <label class="switch"><input type="checkbox" :checked="dockEnabled" @change="toggleDock" /><span class="slider"></span></label>
               </div>
-              <div class="row-btns" style="margin-top:16px">
-                <span class="row-desc" style="flex:1">设备吊销、容器管理、回收策略等在 NAS 端设置中心管理</span>
-                <button class="btn" @click="openNasSettings()">前往 NAS 管理 →</button>
+            </template>
+
+            <template v-else>
+              <h2>搜索</h2>
+              <div class="row">
+                <div class="row-info">
+                  <div class="row-name">默认搜索引擎</div>
+                  <div class="row-desc">搜索框左侧默认选中的引擎</div>
+                </div>
+                <select class="sp-select" :value="defaultEngine" @change="saveDefaultEngine">
+                  <option v-for="e in allEngines" :key="e.id" :value="e.id">{{ e.name }}</option>
+                </select>
+              </div>
+              <div class="row col">
+                <div class="row-info">
+                  <div class="row-name">自定义搜索引擎</div>
+                  <div class="row-desc">地址中的 %s 为搜索词占位符，例如 https://x.com/search?q=%s</div>
+                </div>
+                <div class="row-btns">
+                  <button class="btn" @click="addCustomEngine">添加</button>
+                </div>
+                <div v-for="e in customEngines" :key="e.id" class="row">
+                  <div class="row-info">
+                    <div class="row-name">{{ e.name }}</div>
+                    <div class="row-desc">{{ e.url }}</div>
+                  </div>
+                  <button class="mini-btn" @click="removeCustomEngine(e.id)">删除</button>
+                </div>
               </div>
             </template>
+
+            <!-- NAS 侧资源管理（设备吊销/容器/回收策略/多用户/分享）只在 NAS 设置中心，这里给入口 -->
+            <div class="prefs-foot">
+              <span class="row-desc">设备吊销、容器管理、回收策略等在 NAS 端设置中心管理</span>
+              <button class="btn" @click="openNasSettings()">前往 NAS 管理 →</button>
+            </div>
           </div>
         </section>
       </div>
@@ -2207,6 +2357,28 @@ input, select, textarea { font: inherit; color: var(--text); }
 .prefs-main h2::before {
   content: ''; width: 3px; height: 15px; border-radius: 2px; background: var(--accent);
 }
+/* 分类 / 纪念日列表：与 NAS 设置中心的列表行同一观感（控件规格仍走 controls.css） */
+.pref-list { display: flex; flex-direction: column; gap: 6px; margin: var(--sp-2) 0; }
+.pref-row {
+  display: flex; align-items: center; gap: var(--sp-3);
+  padding: 8px 12px; font-size: 13.5px;
+  background: var(--input-bg);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-control);
+}
+.pref-row-name { flex-shrink: 0; font-weight: 600; }
+.pref-row-meta {
+  flex: 1; min-width: 0; text-align: right;
+  font-size: 12px; color: var(--text-dim);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* 底部：NAS 侧管理入口（每个标签都可见，不随标签隐藏） */
+.prefs-foot {
+  display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap;
+  margin-top: var(--sp-4); padding-top: var(--sp-3);
+  border-top: 1px solid var(--divider);
+}
+.prefs-foot .row-desc { flex: 1; }
 
 /* ── 右下角源码胶囊（与 NAS 端 fn-app-chrome 同款） ───────────── */
 /* ── 右下角胶囊组（源码 + 检查更新） ─────────────────────────── */

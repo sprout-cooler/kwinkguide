@@ -4,7 +4,7 @@
 > 容器起来了自动出现在导航里，插件离线加的书签会自动合并回 NAS，多端不丢、不串。
 
 [![fpk](https://img.shields.io/badge/fpk-v0.5.55-defc798?style=flat-square)](#版本与文档)
-[![插件](https://img.shields.io/badge/插件-v0.4.51-defc798?style=flat-square)](#版本与文档)
+[![插件](https://img.shields.io/badge/插件-v0.4.52-defc798?style=flat-square)](#版本与文档)
 [![Docker](https://img.shields.io/badge/Docker-v0.5.46-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/kwink/kwinkguide)
 [![平台](https://img.shields.io/badge/fpk-x86_%20%7C%20docker-amd64%2Barm64-6b7a90?style=flat-square)](#已知边界)
 [![Gitee](https://img.shields.io/badge/Gitee-主仓库-7352ff?logo=gitee&logoColor=white)](https://gitee.com/cool_fashion_palace_2514978304/kwink-guide)
@@ -422,6 +422,7 @@ node scripts/release.mjs --show-tokens                        # 查看状态（�
 
 | 版本 | 日期 | 变更要点 |
 |---|---|---
+| 插件 0.4.52 | 2026-12-18 | 新标签页「设置」浮层与 NAS 设置中心对齐，读写**同一份 settings**（改一处两端生效）。标签改为与设置中心同名同序的**常规 / 外观 / 组件 / 搜索**，默认停在「常规」。新增/前移三项此前在浮层里调不到的设置：① **网络环境**（`net.mode`，自动探测 / 内网优先 / 外网优先）前移到「常规」，此前只能在扩展设置页改；② **分类管理**收进「常规」（新建 / 重命名 / 换图标 / 删除），落库仍走 `nav.groups` + `saveGroups`，删除时其下条目迁回「默认」、启动分类指向被删分类时复位「全部」，与侧栏悬停按钮、条目弹窗共用同一份数据与同一条路径，未新增存储或接口；③ **纪念日管理**（增删，`memorials`）收进「组件」，此前只能去扩展设置页改。同时把「启动分类」从「外观」移到「常规」、「天气城市」改为开启天气后才出现，行名 / 说明文案 / 默认值逐项对齐设置中心（城市默认「北京」、网络环境默认「自动」、图标自动获取与 Dock 默认开）。**未同步**并有明确理由：主题模式（是每浏览器 `localStorage` 偏好而非 settings；且 `shared/theme.css` 目前只有 `prefers-color-scheme`，全仓库没有 `[data-theme]` 规则，接入等于假开关）；设备吊销 / 数据归属 / 只读分享 / 书签导入 / 变更历史与回收策略（NAS 侧资源管理，插件是单设备客户端，只能读写当前账号自己的数据）——面板底部保留「前往 NAS 管理 →」，且该入口现在每个标签都可见。应用端（fpk）无改动，本次仅发插件三端包 |
 | 0.5.59 | 2026-12-18 | 设置中心「常规」新增**分类管理**区块：一屏内集中「新建分类」（行内输入框，回车即建）、「重命名」、「换图标」、「删除」，不用再在侧栏逐个悬停找按钮；没有分类时给出引导文案。删除分类时其下条目自动迁回「默认」分类（走 `pushUpsert` 同步通道，其他端跟随），若「启动分类」正指向被删分类会一并复位为「全部」，不留指向已删分类的悬空引用。分类数据与落库路径完全复用侧栏那套（`nav.groups` + `saveGroups` + `App.handleGroupChange`），未新增存储或接口、未重写迁移逻辑；设置页只把结果重新读回，侧栏 / 条目编辑弹窗 / 设置页三处展示实时同步。在设置页新建分类不会把侧栏选中项切走（`keepView`），侧栏「＋」与条目弹窗的「＋ 新建分类…」行为不变。插件端本次无改动 |
 | 未发布（工具链） | 2026-12-18 | **发版链路接入镜像推送**：`node scripts/release.mjs` 每次发版在「发三平台发行版」之后同步构建并推送 `kwink/kwinkguide:<版本>` 与 `latest` 的多架构镜像（linux/amd64 + linux/arm64），`--no-docker` 可单独关闭。新增 `scripts/publish-docker.mjs` 只做接线与校验，构建逻辑仍复用 `scripts/build_docker.sh`（未复制、未改 fpk 打包与 compose 的镜像来源，NAS 端依旧是本地 `compose up -d --build` 构建）。令牌只从环境变量（`DOCKERHUB_USER` + `DOCKERHUB_TOKEN`）、用户级令牌文件（`node scripts/release.mjs --set-token dockerhub 用户名:令牌`）或**本机已 `docker login` 的凭据助手**读取（与 kwinkvault / KwinkOffice 同一约定：口令只留在 Docker 凭据助手，脚本只读用户名、不接触口令），登录走 `--password-stdin`，输出统一脱敏，令牌不进仓库 / 文档 / 日志。退出码语义分开：**2 = 没做**（缺令牌或缺 docker，fpk 与发行版照常，明确提示跳过）、**1 = 做了没成**（发版整体按失败结束，不会把「镜像没发」说成全部成功）、**0 = 成功或远端已有同 tag 的幂等跳过**（要覆盖必须显式 `--force`）。新增 `scripts/docker_publish_test.mjs`（6 项断言，无需网络与 docker） |
 | 插件 0.4.51 | 2026-12-18 | 按反馈把右键「手动收藏（编辑信息）」从「打开新标签页」改为**当前页之上的独立小窗口**：用 `chrome.windows.create({ type: 'popup', width: 560, height: 720 })` 打开编辑页（实测 `chrome.windows.getCurrent().type === 'popup'`，不是标签页），原标签页保持不动、不新增标签；窗口内直接显示预填好的标题 / 主地址 / 图标 URL，可继续补内网/外网地址与分类；保存成功后 0.7 秒自动关窗，取消 / ✕ / 点遮罩同样关窗。`?add=1&popup=1` 查询串在打开后立即 `replaceState` 清掉，刷新或复开都不会残留；小窗口只做编辑，跳过「检查更新」等后台网络请求。无窗口权限或被策略拦截时自动降级为新标签页，功能不丢失。「一键收藏」保持无弹窗直接落库；保存仍走既有 `save() → localUpsert`，未新增存储或接口；Chrome / Firefox 两端同步。应用端（fpk）无改动，本次仅发插件三端包 |
@@ -465,7 +466,7 @@ node scripts/release.mjs --show-tokens                        # 查看状态（�
 | 组件 | 当前版本 |
 |---|---|
 | NAS 应用（fpk，飞牛 fnOS） | **0.5.59** |
-| 浏览器插件 | **0.4.51**（Chrome / Edge / Firefox 同源） |
+| 浏览器插件 | **0.4.52**（Chrome / Edge / Firefox 同源） |
 | Docker 镜像（第三方 NAS / Linux） | **0.5.46**（linux/amd64 + linux/arm64） |
 
 - 详细设计与开发计划：[`开发说明.md`](开发说明.md)（含架构、Roadmap、历次踩坑与取舍）
