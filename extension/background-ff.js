@@ -136,17 +136,25 @@ async function quickCollect(tab) {
   await localUpsert({ title, url, icon: iconOf(tab, url), group_id: '' })
   return true
 }
-// 手动收藏：打开新标签页并用查询参数预填编辑弹窗
+// 手动收藏：当前页之上弹独立小窗口（popup），保存/取消后由页面自行关窗
 function openCollectEditor(tab) {
   const q = new URLSearchParams()
   q.set('add', '1')
+  q.set('popup', '1')
   const title = String((tab && tab.title) || '').trim()
   const url = String((tab && tab.url) || '').trim()
   if (title) q.set('title', title.slice(0, 120))
   if (url) q.set('url', url.slice(0, 500))
   const icon = iconOf(tab, url)
   if (icon) q.set('icon', icon)
-  chrome.tabs.create({ url: chrome.runtime.getURL('newtab.html') + '?' + q.toString() })
+  const page = chrome.runtime.getURL('newtab.html') + '?' + q.toString()
+  try {
+    chrome.windows.create({ url: page, type: 'popup', width: 560, height: 720, focused: true }, (win) => {
+      if (chrome.runtime.lastError || !win) chrome.tabs.create({ url: page })
+    })
+  } catch {
+    chrome.tabs.create({ url: page })
+  }
 }
 
 // Firefox 无 chrome.scripting 时降级打开设置页

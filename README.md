@@ -4,7 +4,7 @@
 > 容器起来了自动出现在导航里，插件离线加的书签会自动合并回 NAS，多端不丢、不串。
 
 [![fpk](https://img.shields.io/badge/fpk-v0.5.55-defc798?style=flat-square)](#版本与文档)
-[![插件](https://img.shields.io/badge/插件-v0.4.48-defc798?style=flat-square)](#版本与文档)
+[![插件](https://img.shields.io/badge/插件-v0.4.51-defc798?style=flat-square)](#版本与文档)
 [![Docker](https://img.shields.io/badge/Docker-v0.5.46-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/kwink/kwinkguide)
 [![平台](https://img.shields.io/badge/fpk-x86_%20%7C%20docker-amd64%2Barm64-6b7a90?style=flat-square)](#已知边界)
 [![Gitee](https://img.shields.io/badge/Gitee-主仓库-7352ff?logo=gitee&logoColor=white)](https://gitee.com/cool_fashion_palace_2514978304/kwink-guide)
@@ -420,6 +420,7 @@ node scripts/release.mjs --show-tokens                        # 查看状态（�
 
 | 版本 | 日期 | 变更要点 |
 |---|---|---
+| 插件 0.4.51 | 2026-12-18 | 按反馈把右键「手动收藏（编辑信息）」从「打开新标签页」改为**当前页之上的独立小窗口**：用 `chrome.windows.create({ type: 'popup', width: 560, height: 720 })` 打开编辑页（实测 `chrome.windows.getCurrent().type === 'popup'`，不是标签页），原标签页保持不动、不新增标签；窗口内直接显示预填好的标题 / 主地址 / 图标 URL，可继续补内网/外网地址与分类；保存成功后 0.7 秒自动关窗，取消 / ✕ / 点遮罩同样关窗。`?add=1&popup=1` 查询串在打开后立即 `replaceState` 清掉，刷新或复开都不会残留；小窗口只做编辑，跳过「检查更新」等后台网络请求。无窗口权限或被策略拦截时自动降级为新标签页，功能不丢失。「一键收藏」保持无弹窗直接落库；保存仍走既有 `save() → localUpsert`，未新增存储或接口；Chrome / Firefox 两端同步。应用端（fpk）无改动，本次仅发插件三端包 |
 | 0.5.58 | 2026-12-17 | 双端「添加 / 编辑导航」弹窗里的「＋ 新建分类…」前置到「所属分类」下拉第一项（在「默认」与所有已有分类之前），分类多时不必再翻到列表末尾。同时做了一次同类自查：所有下拉里的固定枚举（启动分类 / 网络环境 / Dock 位置·对齐·描边 / 容器筛选·排序 / 分享有效期 / 自动清理时间）都不存在"末尾才有的入口"，侧栏「＋」固定在滚动区之外始终可见，默认值（新增条目默认落在当前分类、收藏浮层默认「默认」分类、启动分类默认「全部」）均合理；**唯一同类问题**是插件网页内「收藏到 KwinkGuide」浮层的分类下拉原先没有新建入口（要先跑去新标签页建好再回来），已补上同一个「＋ 新建分类…」并同样前置。三处可建分类的入口现在顺序、文案、图标预设完全一致，写库仍只走 `nav.groups` + `saveGroups`。同步发布插件 0.4.50 |
 | 插件 0.4.50 | 2026-12-17 | 与 NAS 应用端 0.5.58 同一处调整：「＋ 新建分类…」前置到「所属分类」下拉第一项。另补齐网页内「收藏到 KwinkGuide」浮层的分类下拉：新增同一个「＋ 新建分类…」（同样前置、文案「新分类名称：」），新建经 background 的 `kw-add-group` 消息走 `nav.groups` + `saveGroups`，建完即选中，Chrome 与 Firefox 两套 background 同步实现 |
 | 0.5.57 | 2026-12-17 | NAS 应用端的「添加 / 编辑导航」弹窗支持直接新建分类：「所属分类」下拉末尾新增「＋ 新建分类…」，选中即弹出「新分类名称：」（与侧栏分类管理是同一句文案、同一套 emoji 图标预设），建完立即选中，保存时条目直接落到这个新分类。分类数据与创建接口完全复用侧栏已经在用的那套（`nav.groups` + `saveGroups`，双端共用同一份 settings），没有新增存储、接口或同步通道；NAS 端把创建动作收敛为 `App.vue` 的 `createGroup`，侧栏「＋」与弹窗走同一条路径，避免两套分类创建逻辑漂移。同步发布插件 0.4.49 |
@@ -460,7 +461,7 @@ node scripts/release.mjs --show-tokens                        # 查看状态（�
 | 组件 | 当前版本 |
 |---|---|
 | NAS 应用（fpk，飞牛 fnOS） | **0.5.58** |
-| 浏览器插件 | **0.4.50**（Chrome / Edge / Firefox 同源） |
+| 浏览器插件 | **0.4.51**（Chrome / Edge / Firefox 同源） |
 | Docker 镜像（第三方 NAS / Linux） | **0.5.46**（linux/amd64 + linux/arm64） |
 
 - 详细设计与开发计划：[`开发说明.md`](开发说明.md)（含架构、Roadmap、历次踩坑与取舍）

@@ -156,17 +156,27 @@ async function quickCollect(tab) {
   return true
 }
 
-// 手动收藏：打开新标签页，带查询参数预填编辑弹窗；保存仍走页面现有的 save → localUpsert
+// 手动收藏：在**当前页之上**弹一个独立小窗口（chrome.windows.create，不新开标签页），
+// 带查询参数预填编辑弹窗；保存/取消后由页面自行关窗，不污染标签页、不留查询串。
 function openCollectEditor(tab) {
   const q = new URLSearchParams()
   q.set('add', '1')
+  q.set('popup', '1')
   const title = String((tab && tab.title) || '').trim()
   const url = String((tab && tab.url) || '').trim()
   if (title) q.set('title', title.slice(0, 120))
   if (url) q.set('url', url.slice(0, 500))
   const icon = iconOf(tab, url)
   if (icon) q.set('icon', icon)
-  chrome.tabs.create({ url: chrome.runtime.getURL('newtab.html') + '?' + q.toString() })
+  const page = chrome.runtime.getURL('newtab.html') + '?' + q.toString()
+  try {
+    chrome.windows.create({ url: page, type: 'popup', width: 560, height: 720, focused: true }, (win) => {
+      // 极端环境（无窗口权限/被策略拦）降级为新标签页，保证功能不丢
+      if (chrome.runtime.lastError || !win) chrome.tabs.create({ url: page })
+    })
+  } catch {
+    chrome.tabs.create({ url: page })
+  }
 }
 
 // 右键菜单 → 注入收藏浮层（activeTab 临时授权，无需 <all_urls> 常驻权限）

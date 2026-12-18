@@ -43,6 +43,9 @@ function iconSrc(it) {
   return `${nasApiBase.value}/api/favicon?url=${encodeURIComponent(it.url)}`
 }
 const editing = ref(null)
+// 编辑弹窗是否运行在「右键手动收藏」弹出的独立小窗口里（popup=1）：
+// 保存/取消后要自动关窗，否则会留下一个空白小窗口。
+let popupMode = false
 const brokenIcons = reactive(new Set())
 const mainArea = ref(null)
 const lastSync = ref('')
@@ -569,13 +572,35 @@ function openNew() {
     _group: activeGroup.value === '__all__' ? '' : activeGroup.value,
   }
 }
-// 扩展图标「手动收藏」：background 打开 newtab.html?add=1&title=&url=&icon=，
+// 关闭编辑弹窗：小窗口模式下同时把窗口本身关掉（取消 / ✕ / 点遮罩 都走这里）
+function closeEditor() {
+  editing.value = null
+  if (popupMode) closePopupWindow()
+}
+// 关闭当前扩展小窗口：优先走 chrome.windows（最可靠），
+// window.close() 仅在拿不到扩展 API 时兜底（部分环境会忽略）。
+function closePopupWindow() {
+  try {
+    if (chrome.windows && chrome.windows.getCurrent) {
+      chrome.windows.getCurrent((w) => {
+        try {
+          if (w && w.id != null) chrome.windows.remove(w.id)
+          else window.close()
+        } catch { window.close() }
+      })
+      return
+    }
+  } catch { /* 走下面的兜底 */ }
+  try { window.close() } catch { /* ignore */ }
+}
+// 扩展图标「手动收藏」：background 打开 newtab.html?add=1&popup=1&title=&url=&icon=，
 // 这里直接打开现有编辑弹窗并预填；保存仍走同一个 save() → localUpsert。
 // 打开后立刻清掉查询串，刷新页面不会重复弹窗。
 function applyAddQuery() {
   let q = null
   try { q = new URLSearchParams(location.search) } catch { return }
   if (!q || q.get('add') !== '1') return
+  popupMode = q.get('popup') === '1'
   editing.value = {
     _title: (q.get('title') || '').slice(0, 120),
     _url: (q.get('url') || '').slice(0, 500),
@@ -623,6 +648,8 @@ async function save() {
   editing.value = null
   await loadItems()
   showToast('已保存（将同步到 NAS）')
+  // 小窗口模式：让用户看到「已保存」后再自动关窗，回到原页面继续浏览
+  if (popupMode) setTimeout(closePopupWindow, 700)
 }
 // 打开 **NAS 端设置中心**（与网页端同一套：常规/外观/组件/搜索/设备/关于）。
 // 走深链 ?settings=1（可选 &tab=devices），由 NAS 端 Web 应用解析后直接弹出设置中心。
@@ -809,10 +836,13 @@ onMounted(async () => {
     probeDocker()
   }
 
-  // ⑤ 检查更新：有 6 小时内的缓存就直接用；没有则空闲时静默查一次（失败不打扰）
-  const cachedUpdate = await applyUpdateCache()
-  if (!cachedUpdate && navigator.onLine !== false) {
-    setTimeout(() => { checkUpdate(false) }, 1200)
+  // ⑤ 检查更新：有 6 小时内的缓存就直接用；没有则空闲时静默查一次（失败不打扰）。
+  // 小窗口只用来编辑条目，不重复触发更新检查与网络请求。
+  if (!popupMode) {
+    const cachedUpdate = await applyUpdateCache()
+    if (!cachedUpdate && navigator.onLine !== false) {
+      setTimeout(() => { checkUpdate(false) }, 1200)
+    }
   }
 })
 onBeforeUnmount(() => {
@@ -1332,12 +1362,12 @@ onBeforeUnmount(() => {
     </div>
 
     <transition name="dialog">
-      <div v-if="editing !== null" class="modal-mask" @click.self="editing = null">
+      <div v-if="editing !== null" class="modal-mask" @click.self="closeEditor()">
         <div class="modal kg-controls" role="dialog" aria-modal="true"
              :aria-label="editing.id ? '编辑导航' : '添加导航'">
           <header class="modal-head">
             <h3>{{ editing.id ? '编辑导航' : '添加导航' }}</h3>
-            <button type="button" class="modal-close" aria-label="关闭" @click="editing = null">✕</button>
+            <button type="button" class="modal-close" aria-label="关闭" @click="closeEditor()">✕</button>
           </header>
 
           <label class="field">
@@ -1372,7 +1402,7 @@ onBeforeUnmount(() => {
           </label>
 
           <div class="actions">
-            <button type="button" class="btn" @click="editing = null">取消</button>
+            <button type="button" class="btn" @click="closeEditor()">取消</button>
             <button type="button" class="btn primary" @click="save">保存</button>
           </div>
         </div>
