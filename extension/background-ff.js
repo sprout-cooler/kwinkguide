@@ -2,6 +2,8 @@
 // 由 build.mjs 经 esbuild 打包为单文件 IIFE（内联 sync/db/uuid）。
 import { syncNow, localUpsert, loadGroups, saveGroups, pickGroupIcon, migrateLegacyPullCursor } from './src/shared/sync.js'
 import { startRealtime } from './src/shared/ws.js'
+// 右键「检查更新」：与 Chrome 版共用同一份实现（版本比较 + 降级口径不分叉）
+import { runUpdateCheck } from './src/shared/update-check.js'
 
 const ALARM = 'kwinkguide-sync'
 
@@ -35,6 +37,12 @@ chrome.runtime.onInstalled.addListener(() => {
       id: 'kwinkguide-add-edit',
       parentId: 'kwinkguide-add',
       title: '手动收藏（编辑信息）',
+      contexts: ['action'],
+    })
+    // 扩展图标右键「检查更新」（与 Chrome 版同一入口、同一套结果页）
+    chrome.contextMenus.create({
+      id: 'kwinkguide-update',
+      title: '检查更新',
       contexts: ['action'],
     })
   })
@@ -162,6 +170,10 @@ const menus = globalThis.browser?.menus ?? chrome.contextMenus
 const scripting = globalThis.browser?.scripting ?? chrome.scripting
 menus?.onClicked.addListener(async (info, tab) => {
   const id = info.menuItemId
+  if (id === 'kwinkguide-update') {
+    await runUpdateCheck().catch(() => {})
+    return
+  }
   if (id === 'kwinkguide-add-quick' || id === 'kwinkguide-add-edit') {
     const t = await resolveTab(tab)
     if (!t) return

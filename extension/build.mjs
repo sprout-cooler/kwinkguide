@@ -41,6 +41,9 @@ console.log('[build] pages -> dist-chrome')
 await buildPages('dist-chrome')
 cpSync('manifest.json', 'dist-chrome/manifest.json')
 cpSync('background.js', 'dist-chrome/background.js')
+// 检查更新结果页（静态页，不经 Vite；与 shared/update-check.js 一起被 background 使用）
+cpSync('update.html', 'dist-chrome/update.html')
+cpSync('update-page.js', 'dist-chrome/update-page.js')
 mkdirSync('dist-chrome/shared', { recursive: true })
 cpSync('src/shared', 'dist-chrome/shared', { recursive: true })
 mkdirSync('dist-chrome/content', { recursive: true })
@@ -53,6 +56,8 @@ rmSync('dist-firefox', { recursive: true, force: true })
 console.log('[build] pages -> dist-firefox')
 await buildPages('dist-firefox')
 cpSync('manifest.firefox.json', 'dist-firefox/manifest.json')
+cpSync('update.html', 'dist-firefox/update.html')
+cpSync('update-page.js', 'dist-firefox/update-page.js')
 copyIcons('dist-firefox')
 await esbuild.build({
   entryPoints: ['background-ff.js'],

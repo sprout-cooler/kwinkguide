@@ -405,6 +405,30 @@ git 能用的个人访问令牌在 API 层会 401，两者不是同一种凭证�
 
 ---
 
+## 🔺 0-K. Docker Hub 镜像同步（本项目落地）
+
+> 完整规则见上级 `FN/AGENTS.md` 铁律 0-K（0-J 亦见上级），本节只列本项目事实，不抄全文。
+
+| 项 | 值 |
+|---|---|
+| 镜像 | `kwink/kwinkguide`（<https://hub.docker.com/r/kwink/kwinkguide>） |
+| 架构 | `linux/amd64` + `linux/arm64`，**两个都必须推** |
+| 版本来源 | `app/server/version.txt`（与 `manifest` 同源） |
+| 发布入口 | `node scripts/publish-docker.mjs`；发版链路 `node scripts/release.mjs` 自动调用（`--no-docker` 可关） |
+| 只校验 | `node scripts/publish-docker.mjs --tag <版本> --verify-only` |
+| 令牌 | 环境变量 `DOCKERHUB_USER` + `DOCKERHUB_TOKEN`；或 `node scripts/release.mjs --set-token dockerhub 用户名:令牌`；或复用本机已 `docker login` 的凭据助手 |
+| 退出码 | `0` 成功 / 幂等跳过、`1` 做了没成、`2` 没做（缺令牌或缺 docker） |
+
+- **每次发版 `<版本>` 与 `latest` 必须同批推送**，不得只落一个。
+- **推完必须 `--verify-only` 核对双架构齐全**；读不回 manifest 也按失败处理（不许默认成功）。
+- **失败必须报告到架构粒度**：哪几个架构成功、哪个没成功、原始错误。
+  历史教训：本项目的 arm64 曾因 IPv6 路由不可用推送失败、amd64 成功；
+  2026-12-20 匿名核对 Docker Hub，`0.5.62` 只有 amd64 子清单，而 `0.5.61` / `0.5.63` 是双架构。
+- 网络实况与踩坑（代理三条通路、mirrors、Docker 29 去掉 `--raw`）见
+  [docs/docker-hub-publish.md](docs/docker-hub-publish.md)。
+
+---
+
 ## 1. 本项目专项规则
 
 （按项目实际情况填写。通用规则见上级 `AGENTS.md`。）

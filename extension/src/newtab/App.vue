@@ -27,6 +27,8 @@ import {
 } from '../../../shared/dock.js'
 // 内外网判断与「打开哪个地址」与 NAS 端共用同一份（shared/net-env.js）
 import { resolveNavUrl, NET_TIP_NO_URL } from '../../../shared/net-env.js'
+// 版本比较与插件包版本提取：与右键菜单「检查更新」共用同一份（shared/update-check.js）
+import { compareVer, pluginVersionOfAsset } from '../shared/update-check.js'
 
 const items = ref([])
 const groups = ref([])
@@ -63,6 +65,10 @@ const repoUrl = 'https://gitee.com/cool_fashion_palace_2514978304/kwink-guide'
 // ⚠️ 与应用端的关键差异：插件的 latest 必须从发行版**附件名**里取
 // （`kwinkguide-ext-<ver>-<target>_<date>.zip`）。应用发行版也会附带插件包，
 // 直接比 tag（如 v0.5.55）会把应用版本误当成插件新版本。
+// parseVer / compareVer / pluginVersionOfAsset 见顶部 import（shared/update-check.js）：
+// 右键菜单「检查更新」与本页胶囊必须用同一套规则（与应用端 app/server/update_check.go 一致），
+// 两处各写一份最容易漂移。
+
 const RELEASES_URL = repoUrl + '/releases'
 const UPDATE_CACHE_KEY = 'kwinkguide.update'
 const UPDATE_TTL = 6 * 60 * 60 * 1000
@@ -70,33 +76,6 @@ const updateState = ref('idle') // idle | checking | latest | available | failed
 const latestVersion = ref('')
 const releaseUrl = ref(RELEASES_URL)
 
-// parseVer / compareVer 与应用端 app/server/update_check.go 同规则：
-// 只看前三段数字，忽略 v 前缀与后缀；任一侧解析不出就当「无更新」，避免误报。
-function parseVer(v) {
-  const s = String(v || '').trim().replace(/^[vV]/, '')
-  if (!s) return null
-  const out = [0, 0, 0]
-  const fields = s.split('.')
-  for (let i = 0; i < fields.length && i < 3; i++) {
-    const m = /^\d+/.exec(fields[i])
-    if (!m) break
-    out[i] = Number(m[0])
-  }
-  return out
-}
-function compareVer(a, b) {
-  const pa = parseVer(a)
-  const pb = parseVer(b)
-  if (!pa || !pb) return 0
-  for (let i = 0; i < 3; i++) {
-    if (pa[i] !== pb[i]) return pa[i] < pb[i] ? -1 : 1
-  }
-  return 0
-}
-function pluginVersionOfAsset(name) {
-  const m = /^kwinkguide-ext-(\d+\.\d+\.\d+)-(?:chrome|edge|firefox)_/.exec(String(name || ''))
-  return m ? m[1] : ''
-}
 // 在发行版列表里找插件最高版本；地址只认「tag 与插件版本同名」的发行版，
 // 其他情况退回发行版列表页，避免把用户带到应用版本页面。
 function pickPluginRelease(list) {

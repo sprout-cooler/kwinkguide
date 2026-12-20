@@ -4,6 +4,8 @@
 // 写成 ./src/shared/ 会导致 SW 注册失败（Status code: 3 = 脚本加载失败）。
 import { syncNow, localUpsert, loadGroups, saveGroups, pickGroupIcon, migrateLegacyPullCursor } from './shared/sync.js'
 import { startRealtime, stopRealtime } from './shared/ws.js'
+// 右键「检查更新」：版本比较与网络降级都在 shared/update-check.js 里（与新标签页共用同一套规则）
+import { runUpdateCheck } from './shared/update-check.js'
 
 const ALARM = 'kwinkguide-sync'
 
@@ -40,6 +42,12 @@ chrome.runtime.onInstalled.addListener(() => {
       id: 'kwinkguide-add-edit',
       parentId: 'kwinkguide-add',
       title: '手动收藏（编辑信息）',
+      contexts: ['action'],
+    })
+    // 扩展图标右键「检查更新」：只放在图标菜单里，页面右键菜单不再往里塞条目
+    chrome.contextMenus.create({
+      id: 'kwinkguide-update',
+      title: '检查更新',
       contexts: ['action'],
     })
   })
@@ -182,6 +190,11 @@ function openCollectEditor(tab) {
 // 右键菜单 → 注入收藏浮层（activeTab 临时授权，无需 <all_urls> 常驻权限）
 chrome.contextMenus?.onClicked.addListener(async (info, tab) => {
   const id = info.menuItemId
+  // 扩展图标菜单：检查更新（结果在扩展内小窗口展示，网络异常也有降级页面）
+  if (id === 'kwinkguide-update') {
+    await runUpdateCheck().catch(() => {})
+    return
+  }
   // 扩展图标菜单：一键收藏 / 手动收藏
   if (id === 'kwinkguide-add-quick' || id === 'kwinkguide-add-edit') {
     const t = await resolveTab(tab)

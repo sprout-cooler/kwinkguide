@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>检查更新 · KwinkGuide</title>
+<style>
+  :root { color-scheme: light; }
+  body {
+    margin: 0; padding: 18px 18px 14px;
+    font: 13px/1.6 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    color: #1c2333; background: #f5f7fb;
+  }
+  h1 { margin: 0 0 12px; font-size: 15px; font-weight: 700; }
+  .card { background: #fff; border: 1px solid #e3e8f0; border-radius: 10px; padding: 12px 14px; }
+  .row { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; }
+  .row .k { color: #6b7590; }
+  .row .v { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .state { margin: 10px 0 0; padding: 8px 10px; border-radius: 8px; font-size: 12.5px; }
+  .state.ok { color: #1a7f4b; background: #e3f6ec; }
+  .state.new { color: #2f6bed; background: #eaf1ff; }
+  .state.bad { color: #a2620a; background: #fff1d6; }
+  .acts { display: flex; gap: 8px; margin-top: 14px; }
+  button {
+    flex: 1; padding: 9px 10px; border-radius: 8px; font: inherit; cursor: pointer;
+    border: 1px solid #dfe5ef; background: #fff; color: #1c2333;
+  }
+  button:hover { background: #f2f6ff; }
+  button.primary { flex: 1.4; border-color: #2f6bed; background: #2f6bed; color: #fff; font-weight: 600; }
+  button.primary:hover { background: #2560d8; }
+  .url { margin-top: 12px; color: #6b7590; font-size: 11.5px; word-break: break-all; }
+  .tip { margin-top: 10px; color: #6b7590; font-size: 11.5px; }
+  .copied { color: #1a7f4b; }
+</style>
+</head>
+<body>
+  <h1>检查更新 · KwinkGuide 插件</h1>
+  <div class="card">
+    <div class="row"><span class="k">当前版本</span><span class="v" id="cur">—</span></div>
+    <div class="row"><span class="k">最新版本</span><span class="v" id="latest">—</span></div>
+    <div class="state" id="state">正在读取检查结果…</div>
+    <div class="acts">
+      <button class="primary" id="open" type="button">打开发行版页面</button>
+      <button id="copy" type="button">复制地址</button>
+    </div>
+    <div class="url" id="url"></div>
+    <div class="tip" id="tip"></div>
+  </div>
+  <script src="update-page.js"></script>
+</body>
+</html>
