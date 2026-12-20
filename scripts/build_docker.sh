@@ -7,6 +7,7 @@
 #   bash scripts/build_docker.sh --push --tag 0.5.43  # 指定版本标签
 #   bash scripts/build_docker.sh --platforms linux/amd64,linux/arm64
 #   bash scripts/build_docker.sh --load               # 单架构载入本地 docker（调试用）
+#   bash scripts/build_docker.sh --push --keep-intermediate  # 推送后保留本机 :<标签>-<arch> 中间镜像
 #
 # 与 fpk 发布（scripts/build.sh）是**两条独立发布线**，互不干扰：
 #   · fpk   → 飞牛 fnOS 应用中心（宿主仅 x86，compose 带统一网关）
@@ -19,6 +20,18 @@
 #     额外打 `latest` 便于 `docker compose pull`。
 #   · 标签只新增不覆盖语义由 Docker Hub 自身保证（同 tag 会被覆盖，
 #     所以脚本在推送前会检查远端是否已存在同 tag，除非显式 --force）。
+#
+# 🔴 builder 纪律（2026-12-21 定稿，项目群统一，见 FN/AGENTS.md 铁律 0-K）：
+#   · 本机只保留**一个** docker-container builder：`fn-push`（current），
+#     同时支持 linux/amd64 + linux/arm64（QEMU）。**不要再按项目或架构新建 builder**，
+#     BUILDER 默认值就是 fn-push（KG_BUILDER 可覆盖）。
+#   · 它的 buildkitd.toml 内含 [dns] nameservers 与 [registry.'docker.io'] mirrors；
+#     该配置在 `buildx create` 时**固化** —— 改配置只能 `buildx rm fn-push` 后按新配置重建。
+#   · 构建必须带 --network host（apt/npm 类构建不加会因容器网络差失败 exit 100）；
+#     本脚本的 buildx 调用统一走 --network host。
+#   · 合并 index 且远端回读验证通过后，删除本机 :<标签>-amd64 / :<标签>-arm64 中间镜像
+#     （这两个曾把 Docker 数据盘顶到 89.83GB，压缩后降到 17.30GB）；远端分架构 tag 保留。
+#     `--keep-intermediate` 可跳过清理。
 #
 # 🔴 代理三条通路（2026-10-22 Windows + Clash Verge 实测，务必分清）：
 #   ① CLI（docker login / push）→ 读 HTTP_PROXY/HTTPS_PROXY 环境变量 ✅
@@ -41,6 +54,7 @@ PLATFORMS="linux/amd64,linux/arm64"
 PUSH=0
 LOAD=0
 FORCE=0
+KEEP_INTERMEDIATE=0
 TAG=""
 
 while [ $# -gt 0 ]; do
@@ -48,6 +62,7 @@ while [ $# -gt 0 ]; do
     --push)      PUSH=1 ;;
     --load)      LOAD=1 ;;
     --force)     FORCE=1 ;;
+    --keep-intermediate) KEEP_INTERMEDIATE=1 ;;
     --tag)       TAG="${2:-}"; shift ;;
     --image)     IMAGE="${2:-}"; shift ;;
     --platforms) PLATFORMS="${2:-}"; shift ;;
@@ -88,7 +103,10 @@ if ! "$DOCKER" buildx version >/dev/null 2>&1; then
   echo "ERROR: docker buildx 不可用（Docker Desktop 自带；Linux 需 docker-buildx-plugin）" >&2
   exit 1
 fi
-BUILDER="${KG_BUILDER:-kwinkguide-multiarch}"
+# 全项目群统一使用同一个 builder（见 FN/AGENTS.md 铁律 0-K）：
+#   · 一个 docker-container builder 就能同时构建 linux/amd64 + linux/arm64（QEMU 由 Docker Desktop 内置）
+#   · 统一后不再按"每个项目/每种网络策略"各建一个，避免配置分散与重复占用
+BUILDER="${KG_BUILDER:-fn-push}"
 
 # 🔴 关键 1：docker-container driver **不继承 daemon.json 的 registry-mirrors**
 #    （它跑在独立 buildkit 容器里，只认自己的 buildkitd.toml）。
@@ -135,7 +153,17 @@ PROXY_IN_CTR="${PROXY_IN_CTR/localhost/host.docker.internal}"
 BUILDER_TMP_DIR="$ROOT/.tmp-docker"
 mkdir -p "$BUILDER_TMP_DIR"
 BUILDKITD="$BUILDER_TMP_DIR/buildkitd.toml"
+# 🔴 关键 3：DNS（2026-12-21 定稿）
+#   buildkit 容器的 DNS 不跟随宿主；国内网络下解析常被污染到无效 IPv6 段
+#   （实测形态：dial tcp [2a03:2880:...]:443 死等 / auth.docker.io 取 token 失败）。
+#   在 builder 级固定三个国内公共 DNS，与 mirrors 一起构成"单一 builder"的完整网络配置。
+#   地址可用 KG_DNS 覆盖（逗号分隔）。
+DNS_SERVERS="${KG_DNS-223.5.5.5,119.29.29.29,180.76.76.76}"
 {
+  if [ -n "$DNS_SERVERS" ]; then
+    echo "[dns]"
+    echo "  nameservers = [$(echo "$DNS_SERVERS" | sed "s/,/', '/g; s/^/'/; s/$/'/")]"
+  fi
   if [ -n "$MIRRORS" ]; then
     echo "[registry.'docker.io']"
     echo "  mirrors = [$(echo "$MIRRORS" | sed "s/,/', '/g; s/^/'/; s/$/'/")]"
@@ -264,6 +292,7 @@ else
 fi
 
 "$DOCKER" buildx build \
+  --network host \
   --file app/docker/Dockerfile \
   --build-arg "VERSION=$TAG" \
   --build-arg "BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
@@ -277,4 +306,38 @@ if [ "$PUSH" = "1" ]; then
   echo "    部署：docker compose -f app/docker/docker-compose.standalone.yaml up -d"
 else
   echo "    本地构建完成（未推送）"
+fi
+
+# ---- 清理本机分架构中间镜像（必须在推送 + 远端回读之后）----
+#   · 本脚本 --push 是 buildx 直接推送，正常情况下**不会**在本机留下 :<标签>-amd64 / :<标签>-arm64；
+#     这里清的是用「分架构 --load 构建」（FN/AGENTS.md 铁律 0-K）留下的同名中间镜像。
+#   · 先回读远端 manifest，读得回架构列表才动本机镜像；
+#   · 镜像不存在直接跳过，**不因不存在而报错退出**；
+#   · 只删本机，远端分架构 tag 一律保留；--keep-intermediate 可跳过。
+if [ "$PUSH" = "1" ] && [ "$KEEP_INTERMEDIATE" != "1" ]; then
+  echo "==> 清理本地中间镜像（远端回读验证之后）"
+  REMOTE_PLATS="$("$DOCKER" buildx imagetools inspect "$IMAGE:$TAG" 2>/dev/null \
+    | grep -o 'Platform: *linux/[a-z0-9]*' | sed 's#.*linux/##' | sort -u | tr '\n' ' ' || true)"
+  if [ -z "$REMOTE_PLATS" ]; then
+    echo "    ⚠️ 读不回远端 $IMAGE:$TAG 的 manifest → 本次跳过清理" >&2
+    echo "       先跑：node scripts/publish-docker.mjs --tag $TAG --verify-only" >&2
+  else
+    echo "    远端 $IMAGE:$TAG 架构：$REMOTE_PLATS"
+    for arch in amd64 arm64; do
+      REF="$IMAGE:$TAG-$arch"
+      case " $REMOTE_PLATS " in
+        *" $arch "*) ;;
+        *) echo "    跳过 $REF（远端未确认该架构）"; continue ;;
+      esac
+      if "$DOCKER" image inspect "$REF" >/dev/null 2>&1; then
+        if "$DOCKER" rmi "$REF" >/dev/null 2>&1; then
+          echo "    已删除本地：$REF"
+        else
+          echo "    ⚠️ 删除失败（不中断，稍后手工 docker rmi）：$REF" >&2
+        fi
+      else
+        echo "    跳过（本机无此镜像）：$REF"
+      fi
+    done
+  fi
 fi

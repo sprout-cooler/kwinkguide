@@ -291,13 +291,20 @@ Settings → Docker Engine → 在 JSON 里加 `registry-mirrors` → Apply & Re
 
 ```bash
 cat > buildkitd.toml <<'EOF'
+[dns]
+  nameservers = ["223.5.5.5", "119.29.29.29", "180.76.76.76"]
+
 [registry."docker.io"]
   mirrors = ["docker.fnnas.com", "docker.1ms.run"]
 EOF
 
-docker buildx create --name kgmulti --driver docker-container --use --config buildkitd.toml
-docker buildx use kgmulti
+docker buildx create --name fn-push --driver docker-container --use --config buildkitd.toml
+docker buildx use fn-push
 ```
+
+> 全项目群统一只用这**一个** `docker-container` builder（`fn-push`）：它一份配置里就同时覆盖
+> DNS、镜像源与 `--network host` 所需的 entitlement，且本身已能同时构建 `linux/amd64` + `linux/arm64`
+> （QEMU 由 Docker Desktop 内置）。**不要按项目或按架构再各建一个。**
 
 不配的话，构建时拉基础镜像会报
 `failed to fetch oauth token: Post "https://auth.docker.io/token": Bad Gateway`。
@@ -423,7 +430,8 @@ node scripts/release.mjs --show-tokens                        # 查看状态（�
 ## 更新说明
 
 | 版本 | 日期 | 变更要点 |
-|---|---|---
+|---|---|---|
+| 未发布（工具链） | 2026-12-21 | **buildx builder 收敛为单一 `fn-push`**（此前本机堆了 8 个 `docker-container` builder，全为 0B 缓存、纯属排障遗留）。原因：① 一个 `docker-container` builder 本身就能同时构建 `linux/amd64` + `linux/arm64`（QEMU 由 Docker Desktop 内置，`docker buildx inspect` 的 Platforms 字段已同时列出两者），按项目或按架构分建没有收益；② buildkitd 配置在 create 时固化，"换一种网络策略就再建一个"是 builder 增生的根因。做法：`scripts/build_docker.sh` 默认 builder 改为 `fn-push`，生成的 `buildkitd.toml` **新增 `[dns] nameservers`**（原先只有 mirrors + 可选 worker.proxy，DNS 污染导致的 `auth.docker.io` token 失败无法在 builder 级兜住），可用 `KG_DNS` 覆盖；同时更正 README / `docs/docker-hub-publish.md` 里过期的 `kgmulti` 示例名。本次不改构建产物与镜像内容 |
 | 插件 0.4.55 | 2026-12-20 | 扩展图标右键新增「检查更新」：点菜单后申请 `https://gitee.com/*` 可选权限 → 读 Gitee 发行版 → 在扩展内小窗口展示**当前版本 / 最新版本 / 是否已是最新**，并给「打开发行版页面」与「复制地址」两个动作。**版本取自附件名而非 tag**（实测 Gitee `releases/latest` 的 `tag_name` 是应用版本 `v0.5.63`，插件包是它的附件 `kwinkguide-ext-0.4.54-chrome_20261218.zip`；直接比 tag 会把应用版本当成插件新版，每次都误报），插件版本比较规则抽到 `extension/src/shared/update-check.js`，与新标签页右下角胶囊**共用同一份**（原来是 App.vue 内联一份）。网络失败 / 非 2xx / 非 JSON / 超时全部降级为「暂时无法检查更新，可直接去仓库查看」，仍可点、可复制，不卡住也不静默。页面右键菜单不新增条目（只放扩展图标菜单，不塞满页面菜单）。未新增或扩大任何权限声明：`optional_host_permissions` 里本来就有 `https://*/*`，本次申请的是它的子集，安装警告不变。Chrome / Firefox 两端共用 `background.js` / `background-ff.js` 的同一套实现 |
 | 0.5.63 | 2026-12-20 | **飞牛应用中心审核整改：默认不再监听公网 IPv6。** ① 根因（实测确认）：设备直连端口用 `net.Listen("tcp", ":"+port)` 绑定，Linux 上 `":"` 是 IPv6 通配 `[::]`（双栈），配合容器 `network_mode: host`，39232 直接对外可达（审核原文即「应用监听公网 IPv6 的 39232/TCP」）；② 整改：设备直连端口新增**监听范围**设置（`设置 → 设备 → 插件直连端口监听范围`），默认「仅本机与局域网」——只绑 `127.0.0.1` + 本机私网 IPv4（10/8、172.16/12、192.168/16），**不创建任何 IPv6 监听、不绑通配地址**；另有「全部地址（含公网 IPv6）」只能由用户主动选择且界面常驻风险提示，以及「关闭设备直连（仅网页端）」；③ 切换即时生效（无需重启容器），模式持久化到 `${DATA_DIR}/device_listen`，`/api/health` 新增 `device_listen` 字段；④ 监听范围只能从 fnOS 统一网关（需鉴权，未带令牌 401）修改，设备直连端口自身无权改——否则等于把开关交给匿名访问者；⑤ **不影响现有访问路径**：NAS 网页端/统一网关（`app.sock`）、局域网插件直连、授权与配对流程全部照常，插件若缓存过 IPv6 地址会按既有三级解析改走局域网 IPv4；⑥ 新增 Go 单测 5 条（默认 lan、lan 不得含通配/IPv6、只有 all 才是通配、off 不监听、部署配置强制关闭）。本机实测 `netstat`：lan 模式仅 `127.0.0.1` 与私网 IPv4、all 模式才出现 `[::]`、off 模式无设备端口而网关仍正常（真机行为按 AGENTS.md 0-C 交客户复验）。插件端本次无改动 |
 | 0.5.62 | 2026-12-18 | 接齐项目群本轮的更新检查修法（**版式不变**：版本号仍只在侧栏底部一处，标题旁不放徽章，右下角仍是「源码 + 检查更新」两个按钮）。① 共享胶囊脚本换成项目群统一版：点 × 或点遮罩关闭弹窗后不再残留 document 级键盘监听（原来只有按 Esc 才摘），版本徽章/版本请求加 `cache: 'no-store'` 不再显示升级前的旧版本号，去掉恒为 true 的 `tryOpen` 死分支（带 noopener 时 `window.open` 规范上恒返回 null）；② 后端 `update_check.go` 响应体改为「多读 1 字节判超限」——原来 `LimitReader(512KiB)` 会静默截断，超限响应只表现为「JSON 非法」，现在明确返回「更新源响应过大」；③ 连接/读中断与超时本来由 `http.Client.Timeout`（6 秒，覆盖响应体读取）+ `io.ReadAll` 错误收敛为失败，Go 侧不存在 JS 那种「Promise 永挂」，本次补测试锁定「秒级返回、不挂住」；④ 版本比较的「先 trim 再剥 v」顺序本来正确（`parseVer`/`normalizeTag`），同样补边界测试防止回退；⑤ Go 单测 6 → 9 条（版本比较边界、响应超上限、响应体中途断连）。 |

@@ -188,14 +188,20 @@ docker push kwink/kwinkguide:0.5.43
 
 ```bash
 cat > /tmp/buildkitd.toml <<'EOF'
+[dns]
+  nameservers = ['223.5.5.5', '119.29.29.29', '180.76.76.76']
+
 [registry.'docker.io']
   mirrors = ['docker.fnnas.com', 'docker.1ms.run']
 EOF
 
-docker buildx create --name kgmulti --driver docker-container --use \
+docker buildx create --name fn-push --driver docker-container --use \
   --config /tmp/buildkitd.toml
-docker buildx use kgmulti
+docker buildx use fn-push
 ```
+
+> 项目群统一只用 `fn-push` 一个 builder（DNS + 镜像源写在同一份配置里）。
+> 它同时支持 `linux/amd64` 与 `linux/arm64`，**不需要按架构分开建**。
 
 ### Q2：推送报 `context deadline exceeded`
 

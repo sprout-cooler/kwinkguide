@@ -420,6 +420,16 @@ git 能用的个人访问令牌在 API 层会 401，两者不是同一种凭证�
 | 退出码 | `0` 成功 / 幂等跳过、`1` 做了没成、`2` 没做（缺令牌或缺 docker） |
 
 - **每次发版 `<版本>` 与 `latest` 必须同批推送**，不得只落一个。
+- **builder 固定 `fn-push`（2026-12-21 定稿）**：本机只此一个 docker-container builder，同时构建
+  `linux/amd64` + `linux/arm64`；`scripts/build_docker.sh` 的 `BUILDER`（`KG_BUILDER`）默认值就是 `fn-push`。
+  **不要再按项目或架构新建 builder**。它的 `buildkitd.toml` 含 `[dns] nameservers`
+  （223.5.5.5 / 119.29.29.29 / 180.76.76.76）与 docker.io mirrors（docker.fnnas.com / docker.1ms.run），
+  **创建时固化 —— 改配置只能 `docker buildx rm fn-push` 后按新配置重建**。
+- **构建必须 `--network host`**：不加会因 buildkit 容器网络质量差导致 apt 类构建失败（实测 `exit 100`）。
+- **推送 + 回读验证通过后删本地中间镜像** `:<版本>-amd64` / `:<版本>-arm64`（本脚本 `--push` 走 buildx 直推，
+  正常不落本机；清的是分架构 `--load` 流程留下的同名中间镜像）。这两个曾把 Docker 数据盘顶到 89.83GB，
+  清理后降到 17.30GB；`--keep-intermediate` 可跳过；**只删本机，远端分架构 tag 保留**；
+  删前先判断镜像存在，不得因不存在而报错退出。
 - **推完必须 `--verify-only` 核对双架构齐全**；读不回 manifest 也按失败处理（不许默认成功）。
 - **失败必须报告到架构粒度**：哪几个架构成功、哪个没成功、原始错误。
   历史教训：本项目的 arm64 曾因 IPv6 路由不可用推送失败、amd64 成功；
