@@ -60,6 +60,36 @@ const netMode = ref('auto')
 const groups = ref([])
 const theme = ref(currentTheme())
 
+// ---- 插件直连端口的监听范围（飞牛应用中心 2026-12-20 审核整改）----
+// lan（默认）：只绑本机与局域网私网 IPv4，不监听公网 IPv6；
+// all：用户主动开启全部地址（含公网 IPv6），界面必须给出风险提示；
+// off：不监听设备直连端口，只保留 NAS 网页端（统一网关）。
+const deviceListen = ref('lan')
+const deviceListenInfo = ref({ mode: 'lan', port: '', addrs: [], forced_off: false })
+async function loadDeviceListen() {
+  try {
+    const d = await api.deviceListen()
+    deviceListen.value = d.mode || 'lan'
+    deviceListenInfo.value = d
+  } catch { /* 设备直连不可用时保持默认展示 */ }
+}
+async function saveDeviceListen() {
+  try {
+    const d = await api.setDeviceListen(deviceListen.value)
+    deviceListenInfo.value = d
+    if (deviceListen.value === 'all') {
+      say('已开启全部地址监听（含公网 IPv6），请确认 NAS 未把该端口暴露到公网', true)
+    } else if (deviceListen.value === 'off') {
+      say('已关闭设备直连端口，插件将无法直连同步（NAS 网页端不受影响）', true)
+    } else {
+      say('已改为仅监听本机与局域网地址', true)
+    }
+  } catch (e) {
+    say(e.message || '切换失败', false)
+    await loadDeviceListen()
+  }
+}
+
 const memorials = ref([])
 const weatherEnabled = ref(false)
 const weatherCity = ref('北京')
@@ -246,6 +276,7 @@ onMounted(() => {
   loadOwners()
   loadChangeStats()
   loadPrunePolicy()
+  loadDeviceListen()
   loadAll()
 })
 
@@ -647,6 +678,37 @@ function deviceSeen(iso) {
         <!-- 设备 -->
         <section v-show="tab === 'devices'">
           <div class="sec-head"><span class="sec-kicker">DEVICES</span><h2>设备</h2></div>
+
+          <!-- 插件直连端口的监听范围（飞牛应用中心 2026-12-20 审核整改） -->
+          <div class="row">
+            <div class="row-info">
+              <div class="row-name">插件直连端口监听范围</div>
+              <div class="row-desc">
+                浏览器插件通过 <code>{{ deviceListenInfo.port || '39232' }}</code> 端口直连 NAS 同步数据。
+                默认只监听本机与局域网私网地址，<b>不监听公网 IPv6</b>；NAS 网页端走统一网关，不受此设置影响。
+                <span v-if="deviceListenInfo.addrs && deviceListenInfo.addrs.length">
+                  当前监听：<code>{{ deviceListenInfo.addrs.join(' , ') }}</code>。
+                </span>
+                <span v-if="deviceListenInfo.forced_off">当前部署配置（DEVICE_PORT=0）已关闭设备直连端口。</span>
+              </div>
+            </div>
+            <select v-model="deviceListen" class="sp-select" :disabled="deviceListenInfo.forced_off" @change="saveDeviceListen">
+              <option value="lan">仅本机与局域网（推荐）</option>
+              <option value="all">全部地址（含公网 IPv6）</option>
+              <option value="off">关闭设备直连（仅网页端）</option>
+            </select>
+          </div>
+          <div class="row col" v-if="deviceListen === 'all'">
+            <div class="row-info">
+              <div class="row-name">⚠️ 已开启全部地址监听</div>
+              <div class="row-desc">
+                设备直连端口将监听所有地址（含公网 IPv6），任何能访问该端口的人都能向它发起请求。
+                接口本身仍要求设备令牌，但公网暴露的端口会被持续扫描；请确认 NAS 未把该端口映射/放行到公网。
+                仅当确有跨网络直连需求时才保持开启，否则请改回「仅本机与局域网」。
+              </div>
+            </div>
+          </div>
+
           <div class="row col">
             <div class="row-info">
               <div class="row-name">已授权设备</div>

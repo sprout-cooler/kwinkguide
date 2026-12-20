@@ -184,6 +184,9 @@ export const api = {
   containerBatch: (ids, action) => req('/api/docker/batch', { method: 'POST', body: JSON.stringify({ ids, action }) }),
   containerStats: () => req('/api/docker/stats'),
   unadoptContainer: (id) => req(`/api/docker/adopt/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  // 设备直连端口监听范围（lan / all / off）：默认 lan，不监听公网 IPv6。
+  deviceListen: () => req('/api/device/listen'),
+  setDeviceListen: (mode) => req('/api/device/listen', { method: 'PUT', body: JSON.stringify({ mode }) }),
   getSetting: (key) => req('/api/settings?key=' + encodeURIComponent(key)),
   // 设置写入带乐观并发校验（if_rev）：两端同时改同一设置时后写方拿 409 + 服务端现值，
   // 基于最新值重试一次——把"静默覆盖"变成"可见的一次重试"（与插件端同一策略）。

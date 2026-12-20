@@ -98,7 +98,9 @@ func registerAPI(r *gin.Engine, cfg config, store *Store, deviceMode bool) {
 				// 实际绑定的设备直连端口（换埠后为真实值）：插件据此自愈，
 				// 不必假设固定端口，也不必全端口扫描。
 				"device_port": actualDevicePort(),
-				"device_base": deviceBase(c.Request.Host, actualDevicePort()),
+				// 设备直连监听范围（lan / all / off）：默认 lan，不监听公网 IPv6。
+				"device_listen": currentDeviceListenMode(),
+				"device_base":   deviceBase(c.Request.Host, actualDevicePort()),
 			})
 		})
 		// 检查更新：服务端代理 Gitee 发行版（永远 200，取不到就是 ok:false）。
@@ -179,6 +181,16 @@ func buildGatewayEngine(cfg config, store *Store) *gin.Engine {
 	// 传值会把注入的旧端口（被占用那个）签给插件（真机 2026-10-16 事故根因之一）。
 	r.POST("/api/ext/grant/mint", handleGrantMint(store, actualDevicePort))
 	r.GET("/api/auth/whoami", handleWhoami())
+
+	// 设备直连端口的监听范围（飞牛应用中心 2026-12-20 审核整改）。
+	// ⚠️ 只挂网关引擎 + 必须鉴权：设备直连端口本身就是暴露面，
+	//    绝不能再给它「修改监听范围」的能力（否则等于把开关交给匿名访问者）。
+	admin := r.Group("/api")
+	admin.Use(authMiddleware(store))
+	{
+		admin.GET("/device/listen", handleDeviceListenGet(cfg))
+		admin.PUT("/device/listen", handleDeviceListenSet(cfg, store))
+	}
 	// ⚠️ 设备管理与归属总览必须挂在 **auth 组**：此前挂在裸 r 上，既没有鉴权中间件，
 	// ownerOf() 也拿不到归属（恒为 local），导致授权进来的设备在列表里查不到。
 	// grant/mint、whoami 仍留在 r 上（授权流程本身需要免鉴权）。
@@ -364,45 +376,15 @@ func main() {
 		go serve(gwServer, ln)
 	}
 
-	// 设备直连端口（"0"/空 = 关闭）
+	// 设备直连端口：监听范围由 device_listen（默认 lan，只绑本机 + 私网 IPv4）决定。
+	// 飞牛应用中心 2026-12-20 审核整改：默认不监听公网 IPv6。
 	// ⚠️ 绑定失败只告警不退出：网关通道（Web UI/账号授权）不受影响，
 	//    插件直连降级不可用——不能因端口冲突拖死整个应用。
-	if dport := strings.TrimSpace(cfg.DevicePort); dport != "" && dport != "0" {
-		// 候选顺序：① 上次实际绑定的端口（跨重启稳定，避免每次重启漂一个端口）
-		// ② 注入/传入端口 ③ 兜底列表。
-		candidates := dedupeStrings(append(
-			[]string{readDevicePortFile(cfg.DataDir), dport}, devicePortFallbacks...))
-
-		bound := ""
-		for _, cand := range candidates {
-			if cand == "" || cand == "0" {
-				continue
-			}
-			ln, err := net.Listen("tcp", ":"+cand)
-			if err != nil {
-				log.Printf("WARN device direct port %s unavailable (%v), trying next", cand, err)
-				continue
-			}
-			devServer := &http.Server{Handler: buildDeviceEngine(cfg, store)}
-			servers = append(servers, devServer)
-			setDevicePort(cand)
-			if err := writeDevicePortFile(cfg.DataDir, cand); err != nil {
-				log.Printf("WARN persist device port: %v", err)
-			}
-			log.Printf("device direct listening on tcp %s (bearer only)", cand)
-			go serve(devServer, ln)
-			bound = cand
-			break
-		}
-		if bound != "" && bound != dport {
-			log.Printf("device port switched: requested %s -> actual %s; mint/health advertise %s", dport, bound, bound)
-		}
-		if bound == "" {
-			log.Printf("WARN no device direct port available (tried %v); gateway still serving", candidates)
-		}
-	} else {
-		log.Printf("device direct port disabled (DEVICE_PORT=%q)", cfg.DevicePort)
-		setDevicePort("")
+	if bound, err := applyDeviceListen(cfg, store, readDeviceListenMode(cfg.DataDir)); err != nil {
+		log.Printf("WARN device direct port unavailable: %v; gateway still serving", err)
+	} else if bound != "" && bound != strings.TrimSpace(cfg.DevicePort) {
+		log.Printf("device port switched: requested %s -> actual %s; mint/health advertise %s",
+			cfg.DevicePort, bound, bound)
 	}
 
 	quit := make(chan os.Signal, 1)
@@ -417,10 +399,19 @@ func main() {
 			log.Printf("shutdown: %v", err)
 		}
 	}
+	if s := deviceListenServer(); s != nil {
+		if err := s.Shutdown(ctx); err != nil {
+			log.Printf("shutdown device: %v", err)
+		}
+	}
 }
 
+// serve 在单个监听器上服务。
+// ⚠️ 切换设备直连监听范围时会主动 Close 旧监听器，Serve 返回的错误是 net.ErrClosed
+// （"use of closed network connection"）——那是预期行为，不能当致命错误退出进程。
 func serve(server *http.Server, ln net.Listener) {
-	if err := server.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err := server.Serve(ln); err != nil &&
+		!errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
 		log.Fatalf("serve: %v", err)
 	}
 }

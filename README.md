@@ -3,9 +3,9 @@
 > 装在飞牛 fnOS NAS 上的个人导航页：**浏览器新标签页 + NAS 网页端 + 手机浏览器**，三端同一份数据。
 > 容器起来了自动出现在导航里，插件离线加的书签会自动合并回 NAS，多端不丢、不串。
 
-[![fpk](https://img.shields.io/badge/fpk-v0.5.55-defc798?style=flat-square)](#版本与文档)
-[![插件](https://img.shields.io/badge/插件-v0.4.52-defc798?style=flat-square)](#版本与文档)
-[![Docker](https://img.shields.io/badge/Docker-v0.5.46-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/kwink/kwinkguide)
+[![fpk](https://img.shields.io/badge/fpk-v0.5.63-defc798?style=flat-square)](#版本与文档)
+[![插件](https://img.shields.io/badge/插件-v0.4.54-defc798?style=flat-square)](#版本与文档)
+[![Docker](https://img.shields.io/badge/Docker-v0.5.63-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/kwink/kwinkguide)
 [![平台](https://img.shields.io/badge/fpk-x86_%20%7C%20docker-amd64%2Barm64-6b7a90?style=flat-square)](#已知边界)
 [![Gitee](https://img.shields.io/badge/Gitee-主仓库-7352ff?logo=gitee&logoColor=white)](https://gitee.com/cool_fashion_palace_2514978304/kwink-guide)
 [![GitCode](https://img.shields.io/badge/GitCode-镜像仓库-8f4b28?logo=gitcode&logoColor=white)](https://gitcode.com/qq_38832318/kwinkGuide)
@@ -130,6 +130,7 @@ docker compose -f docker-compose.windows.yaml up -d
 | `--network host` | **必须用 host 网络**：设备直连端口由服务端运行时真实 bind（被占用会自动换端口），端口映射会导致插件连不上 |
 | `DATA_DIR` / `-v ...:/data` | 数据持久化（SQLite、favicon 缓存、设备端口记录），**务必挂卷**，否则重建容器会丢数据 |
 | `DEVICE_PORT` | 浏览器插件直连 NAS 的端口，默认 39232；设为 `0` 则关闭该通道（只能用网页端） |
+| `DEVICE_LISTEN` | 启动时的默认监听范围（用户没在界面改过时生效）：`lan`（默认，仅回环 + 私网 IPv4）/ `all`（全部地址，含公网 IPv6）/ `off`（关闭）。界面里改过之后以 `${DATA_DIR}/device_listen` 为准 |
 | `docker.sock` 挂载 | **可选**，见下 |
 
 **想要「容器起来自动出现在导航里」？** 那才需要挂载 `docker.sock`（在 compose 里取消注释）：
@@ -186,7 +187,7 @@ NAS 是**唯一权威副本**，其它端都是可离线副本。
                       │   kwinkguide.fpk（Docker 形态）  │
                       │   Go(Gin) + SQLite + 前端产物    │
                       └───────┬──────────────┬─────────┘
-        统一网关 /app/kwinkguide│              │ 设备直连 39232（Bearer）
+        统一网关 /app/kwinkguide│              │ 设备直连 39232（Bearer，默认仅局域网 IPv4）
               ┌─────────────────┴───┐      ┌───┴──────────────────┐
               ▼                     ▼      ▼                      ▼
         浏览器插件                Web 管理页                  手机/桌面浏览器
@@ -423,6 +424,7 @@ node scripts/release.mjs --show-tokens                        # 查看状态（�
 
 | 版本 | 日期 | 变更要点 |
 |---|---|---
+| 0.5.63 | 2026-12-20 | **飞牛应用中心审核整改：默认不再监听公网 IPv6。** ① 根因（实测确认）：设备直连端口用 `net.Listen("tcp", ":"+port)` 绑定，Linux 上 `":"` 是 IPv6 通配 `[::]`（双栈），配合容器 `network_mode: host`，39232 直接对外可达（审核原文即「应用监听公网 IPv6 的 39232/TCP」）；② 整改：设备直连端口新增**监听范围**设置（`设置 → 设备 → 插件直连端口监听范围`），默认「仅本机与局域网」——只绑 `127.0.0.1` + 本机私网 IPv4（10/8、172.16/12、192.168/16），**不创建任何 IPv6 监听、不绑通配地址**；另有「全部地址（含公网 IPv6）」只能由用户主动选择且界面常驻风险提示，以及「关闭设备直连（仅网页端）」；③ 切换即时生效（无需重启容器），模式持久化到 `${DATA_DIR}/device_listen`，`/api/health` 新增 `device_listen` 字段；④ 监听范围只能从 fnOS 统一网关（需鉴权，未带令牌 401）修改，设备直连端口自身无权改——否则等于把开关交给匿名访问者；⑤ **不影响现有访问路径**：NAS 网页端/统一网关（`app.sock`）、局域网插件直连、授权与配对流程全部照常，插件若缓存过 IPv6 地址会按既有三级解析改走局域网 IPv4；⑥ 新增 Go 单测 5 条（默认 lan、lan 不得含通配/IPv6、只有 all 才是通配、off 不监听、部署配置强制关闭）。本机实测 `netstat`：lan 模式仅 `127.0.0.1` 与私网 IPv4、all 模式才出现 `[::]`、off 模式无设备端口而网关仍正常（真机行为按 AGENTS.md 0-C 交客户复验）。插件端本次无改动 |
 | 0.5.62 | 2026-12-18 | 接齐项目群本轮的更新检查修法（**版式不变**：版本号仍只在侧栏底部一处，标题旁不放徽章，右下角仍是「源码 + 检查更新」两个按钮）。① 共享胶囊脚本换成项目群统一版：点 × 或点遮罩关闭弹窗后不再残留 document 级键盘监听（原来只有按 Esc 才摘），版本徽章/版本请求加 `cache: 'no-store'` 不再显示升级前的旧版本号，去掉恒为 true 的 `tryOpen` 死分支（带 noopener 时 `window.open` 规范上恒返回 null）；② 后端 `update_check.go` 响应体改为「多读 1 字节判超限」——原来 `LimitReader(512KiB)` 会静默截断，超限响应只表现为「JSON 非法」，现在明确返回「更新源响应过大」；③ 连接/读中断与超时本来由 `http.Client.Timeout`（6 秒，覆盖响应体读取）+ `io.ReadAll` 错误收敛为失败，Go 侧不存在 JS 那种「Promise 永挂」，本次补测试锁定「秒级返回、不挂住」；④ 版本比较的「先 trim 再剥 v」顺序本来正确（`parseVer`/`normalizeTag`），同样补边界测试防止回退；⑤ Go 单测 6 → 9 条（版本比较边界、响应超上限、响应体中途断连）。 |
 | 0.5.61 | 2026-12-18 | **内部重构，无任何行为变化**（不改功能、交互、文案、数据格式、接口）。① 消除双端重复实现：`frontend/src/format.js` 与 `extension/src/shared/format.js` 原先是**逐字相同**的两份（连注释都写着"各一份，内容必须一致"），现合并为 `shared/format.js` 单一份，两端组件各自从它 import；② 插件端分类管理动作（新建 / 重命名 / 换图标 / 删除）原先在**新标签页侧栏**与**设置 → 分类页**各写一套（共 8 个函数，逻辑几乎逐字重复），现收敛为 `extension/src/shared/group-ops.js`（数据变换 + "条目迁回默认"），两处共用；UI 反馈（toast / emit / 选中态）仍各留在调用点，交互与文案完全一致；③ 删死代码：今日资讯下线后残留的 `loadNews`（唯一调用 `/api/news` 的客户端实现）、从未被引用的 `syncCursor` / `resetSyncCursor` / `clearProbeCache`、`shared/settings-schema.js` 里无人 import 的 `SETTINGS_KEYS` / `SETTINGS_DEFAULTS` / `metaOf`；④ 修重复请求：插件 `loadSettings()` 每轮多读了一次 `nav.groups`（同一个 key 打两次 `GET /api/settings`），改为复用函数开头已读到的值；⑤ 删无谓计算：Web 端侧栏新建分类时额外算了一次 `pickGroupIcon()` 并随事件传给 App，而 `handleGroupChange` 只取 `name`、图标由 `createGroup` 重新分配——该计算结果被直接丢弃。**跨包无法物理合并的重复不强行合并**：插件 `GROUP_ICONS` 与 Web 端那份必须保持两份（`extension/src/shared/sync.js` 会被原样拷进扩展包、由 MV3 background 以原生 ESM 加载，它 import 仓库根的 `shared/` 在包内解析不到），改为用守卫断言两份内容逐字一致。验证：改前/改后逐项对比全量单测与守卫（`ui_guards` 23→24、`dock_logic` 18、`net_env` 11、`plugin_persist` 7、`auth_guard` 6、`conn_channels` 7、`docker_publish` 6、`test-publish-release` 全通过；`sync_smoke` 25 项在全新库上通过），新增 `scripts/group_ops_test.mjs`（5 项：把重构前的内联写法原样写在断言右侧逐一对比），浏览器 E2E 36 项 + 分类动作 11 项（新建 / 重命名 / 换图标 / 删除 + 条目迁回默认 + 设置页同一套）全通过 |
 | 插件 0.4.54 | 2026-12-18 | 与 NAS 应用端 0.5.61 同一轮**内部重构，无行为变化**：分类管理动作收敛到 `shared/group-ops.js`（侧栏与设置「分类」页共用一份，删除分类时条目迁回「默认」的逻辑只有一处）；展示格式化改为与 Web 端共用 `shared/format.js`；删除今日资讯下线后残留的 `loadNews` 实现；每轮设置加载少打一次 `GET /api/settings`（`nav.groups` 不再重复读取）。分类图标预设仍保留两份（打包形态所限：`shared/sync.js` 由 background 以原生 ESM 直接加载，不能跨包 import），改由守卫断言两份逐字一致 |
@@ -471,9 +473,9 @@ node scripts/release.mjs --show-tokens                        # 查看状态（�
 
 | 组件 | 当前版本 |
 |---|---|
-| NAS 应用（fpk，飞牛 fnOS） | **0.5.60** |
-| 浏览器插件 | **0.4.53**（Chrome / Edge / Firefox 同源） |
-| Docker 镜像（第三方 NAS / Linux） | **0.5.60**（linux/amd64 + linux/arm64） |
+| NAS 应用（fpk，飞牛 fnOS） | **0.5.63** |
+| 浏览器插件 | **0.4.54**（Chrome / Edge / Firefox 同源） |
+| Docker 镜像（第三方 NAS / Linux） | **0.5.63**（linux/amd64 + linux/arm64） |
 
 - 详细设计与开发计划：[`开发说明.md`](开发说明.md)（含架构、Roadmap、历次踩坑与取舍）
 - 发布材料：[`docs/`](docs/)
@@ -499,6 +501,11 @@ node scripts/release.mjs --show-tokens                        # 查看状态（�
   但有两个**引导入口是免鉴权**的 —— `/api/pair/start`（发 6 位配对码，10 分钟有效）
   与 `/api/ext/grant/mint`（无 fnOS 登录态时回落单租户）。
   公网部署请放在反向代理后面并加访问控制，或只在内网使用。
+- **设备直连端口默认不监听公网 IPv6**（飞牛应用中心 2026-12-20 审核要求）：
+  默认只绑 `127.0.0.1` 与本机私网 IPv4（`lan`），局域网插件照常直连；
+  确有跨网络直连需求时，到 `设置 → 设备 → 插件直连端口监听范围` 主动改为
+  「全部地址（含公网 IPv6）」，界面会常驻风险提示——开启后该端口对外可达，
+  请自行确认 NAS 防火墙/端口映射没有把它放出去。也可选「关闭设备直连」，只用网页端。
 - **`docker.sock` 等价宿主 root**：只读挂载只是降低误操作风险。
   不需要「容器自动识别」就不要挂。
 - **Safari 宿主 App 已搁置**：需要 Apple 开发者账号与 Mac 环境，材料保留在
