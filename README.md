@@ -3,9 +3,9 @@
 > 装在飞牛 fnOS NAS 上的个人导航页：**浏览器新标签页 + NAS 网页端 + 手机浏览器**，三端同一份数据。
 > 容器起来了自动出现在导航里，插件离线加的书签会自动合并回 NAS，多端不丢、不串。
 
-[![fpk](https://img.shields.io/badge/fpk-v0.5.64-defc798?style=flat-square)](#版本与文档)
-[![插件](https://img.shields.io/badge/插件-v0.4.55-defc798?style=flat-square)](#版本与文档)
-[![Docker](https://img.shields.io/badge/Docker-v0.5.64-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/kwink/kwinkguide)
+[![fpk](https://img.shields.io/badge/fpk-v0.5.65-defc798?style=flat-square)](#版本与文档)
+[![插件](https://img.shields.io/badge/插件-v0.4.56-defc798?style=flat-square)](#版本与文档)
+[![Docker](https://img.shields.io/badge/Docker-v0.5.65-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/kwink/kwinkguide)
 [![平台](https://img.shields.io/badge/fpk-x86_%20%7C%20docker-amd64%2Barm64-6b7a90?style=flat-square)](#已知边界)
 [![Gitee](https://img.shields.io/badge/Gitee-主仓库-7352ff?logo=gitee&logoColor=white)](https://gitee.com/cool_fashion_palace_2514978304/kwink-guide)
 [![GitCode](https://img.shields.io/badge/GitCode-镜像仓库-8f4b28?logo=gitcode&logoColor=white)](https://gitcode.com/qq_38832318/kwinkGuide)
@@ -433,7 +433,8 @@ node scripts/release.mjs --show-tokens                        # 查看状态（�
 
 | 版本 | 日期 | 变更要点 |
 |---|---|---
-| 0.5.64 | 2026-12-23 | **双端新功能：标签细化 + 移动到分类 + 侧栏可见滑块**（NAS 网页端与浏览器插件同步发布 0.4.55，文案与交互一致）。① 侧栏分类列表超出可视高度时显示可见细滑块（鼠标滚轮、拖动滑块、触控滑动都可用），不再隐藏滚动条；② 导航条目支持多个标签：添加/编辑弹窗新增「标签」输入（逗号分隔，最多 8 个、单个 24 字符，自动去 `#` 与重复），当前分类内出现标签条（`全部` + 各标签），点标签即可在分类内再筛选，磁贴底部显示最多 2 个 `#标签`（其余折叠 `+N`）；③ 磁贴操作新增「⇄ 移动到分类」，弹窗直接选目标分类；也支持把磁贴拖到左侧分类上松手移动。**数据与同步兼容**：`items` 表新增 `tags` 列（JSON 数组文本），旧库启动时自动补列、旧条目读出空标签；增量 `change.item.Tags` 缺省（旧客户端）时服务端**保留已有标签**、显式 `[]` 才清空，避免旧插件一次编辑抹掉标签；`content_hash` 纳入 tags 保证幂等判定不变；标签规整规则收敛到 `shared/tags.js` 单一来源（服务端 `tags.go` 兜底，常量一致性由 `scripts/tags_test.mjs` 冻结）。新增 Go 单测（规整/迁移/旧端保留/新端清空）、协议冒烟扩到 26 项（⑯ 标签同步）；本地真实浏览器已验证磁贴标签、`#工作` 筛选与移动弹窗 ||
+| 0.5.65 | 2026-12-23 | **更正插件版本号**：0.5.64 误用了已经发布过的插件版本号 0.4.55（仓库里存在 `v0.4.55` 插件发行版），本版把插件改为 **0.4.56**，应用与插件重新出包，**功能与 0.5.64 完全相同**（侧栏分类可见滑块、条目多标签 + 分类内标签筛选、⇄ 移动到分类与磁贴拖拽移动），数据格式与同步协议未变。安装 0.5.65 配套插件 0.4.56 即可；0.5.64 的 fpk 与 0.4.55 插件包不再作为最新版本。 |
+| 0.5.64 | 2026-12-23 | **双端新功能：标签细化 + 移动到分类 + 侧栏可见滑块**（NAS 网页端与浏览器插件，文案与交互一致）。① 侧栏分类列表超出可视高度时显示可见细滑块（鼠标滚轮、拖动滑块、触控滑动都可用），不再隐藏滚动条；② 导航条目支持多个标签：添加/编辑弹窗新增「标签」输入（逗号分隔，最多 8 个、单个 24 字符，自动去 `#` 与重复），当前分类内出现标签条（`全部` + 各标签），点标签即可在分类内再筛选，磁贴底部显示最多 2 个 `#标签`（其余折叠 `+N`）；③ 磁贴操作新增「⇄ 移动到分类」，弹窗直接选目标分类；也支持把磁贴拖到左侧分类上松手移动。**数据与同步兼容**：`items` 表新增 `tags` 列（JSON 数组文本），旧库启动时自动补列、旧条目读出空标签；增量 `change.item.Tags` 缺省（旧客户端）时服务端**保留已有标签**、显式 `[]` 才清空，避免旧插件一次编辑抹掉标签；`content_hash` 纳入 tags 保证幂等判定不变；标签规整规则收敛到 `shared/tags.js` 单一来源（服务端 `tags.go` 兜底，常量一致性由 `scripts/tags_test.mjs` 冻结）。新增 Go 单测（规整/迁移/旧端保留/新端清空）、协议冒烟扩到 26 项（⑯ 标签同步）；本地真实浏览器已验证磁贴标签、`#工作` 筛选与移动弹窗 ||
 | 未发布（工具链） | 2026-12-21 | **buildx builder 收敛为单一 `fn-push`**（此前本机堆了 8 个 `docker-container` builder，全为 0B 缓存、纯属排障遗留）。原因：① 一个 `docker-container` builder 本身就能同时构建 `linux/amd64` + `linux/arm64`（QEMU 由 Docker Desktop 内置，`docker buildx inspect` 的 Platforms 字段已同时列出两者），按项目或按架构分建没有收益；② buildkitd 配置在 create 时固化，"换一种网络策略就再建一个"是 builder 增生的根因。做法：`scripts/build_docker.sh` 默认 builder 改为 `fn-push`，生成的 `buildkitd.toml` **新增 `[dns] nameservers`**（原先只有 mirrors + 可选 worker.proxy，DNS 污染导致的 `auth.docker.io` token 失败无法在 builder 级兜住），可用 `KG_DNS` 覆盖；同时更正 README / `docs/docker-hub-publish.md` 里过期的 `kgmulti` 示例名。本次不改构建产物与镜像内容 |
 | 插件 0.4.55 | 2026-12-20 | 扩展图标右键新增「检查更新」：点菜单后申请 `https://gitee.com/*` 可选权限 → 读 Gitee 发行版 → 在扩展内小窗口展示**当前版本 / 最新版本 / 是否已是最新**，并给「打开发行版页面」与「复制地址」两个动作。**版本取自附件名而非 tag**（实测 Gitee `releases/latest` 的 `tag_name` 是应用版本 `v0.5.63`，插件包是它的附件 `kwinkguide-ext-0.4.54-chrome_20261218.zip`；直接比 tag 会把应用版本当成插件新版，每次都误报），插件版本比较规则抽到 `extension/src/shared/update-check.js`，与新标签页右下角胶囊**共用同一份**（原来是 App.vue 内联一份）。网络失败 / 非 2xx / 非 JSON / 超时全部降级为「暂时无法检查更新，可直接去仓库查看」，仍可点、可复制，不卡住也不静默。页面右键菜单不新增条目（只放扩展图标菜单，不塞满页面菜单）。未新增或扩大任何权限声明：`optional_host_permissions` 里本来就有 `https://*/*`，本次申请的是它的子集，安装警告不变。Chrome / Firefox 两端共用 `background.js` / `background-ff.js` 的同一套实现 |
 | 0.5.63 | 2026-12-20 | **飞牛应用中心审核整改：默认不再监听公网 IPv6。** ① 根因（实测确认）：设备直连端口用 `net.Listen("tcp", ":"+port)` 绑定，Linux 上 `":"` 是 IPv6 通配 `[::]`（双栈），配合容器 `network_mode: host`，39232 直接对外可达（审核原文即「应用监听公网 IPv6 的 39232/TCP」）；② 整改：设备直连端口新增**监听范围**设置（`设置 → 设备 → 插件直连端口监听范围`），默认「仅本机与局域网」——只绑 `127.0.0.1` + 本机私网 IPv4（10/8、172.16/12、192.168/16），**不创建任何 IPv6 监听、不绑通配地址**；另有「全部地址（含公网 IPv6）」只能由用户主动选择且界面常驻风险提示，以及「关闭设备直连（仅网页端）」；③ 切换即时生效（无需重启容器），模式持久化到 `${DATA_DIR}/device_listen`，`/api/health` 新增 `device_listen` 字段；④ 监听范围只能从 fnOS 统一网关（需鉴权，未带令牌 401）修改，设备直连端口自身无权改——否则等于把开关交给匿名访问者；⑤ **不影响现有访问路径**：NAS 网页端/统一网关（`app.sock`）、局域网插件直连、授权与配对流程全部照常，插件若缓存过 IPv6 地址会按既有三级解析改走局域网 IPv4；⑥ 新增 Go 单测 5 条（默认 lan、lan 不得含通配/IPv6、只有 all 才是通配、off 不监听、部署配置强制关闭）。本机实测 `netstat`：lan 模式仅 `127.0.0.1` 与私网 IPv4、all 模式才出现 `[::]`、off 模式无设备端口而网关仍正常（真机行为按 AGENTS.md 0-C 交客户复验）。插件端本次无改动 |
@@ -485,9 +486,9 @@ node scripts/release.mjs --show-tokens                        # 查看状态（�
 
 | 组件 | 当前版本 |
 |---|---|
-| NAS 应用（fpk，飞牛 fnOS） | **0.5.64** |
-| 浏览器插件 | **0.4.55**（Chrome / Edge / Firefox 同源） |
-| Docker 镜像（第三方 NAS / Linux） | **0.5.64**（linux/amd64 + linux/arm64） |
+| NAS 应用（fpk，飞牛 fnOS） | **0.5.65** |
+| 浏览器插件 | **0.4.56**（Chrome / Edge / Firefox 同源） |
+| Docker 镜像（第三方 NAS / Linux） | **0.5.65**（linux/amd64 + linux/arm64） |
 
 - 详细设计与开发计划：[`开发说明.md`](开发说明.md)（含架构、Roadmap、历次踩坑与取舍）
 - 发布材料：[`docs/`](docs/)
