@@ -10,9 +10,20 @@ const props = defineProps({
   groups: { type: Array, default: () => [] },
   active: { type: String, default: '__all__' },
 })
-const emit = defineEmits(['select', 'change'])
+const emit = defineEmits(['select', 'change', 'move'])
 
 const managing = ref('')
+// 拖拽落点高亮：把磁贴拖到分类上即可移动（与「移动到分类」同一条本地写入/同步路径）
+const dragOver = ref('')
+function onDragLeave(g) {
+  if (dragOver.value === g.id) dragOver.value = ''
+}
+function onDrop(g, e) {
+  dragOver.value = ''
+  let id = ''
+  try { id = e.dataTransfer.getData('text/plain') } catch { id = '' }
+  if (id) emit('move', { id, groupId: g.id })
+}
 const manifestVersion = chrome.runtime.getManifest().version
 
 async function addGroup() {
@@ -61,7 +72,11 @@ async function removeGroup(g) {
       </button>
       <div
         v-for="g in groups" :key="g.id" class="side-wrap"
+        :class="{ 'drop-target': dragOver === g.id }"
         @mouseenter="managing = g.id" @mouseleave="managing = ''"
+        @dragover.prevent="dragOver = g.id"
+        @dragleave="onDragLeave(g)"
+        @drop.prevent="onDrop(g, $event)"
       >
         <button class="side-item" :class="{ active: active === g.id }"
                 :aria-current="active === g.id ? 'page' : undefined" :title="g.name"
@@ -94,13 +109,28 @@ async function removeGroup(g) {
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
 }
 .side-scroll {
-  flex: 1; overflow-y: auto;
+  flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden;
   display: flex; flex-direction: column; gap: 2px;
-  padding-bottom: 4px;
-  scrollbar-width: none;
+  padding-bottom: 4px; padding-right: 2px;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  /* 可见的细滑块：分类多到超出可视高度时能快速拖动/滚动（触控同样可用） */
+  scrollbar-width: thin;
+  scrollbar-color: var(--kg-accent-line, var(--border-strong)) transparent;
 }
-.side-scroll::-webkit-scrollbar { width: 0; }
-.side-wrap { position: relative; }
+.side-scroll::-webkit-scrollbar { width: 6px; }
+.side-scroll::-webkit-scrollbar-track { background: transparent; }
+.side-scroll::-webkit-scrollbar-thumb {
+  background: var(--kg-accent-line, var(--border-strong));
+  border-radius: 999px;
+}
+.side-scroll::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+.side-wrap { position: relative; border-radius: 11px; }
+/* 拖拽落点：整行高亮 + 内描边，松手即移动到该分类 */
+.side-wrap.drop-target {
+  background: var(--accent-weak);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
 .side-item {
   width: 100%; min-height: 54px;   /* 触达尺寸 ≥40px（无障碍） */
   position: relative;

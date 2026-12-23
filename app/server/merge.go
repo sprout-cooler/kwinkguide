@@ -75,8 +75,8 @@ func handleMergeItem(store *Store) gin.HandlerFunc {
 			return
 		}
 		newRev, err := store.upsertItem(tx, owner, id, it.Type, merged["title"], merged["url"],
-			merged["lan_url"], merged["wan_url"], merged["icon"], merged["group_id"], pos,
-			merged["container_id"], payloadOrEmpty(it.Payload), "merge", it.Rev+1, now)
+			merged["lan_url"], merged["wan_url"], merged["icon"], merged["group_id"],
+			tagsJSON(it.Tags), pos, merged["container_id"], payloadOrEmpty(it.Payload), "merge", it.Rev+1, now)
 		if err != nil {
 			_ = tx.Rollback()
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})

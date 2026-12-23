@@ -4,6 +4,7 @@
 import { ref, computed, nextTick } from 'vue'
 import { pushUpsert } from '../api.js'
 import { uuidV7 } from '../uuid.js'
+import { normalizeTags, tagsOf } from '../../../shared/tags.js'
 
 const props = defineProps({
   item: { type: Object, default: null }, // null = 新增
@@ -26,6 +27,8 @@ const lanUrl = ref(props.item?.lan_url || '')
 const wanUrl = ref(props.item?.wan_url || '')
 const icon = ref(props.item?.icon || '')
 const groupId = ref(props.item?.group_id || props.defaultGroup || '')
+// 标签：输入框用逗号/空白分隔，保存前按两端共用规则规整（去重、去 #、限 8 个）
+const tagsText = ref(tagsOf(props.item).join(', '))
 const saving = ref(false)
 const err = ref('')
 
@@ -71,6 +74,7 @@ async function save() {
     const u = normUrl(url.value || lanUrl.value || wanUrl.value)
     const lan = normUrl(lanUrl.value || u)
     const wan = normUrl(wanUrl.value || u)
+    const tags = normalizeTags(tagsText.value)
     if (isEdit.value) {
       const it = props.item
       await pushUpsert({
@@ -82,6 +86,7 @@ async function save() {
         WanURL: wan,
         Icon: icon.value.trim(),
         GroupID: groupId.value,
+        Tags: tags,
         Pos: it.pos || 0,
         ContainerID: it.container_id || '',
         Payload: '{}',
@@ -98,6 +103,7 @@ async function save() {
         WanURL: wan,
         Icon: icon.value.trim(),
         GroupID: groupId.value,
+        Tags: tags,
         Pos: pos,
         ContainerID: '',
         Payload: '{}',
@@ -134,6 +140,11 @@ async function save() {
           <option value="">默认</option>
           <option v-for="g in props.groups" :key="g.id" :value="g.id">{{ g.icon }} {{ g.name }}</option>
         </select>
+      </label>
+      <label class="field">
+        <span class="field-label">标签 <span class="opt">可选</span></span>
+        <input v-model="tagsText" type="text" placeholder="多个标签用逗号分隔，例如：工作,常用" @keydown.enter="save" />
+        <span class="field-hint">用于在当前分类内进一步筛选（最多 8 个，重复会自动忽略）</span>
       </label>
       <div class="two-col">
         <label class="field">
@@ -236,6 +247,10 @@ async function save() {
   cursor: pointer;
 }
 .field input::placeholder { color: var(--text-dim); opacity: .72; }
+.field-hint {
+  display: block; margin-top: 6px;
+  font-size: var(--fs-caption); color: var(--text-dim); opacity: .85;
+}
 .field input:hover, .field-select:hover { border-color: var(--border-strong); }
 .field input:focus, .field-select:focus {
   border-color: var(--accent); background-color: var(--card-solid);

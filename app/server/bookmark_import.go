@@ -244,7 +244,7 @@ func (s *Store) ImportBookmarks(owner string, data []byte, filename string, dryR
 		if len(b.Path) > 0 {
 			gid = groupIDs[b.Path[len(b.Path)-1]] // 取最深层文件夹
 		}
-		if _, err := s.upsertItem(tx, owner, uuidV7(), "link", b.Title, b.URL, "", "", b.Icon, gid, pos, "", "{}", "import:"+filename, 1, now); err != nil {
+		if _, err := s.upsertItem(tx, owner, uuidV7(), "link", b.Title, b.URL, "", "", b.Icon, gid, "[]", pos, "", "{}", "import:"+filename, 1, now); err != nil {
 			_ = tx.Rollback()
 			return st, err
 		}

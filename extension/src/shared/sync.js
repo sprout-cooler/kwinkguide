@@ -597,7 +597,8 @@ export async function pullNow() {
         await db.putItem({
           id: it.ID, type: it.Type || 'link', title: it.Title || '', url: it.URL || '',
           lan_url: it.LanURL || '', wan_url: it.WanURL || '', icon: it.Icon || '',
-          group_id: it.GroupID || '', pos: it.Pos || 0, container_id: it.ContainerID || '',
+          group_id: it.GroupID || '', tags: Array.isArray(it.Tags) ? it.Tags : [],
+          pos: it.Pos || 0, container_id: it.ContainerID || '',
           rev: it.Rev || c.rev || 0, updated_at: it.UpdatedAt || c.updated_at || '',
           deleted: it.Deleted ? 1 : 0, dirty: 0,
         })
@@ -642,7 +643,8 @@ export async function pushDirty() {
       item: {
         ID: it.id, Type: it.type || 'link', Title: it.title || '', URL: it.url || '',
         LanURL: it.lan_url || '', WanURL: it.wan_url || '', Icon: it.icon || '',
-        GroupID: it.group_id || '', Pos: it.pos || 0, ContainerID: it.container_id || '',
+        GroupID: it.group_id || '', Tags: Array.isArray(it.tags) ? it.tags : [],
+        Pos: it.pos || 0, ContainerID: it.container_id || '',
         Payload: '{}',
       },
     }
@@ -953,6 +955,8 @@ export async function localUpsert(fields) {
     wan_url: fields.wan_url ?? prev?.wan_url ?? '',
     icon: fields.icon ?? prev?.icon ?? '',
     group_id: fields.group_id ?? prev?.group_id ?? '',
+    // 标签：未传时沿用旧值（分类迁移等局部更新不能把标签丢掉）；旧数据没有该字段按空数组
+    tags: Array.isArray(fields.tags) ? fields.tags : (Array.isArray(prev?.tags) ? prev.tags : []),
     pos: fields.pos != null ? fields.pos : (prev?.pos ?? 0),
     container_id: fields.container_id ?? prev?.container_id ?? '',
     rev: prev ? prev.rev || 0 : 0,

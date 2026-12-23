@@ -35,24 +35,25 @@ const ownerLocal = "local"
 // 两端客户端（插件 shared/sync.js、Web src/sync.js）都按这套名字读；
 // 而全量接口 /api/items 走 MarshalItem 的小写蛇形。两套形状各司其职，改一处必须改两处。
 type itemRow struct {
-	ID           string `json:"ID"`
-	OwnerUID     string `json:"OwnerUID"`
-	Type         string `json:"Type"`
-	Title        string `json:"Title"`
-	URL          string `json:"URL"`
-	LanURL       string `json:"LanURL"`
-	WanURL       string `json:"WanURL"`
-	Icon         string `json:"Icon"`
-	GroupID      string `json:"GroupID"`
-	Pos          int    `json:"Pos"`
-	ContainerID  string `json:"ContainerID"`
-	Payload      string `json:"Payload"`
-	Deleted      int    `json:"Deleted"`
-	Rev          int    `json:"Rev"`
-	UpdatedAt    string `json:"UpdatedAt"`
-	FieldUpdated string `json:"FieldUpdated"`
-	Origin       string `json:"Origin"`
-	ContentHash  string `json:"ContentHash"`
+	ID           string   `json:"ID"`
+	OwnerUID     string   `json:"OwnerUID"`
+	Type         string   `json:"Type"`
+	Title        string   `json:"Title"`
+	URL          string   `json:"URL"`
+	LanURL       string   `json:"LanURL"`
+	WanURL       string   `json:"WanURL"`
+	Icon         string   `json:"Icon"`
+	GroupID      string   `json:"GroupID"`
+	Tags         []string `json:"Tags"`
+	Pos          int      `json:"Pos"`
+	ContainerID  string   `json:"ContainerID"`
+	Payload      string   `json:"Payload"`
+	Deleted      int      `json:"Deleted"`
+	Rev          int      `json:"Rev"`
+	UpdatedAt    string   `json:"UpdatedAt"`
+	FieldUpdated string   `json:"FieldUpdated"`
+	Origin       string   `json:"Origin"`
+	ContentHash  string   `json:"ContentHash"`
 }
 
 // change 是增量同步的最小单元（op_log 一行 + 必要时携带完整 item）。
@@ -86,6 +87,7 @@ CREATE TABLE IF NOT EXISTS items (
   wan_url         TEXT NOT NULL DEFAULT '',
   icon            TEXT NOT NULL DEFAULT '',
   group_id        TEXT NOT NULL DEFAULT '',
+  tags            TEXT NOT NULL DEFAULT '[]',
   pos             INTEGER NOT NULL DEFAULT 0,
   container_id    TEXT NOT NULL DEFAULT '',
   payload         TEXT NOT NULL DEFAULT '{}',
@@ -152,18 +154,52 @@ func openDB(path string) (*sql.DB, error) {
 		db.Close()
 		return nil, err
 	}
+	// 旧库补列（条目 tags，0.5.64 新增）：SQLite 的 ALTER TABLE 没有 IF NOT EXISTS，
+	// 先用 PRAGMA 判断列是否存在，避免把"列已存在"当错误忽略掉真正的失败。
+	if err := ensureColumn(db, "items", "tags", "tags TEXT NOT NULL DEFAULT '[]'"); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return db, nil
+}
+
+// ensureColumn 若表缺少某列则补上（用于跨版本升级的轻量迁移）。
+func ensureColumn(db *sql.DB, table, column, ddl string) error {
+	rows, err := db.Query("PRAGMA table_info(" + table + ")")
+	if err != nil {
+		return err
+	}
+	found := false
+	for rows.Next() {
+		var cid, notNull, pk int
+		var name, typ string
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		if name == column {
+			found = true
+		}
+	}
+	rows.Close()
+	if found {
+		return nil
+	}
+	_, err = db.Exec("ALTER TABLE " + table + " ADD COLUMN " + ddl)
+	return err
 }
 
 // scanItem 从行扫描出 itemRow。
 func scanItem(rows *sql.Rows) (*itemRow, error) {
 	it := &itemRow{}
-	var payload, fieldUpdated sql.NullString
+	var payload, fieldUpdated, tagsRaw sql.NullString
 	err := rows.Scan(
 		&it.ID, &it.OwnerUID, &it.Type, &it.Title, &it.URL, &it.LanURL, &it.WanURL,
-		&it.Icon, &it.GroupID, &it.Pos, &it.ContainerID, &payload, &it.Deleted,
+		&it.Icon, &it.GroupID, &tagsRaw, &it.Pos, &it.ContainerID, &payload, &it.Deleted,
 		&it.Rev, &it.UpdatedAt, &fieldUpdated, &it.Origin, &it.ContentHash,
 	)
+	it.Tags = parseTags(tagsRaw.String)
 	if payload.Valid {
 		it.Payload = payload.String
 	} else {
@@ -179,10 +215,11 @@ func scanItem(rows *sql.Rows) (*itemRow, error) {
 
 // upsertItem 写入/更新一条条目，并追加 op_log（事务内完成，rev 单调递增）。
 // 返回最终 rev。LWW 判定在调用方（pushChanges）完成，这里只负责落库。
-func (s *Store) upsertItem(tx *sql.Tx, owner, id, typ, title, url, lanURL, wanURL, icon, groupID string, pos int, containerID, payload, origin string, rev int, updatedAt string) (int, error) {
+func (s *Store) upsertItem(tx *sql.Tx, owner, id, typ, title, url, lanURL, wanURL, icon, groupID, tags string, pos int, containerID, payload, origin string, rev int, updatedAt string) (int, error) {
 	if updatedAt == "" {
 		updatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	}
+	tags = tagsJSON(parseTags(tags))
 	// 取当前 rev 作为基线，新 rev = max(当前, 传入)+1
 	var curRev int
 	_ = tx.QueryRow("SELECT rev FROM items WHERE id=?", id).Scan(&curRev)
@@ -191,17 +228,17 @@ func (s *Store) upsertItem(tx *sql.Tx, owner, id, typ, title, url, lanURL, wanUR
 		newRev = curRev + 1
 	}
 	_, err := tx.Exec(`
-		INSERT INTO items (id, owner_uid, type, title, url, lan_url, wan_url, icon, group_id, pos, container_id, payload, deleted, rev, updated_at, origin, content_hash)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?)
+		INSERT INTO items (id, owner_uid, type, title, url, lan_url, wan_url, icon, group_id, tags, pos, container_id, payload, deleted, rev, updated_at, origin, content_hash)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET
 			owner_uid=excluded.owner_uid, type=excluded.type, title=excluded.title,
 			url=excluded.url, lan_url=excluded.lan_url, wan_url=excluded.wan_url,
-			icon=excluded.icon, group_id=excluded.group_id, pos=excluded.pos,
+			icon=excluded.icon, group_id=excluded.group_id, tags=excluded.tags, pos=excluded.pos,
 			container_id=excluded.container_id, payload=excluded.payload,
 			deleted=0, rev=excluded.rev, updated_at=excluded.updated_at, origin=excluded.origin,
 			content_hash=excluded.content_hash
-	`, id, owner, typ, title, url, lanURL, wanURL, icon, groupID, pos, containerID, payload, newRev, updatedAt, origin,
-		itemContentHash(typ, title, url, lanURL, wanURL, icon, groupID, pos, containerID))
+	`, id, owner, typ, title, url, lanURL, wanURL, icon, groupID, tags, pos, containerID, payload, newRev, updatedAt, origin,
+		itemContentHash(typ, title, url, lanURL, wanURL, icon, groupID, tags, pos, containerID))
 	if err != nil {
 		return 0, err
 	}
@@ -363,7 +400,7 @@ func (s *Store) PruneChanges(owner string, retainDays int) (int64, error) {
 
 func (s *Store) getItem(owner, id string) (*itemRow, error) {
 	rows, err := s.db.Query(`
-		SELECT id, owner_uid, type, title, url, lan_url, wan_url, icon, group_id, pos,
+		SELECT id, owner_uid, type, title, url, lan_url, wan_url, icon, group_id, tags, pos,
 		       container_id, payload, deleted, rev, updated_at, field_updated_at, origin, content_hash
 		FROM items WHERE id=? AND owner_uid=?`, id, owner)
 	if err != nil {
@@ -394,8 +431,8 @@ func (s *Store) currentRev(tx *sql.Tx, owner, id string) int {
 
 // itemContentHash 条目内容哈希（幂等判定用：同 rev 且内容一致 = 真正的网络重试）。
 // 只覆盖用户可见字段；删除态不参与（删除是单独一类操作）。
-func itemContentHash(typ, title, url, lanURL, wanURL, icon, groupID string, pos int, containerID string) string {
-	raw := strings.Join([]string{typ, title, url, lanURL, wanURL, icon, groupID, strconv.Itoa(pos), containerID}, "\x00")
+func itemContentHash(typ, title, url, lanURL, wanURL, icon, groupID, tags string, pos int, containerID string) string {
+	raw := strings.Join([]string{typ, title, url, lanURL, wanURL, icon, groupID, tags, strconv.Itoa(pos), containerID}, "\x00")
 	return sha256Hex(raw)
 }
 
@@ -408,6 +445,24 @@ func (s *Store) itemState(tx *sql.Tx, owner, id string) (rev int, deleted int, h
 		return 0, 0, "", false
 	}
 	return rev, deleted, hash, true
+}
+
+// itemTagsOf 读取条目已有标签（旧客户端推送缺省 Tags 时用于保留）。
+func (s *Store) itemTagsOf(tx *sql.Tx, owner, id string) []string {
+	var raw string
+	if err := tx.QueryRow("SELECT tags FROM items WHERE id=? AND owner_uid=?", id, owner).Scan(&raw); err != nil {
+		return nil
+	}
+	return parseTags(raw)
+}
+
+// resolveTags 兼容旧客户端：Tags 缺省（nil）时沿用服务端已有标签；
+// 显式传 [] 才表示清空。nil 与空数组必须区分，不能合并处理。
+func (s *Store) resolveTags(tx *sql.Tx, owner, id string, in []string) []string {
+	if in != nil {
+		return in
+	}
+	return s.itemTagsOf(tx, owner, id)
 }
 
 // PushChanges 应用客户端提交的增量（核心同步写入路径）。
@@ -443,7 +498,8 @@ func (s *Store) PushChanges(owner string, incoming []change) ([]PushResult, erro
 					// 同 rev 且内容一致 → 真正的网络重试；
 					// 同 rev 但内容不同 → 两端撞版本，必须判 conflict（不能静默丢写）
 					retryLike = itemContentHash(in.Type, in.Title, in.URL, in.LanURL, in.WanURL,
-						in.Icon, in.GroupID, in.Pos, in.ContainerID) == curHash
+						in.Icon, in.GroupID,
+						tagsJSON(s.resolveTags(tx, owner, c.ID, in.Tags)), in.Pos, in.ContainerID) == curHash
 				}
 			}
 			if retryLike {
@@ -478,7 +534,8 @@ func (s *Store) PushChanges(owner string, incoming []change) ([]PushResult, erro
 				it.Payload = "{}"
 			}
 			newRev, uerr := s.upsertItem(tx, owner, it.ID, it.Type, it.Title, it.URL, it.LanURL, it.WanURL,
-				it.Icon, it.GroupID, it.Pos, it.ContainerID, it.Payload, c.Origin, c.Rev, c.UpdatedAt)
+				it.Icon, it.GroupID, tagsJSON(s.resolveTags(tx, owner, it.ID, it.Tags)),
+				it.Pos, it.ContainerID, it.Payload, c.Origin, c.Rev, c.UpdatedAt)
 			if uerr != nil {
 				tx.Rollback()
 				return nil, uerr
@@ -656,7 +713,7 @@ func (s *Store) AdoptContainer(owner, containerID, name, url, icon string) (stri
 		tx.Commit()
 		return existing, nil
 	}
-	if _, err := s.upsertItem(tx, owner, id, "container", name, url, url, "", icon, "", 0, containerID, "{}", "server", 1, ""); err != nil {
+	if _, err := s.upsertItem(tx, owner, id, "container", name, url, url, "", icon, "", "[]", 0, containerID, "{}", "server", 1, ""); err != nil {
 		tx.Rollback()
 		return "", err
 	}
@@ -669,7 +726,7 @@ func (s *Store) AdoptContainer(owner, containerID, name, url, icon string) (stri
 // ListItems 列出某用户全部未删除条目（Web UI / 插件全量兜底用）。
 func (s *Store) ListItems(owner string) ([]*itemRow, error) {
 	rows, err := s.db.Query(`
-		SELECT id, owner_uid, type, title, url, lan_url, wan_url, icon, group_id, pos,
+		SELECT id, owner_uid, type, title, url, lan_url, wan_url, icon, group_id, tags, pos,
 		       container_id, payload, deleted, rev, updated_at, field_updated_at, origin, content_hash
 		FROM items WHERE owner_uid=? AND deleted=0 ORDER BY pos ASC`, owner)
 	if err != nil {
@@ -700,6 +757,10 @@ func MarshalItem(it *itemRow) map[string]interface{} {
 	if payload == nil {
 		payload = map[string]interface{}{}
 	}
+	tags := it.Tags
+	if tags == nil {
+		tags = []string{} // 旧条目没有标签时下发 []，客户端无需判空
+	}
 	return map[string]interface{}{
 		"id":           it.ID,
 		"type":         it.Type,
@@ -709,6 +770,7 @@ func MarshalItem(it *itemRow) map[string]interface{} {
 		"wan_url":      it.WanURL,
 		"icon":         it.Icon,
 		"group_id":     it.GroupID,
+		"tags":         tags,
 		"pos":          it.Pos,
 		"container_id": it.ContainerID,
 		"payload":      payload,

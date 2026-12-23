@@ -42,7 +42,8 @@ export function buildSnapshot(rows, at) {
     rows: kept.map((r) => ({
       id: r.id, type: r.type || 'link', title: r.title || '', url: r.url || '',
       lan_url: r.lan_url || '', wan_url: r.wan_url || '', icon: r.icon || '',
-      group_id: r.group_id || '', pos: r.pos || 0, container_id: r.container_id || '',
+      group_id: r.group_id || '', tags: Array.isArray(r.tags) ? r.tags : [],
+      pos: r.pos || 0, container_id: r.container_id || '',
       rev: r.rev || 0, updated_at: r.updated_at || '', deleted: 0, dirty: r.dirty ? 1 : 0,
     })),
   }

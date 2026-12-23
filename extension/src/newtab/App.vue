@@ -27,6 +27,8 @@ import {
 } from '../../../shared/dock.js'
 // 内外网判断与「打开哪个地址」与 NAS 端共用同一份（shared/net-env.js）
 import { resolveNavUrl, NET_TIP_NO_URL } from '../../../shared/net-env.js'
+// 标签规整/读取与 NAS 端共用同一份（shared/tags.js），两端输入与展示规则不允许分叉
+import { normalizeTags, tagsOf } from '../../../shared/tags.js'
 // 版本比较与插件包版本提取：与右键菜单「检查更新」共用同一份（shared/update-check.js）
 import { compareVer, pluginVersionOfAsset } from '../shared/update-check.js'
 
@@ -322,6 +324,22 @@ const visibleItems = computed(() => {
   return items.value.filter((i) => i.group_id === activeGroup.value)
 })
 
+// 标签筛选：与 NAS 端同一套规则（只列当前分类内实际出现的标签，分类内进一步细化）
+const activeTag = ref('')
+const tagOptions = computed(() => {
+  const set = new Set()
+  for (const it of visibleItems.value) for (const t of tagsOf(it)) set.add(t)
+  return [...set]
+})
+const shownItems = computed(() => {
+  if (!activeTag.value) return visibleItems.value
+  return visibleItems.value.filter((it) => tagsOf(it).includes(activeTag.value))
+})
+function pickGroup(id) {
+  activeGroup.value = id
+  activeTag.value = ''
+}
+
 // 当前分类名（模板顶栏在用；此前只写了模板、脚本没定义，导致品牌名一直是空的）
 const activeGroupName = computed(() => {
   if (activeGroup.value === '__all__') return '全部'
@@ -549,7 +567,7 @@ async function onGroupPick(ev) {
 }
 function openNew() {
   editing.value = {
-    _title: '', _url: '', _lan: '', _wan: '', _icon: '',
+    _title: '', _url: '', _lan: '', _wan: '', _icon: '', _tags: '',
     _group: activeGroup.value === '__all__' ? '' : activeGroup.value,
   }
 }
@@ -588,6 +606,7 @@ function applyAddQuery() {
     _lan: '',
     _wan: '',
     _icon: (q.get('icon') || '').slice(0, 500),
+    _tags: '',
     _group: '',
   }
   try { history.replaceState(null, '', location.pathname) } catch { /* ignore */ }
@@ -600,6 +619,7 @@ function openEdit(it) {
     _lan: it.lan_url || '',
     _wan: it.wan_url || '',
     _icon: it.icon || '',
+    _tags: tagsOf(it).join(', '),
     _group: it.group_id || '',
   }
 }
@@ -608,6 +628,32 @@ async function removeItem(it) {
   await localDelete(it.id)
   await loadItems()
   showToast('已删除（将同步到 NAS）')
+}
+
+// ---- 移动到分类（条目操作 + 拖拽到侧栏分类，与 NAS 端同一条本地写入/同步路径）----
+const moving = ref(null)
+function groupNameOf(gid) {
+  if (!gid) return '默认'
+  const g = groups.value.find((x) => x.id === gid)
+  return g ? g.name : '默认'
+}
+async function doMove(it, gid) {
+  const target = gid || ''
+  if ((it.group_id || '') === target) { moving.value = null; return }
+  await localUpsert({ id: it.id, group_id: target, tags: tagsOf(it) })
+  moving.value = null
+  await loadItems()
+  showToast(`已移动到「${groupNameOf(target)}」（将同步到 NAS）`)
+}
+function onTileDrag(e, it) {
+  try {
+    e.dataTransfer.setData('text/plain', it.id)
+    e.dataTransfer.effectAllowed = 'move'
+  } catch { /* 没有 dataTransfer 的环境直接忽略 */ }
+}
+function moveByDrag({ id, groupId }) {
+  const it = items.value.find((x) => x.id === id)
+  if (it) doMove(it, groupId)
 }
 async function save() {
   const e = editing.value
@@ -624,6 +670,7 @@ async function save() {
   await localUpsert({
     id: e.id, title: t, url, lan_url: lan, wan_url: wan,
     icon: (e._icon || '').trim(), pos,
+    tags: normalizeTags(e._tags || ''),
     group_id: e._group,
   })
   editing.value = null
@@ -922,7 +969,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="page" :class="pageClass" :style="pageStyle">
-    <Sidebar :groups="groups" :active="activeGroup" @select="activeGroup = $event" @change="onGroupsChange" />
+    <Sidebar :groups="groups" :active="activeGroup" @select="pickGroup" @change="onGroupsChange" @move="moveByDrag" />
 
     <div class="main-area" ref="mainArea">
       <header class="topbar">
@@ -1228,11 +1275,25 @@ onBeforeUnmount(() => {
           <div class="panel-head">
             <div class="panel-title">
               <span class="panel-kicker">NAV MATRIX</span>
-              <h2>{{ activeGroupName }}<span class="panel-count">{{ visibleItems.length }}</span></h2>
+              <h2>{{ activeGroupName }}<span class="panel-count">{{ shownItems.length }}</span></h2>
             </div>
             <button type="button" class="panel-add" @click="openNew">
               <span aria-hidden="true">＋</span> 新建导航
             </button>
+          </div>
+
+          <!-- 标签筛选：只列当前分类内实际出现的标签（分类内进一步细化，与 NAS 端同一套规则） -->
+          <div v-if="tagOptions.length" class="tag-bar" aria-label="按标签筛选">
+            <button type="button" class="tag-chip" :class="{ active: !activeTag }" @click="activeTag = ''">全部</button>
+            <button
+              v-for="t in tagOptions"
+              :key="t"
+              type="button"
+              class="tag-chip"
+              :class="{ active: activeTag === t }"
+              :aria-pressed="activeTag === t"
+              @click="activeTag = activeTag === t ? '' : t"
+            >#{{ t }}</button>
           </div>
 
         <!-- 🔴 空态必须自带「添加导航」入口（2026-10-23 修复，与 Web 端同一问题）
@@ -1246,26 +1307,46 @@ onBeforeUnmount(() => {
           <p class="dim">点下面的按钮新建，或用左侧菜单切换分类</p>
           <button class="kg-empty-add" type="button" @click="openNew">＋ 添加导航</button>
         </div>
-        <div v-else-if="visibleItems.length || items.length" class="grid">
+        <div v-else-if="visibleItems.length === 0" class="grid">
           <div class="tile tile-add" role="button" tabindex="0" aria-label="添加导航"
                @click="openNew" @keydown.enter.prevent="openNew" @keydown.space.prevent="openNew">
             <div class="tile-icon"><span class="plus">＋</span></div>
             <div class="tile-title dim">添加导航</div>
             <div class="tile-host">NEW · 新建条目</div>
           </div>
-          <div v-for="(it, idx) in visibleItems" :key="it.id" class="tile" role="button" tabindex="0"
-               :style="{ '--i': idx }"
+        </div>
+        <div v-else-if="shownItems.length === 0" class="empty">
+          <div class="empty-icon">#</div>
+          <p>当前标签下没有条目</p>
+          <p class="dim">标签「{{ activeTag }}」只筛这个分类里的条目</p>
+          <button class="kg-empty-add" type="button" @click="activeTag = ''">查看全部</button>
+        </div>
+        <div v-else class="grid">
+          <div class="tile tile-add" role="button" tabindex="0" aria-label="添加导航"
+               @click="openNew" @keydown.enter.prevent="openNew" @keydown.space.prevent="openNew">
+            <div class="tile-icon"><span class="plus">＋</span></div>
+            <div class="tile-title dim">添加导航</div>
+            <div class="tile-host">NEW · 新建条目</div>
+          </div>
+          <div v-for="(it, idx) in shownItems" :key="it.id" class="tile" role="button" tabindex="0"
+               :style="{ '--i': idx }" draggable="true"
                :aria-label="`打开 ${it.title || '未命名'}`" :title="it.url"
-               @click="openItem(it)" @keydown.enter.prevent="openItem(it)" @keydown.space.prevent="openItem(it)">
+               @click="openItem(it)" @keydown.enter.prevent="openItem(it)" @keydown.space.prevent="openItem(it)"
+               @dragstart="onTileDrag($event, it)">
             <div class="tile-icon">
               <img v-if="iconSrc(it) && !brokenIcons.has(it.id)" :src="iconSrc(it)" alt="" @error="brokenIcons.add(it.id)" />
               <span v-else class="tile-letter" :style="{ background: `hsl(${hue(it.title || it.id)} 68% 55%)` }">{{ initial(it.title) }}</span>
             </div>
             <div class="tile-title">{{ it.title || '未命名' }}</div>
             <div class="tile-host">{{ hostOf(it) || '未设置地址' }}</div>
+            <div v-if="tagsOf(it).length" class="tile-tags">
+              <span v-for="t in tagsOf(it).slice(0, 2)" :key="t" class="tile-tag">#{{ t }}</span>
+              <span v-if="tagsOf(it).length > 2" class="tile-tag">+{{ tagsOf(it).length - 2 }}</span>
+            </div>
             <span v-if="it.type === 'container'" class="badge">容器</span>
             <div class="tile-ops">
               <button class="op" title="编辑" @click.stop="openEdit(it)">✎</button>
+              <button class="op" title="移动到分类" @click.stop="moving = it">⇄</button>
               <button class="op op-danger" title="删除" @click.stop="removeItem(it)">✕</button>
             </div>
           </div>
@@ -1523,6 +1604,11 @@ onBeforeUnmount(() => {
               <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.icon }} {{ g.name }}</option>
             </select>
           </label>
+          <label class="field">
+            <span class="field-label">标签 <span class="opt">可选</span></span>
+            <input v-model="editing._tags" type="text" placeholder="多个标签用逗号分隔，例如：工作,常用" @keydown.enter="save" />
+            <span class="field-hint">用于在当前分类内进一步筛选（最多 8 个，重复会自动忽略）</span>
+          </label>
           <div class="two-col">
             <label class="field">
               <span class="field-label">内网地址</span>
@@ -1542,6 +1628,29 @@ onBeforeUnmount(() => {
             <button type="button" class="btn" @click="closeEditor()">取消</button>
             <button type="button" class="btn primary" @click="save">保存</button>
           </div>
+        </div>
+      </div>
+    </transition>
+
+    <!-- 移动到分类：点条目「⇄」打开；也可以直接把磁贴拖到左侧分类上（与 NAS 端同一套交互） -->
+    <transition name="dialog">
+      <div v-if="moving" class="modal-mask" @click.self="moving = null">
+        <div class="modal kg-controls move-modal" role="dialog" aria-modal="true" aria-label="移动到分类">
+          <header class="modal-head">
+            <h3>移动到分类</h3>
+            <button type="button" class="modal-close" aria-label="关闭" @click="moving = null">✕</button>
+          </header>
+          <p class="move-sub">「{{ moving.title || '未命名' }}」当前在「{{ groupNameOf(moving.group_id) }}」</p>
+          <div class="move-list">
+            <button type="button" class="move-item" :class="{ active: !moving.group_id }"
+                    :disabled="!moving.group_id" @click="doMove(moving, '')">🏠 默认</button>
+            <button v-for="g in groups" :key="g.id" type="button" class="move-item"
+                    :class="{ active: moving.group_id === g.id }"
+                    :disabled="moving.group_id === g.id" @click="doMove(moving, g.id)">
+              {{ g.icon || '📁' }} {{ g.name }}
+            </button>
+          </div>
+          <p class="move-tip">提示：也可以直接把磁贴拖到左侧的分类上</p>
         </div>
       </div>
     </transition>
@@ -2030,6 +2139,56 @@ input, select, textarea { font: inherit; color: var(--text); }
 .op:hover { color: var(--accent); border-color: var(--accent); transform: translateY(-1px); }
 .op-danger:hover { color: var(--danger); border-color: var(--danger); }
 
+/* 标签筛选条：只列当前分类内出现的标签（与 NAS 端同一套观感与文案） */
+.tag-bar {
+  display: flex; flex-wrap: wrap; gap: 6px;
+  margin: 0 0 var(--sp-3);
+  padding: 0 2px;
+}
+.tag-chip {
+  min-height: 26px; padding: 0 10px;
+  font-size: var(--fs-caption); line-height: 1;
+  color: var(--text-dim);
+  background: var(--tile-icon-bg);
+  border: 1px solid var(--kg-hairline);
+  border-radius: 999px;
+  transition: color .15s, border-color .15s, background .15s;
+}
+.tag-chip:hover { color: var(--accent); border-color: var(--kg-accent-line); }
+.tag-chip.active {
+  color: var(--accent); background: var(--accent-weak);
+  border-color: var(--kg-accent-line); font-weight: 600;
+}
+/* 磁贴上的标签徽标：最多两条，其余折叠成 +N */
+.tile-tags {
+  display: flex; gap: 4px; justify-content: center; flex-wrap: wrap;
+  margin-top: 3px; max-width: 100%;
+}
+.tile-tag {
+  padding: 0 5px;
+  font-size: 9px; line-height: 15px;
+  color: var(--text-dim); background: var(--tile-icon-bg);
+  border: 1px solid var(--kg-hairline-soft, var(--divider));
+  border-radius: 5px;
+  max-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* 移动到分类浮层（复用 .modal 规格，只补列表） */
+.move-modal { width: min(420px, 100%); }
+.move-sub { margin: 0 0 var(--sp-3); font-size: var(--fs-label); color: var(--text-dim); }
+.move-list { display: flex; flex-direction: column; gap: 6px; }
+.move-item {
+  min-height: 38px; padding: 0 12px;
+  text-align: left;
+  color: var(--text); background: var(--card-solid);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  transition: color .15s, border-color .15s, background .15s;
+}
+.move-item:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); background: var(--accent-weak); }
+.move-item.active { color: var(--accent); border-color: var(--kg-accent-line); background: var(--accent-weak); }
+.move-item:disabled { opacity: .55; cursor: default; }
+.move-tip { margin: var(--sp-3) 0 0; font-size: var(--fs-caption); color: var(--text-dim); opacity: .85; }
+
 .tile-add { border-style: dashed; border-color: var(--kg-hairline); background: transparent; }
 .tile-add:hover { border-color: var(--kg-accent-line); background: var(--accent-weak); }
 .tile-add .tile-icon { background: var(--accent-weak); border-style: dashed; border-color: var(--kg-accent-line); }
@@ -2133,6 +2292,10 @@ input, select, textarea { font: inherit; color: var(--text); }
   transition: border-color .15s, box-shadow .15s, background .15s;
 }
 .field input::placeholder { color: var(--text-dim); opacity: .72; }
+.field-hint {
+  display: block; margin-top: 6px;
+  font-size: var(--fs-caption); color: var(--text-dim); opacity: .85;
+}
 .field input:hover { border-color: var(--border-strong); }
 .field input:focus {
   border-color: var(--accent); background: var(--card-solid);

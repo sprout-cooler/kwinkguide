@@ -379,4 +379,52 @@ const noAuthDev = await jreq('/api/devices')
 assert.equal(noAuthDev.status, 401, '设备清单必须要求鉴权（此前挂在裸路由上等于公开）')
 ok('⑮ 设备清单：列出已授权设备、标记本机、需鉴权')
 
+// ---- ⑯ 标签：随条目同步；旧客户端缺省 Tags 不抹掉已有标签 ----
+// 数据契约：change.item 里是 Go 字段名 Tags（数组），/api/items 全量里是小写 tags。
+// 兼容：Tags 缺省（旧端）= 保留；显式 []（新端清空）= 清空。
+const TAG_ID = 'smoke-tags-' + Date.now().toString(36)
+const tagItem = (extra = {}) => ({
+  ID: TAG_ID, Type: 'link', Title: '标签条目', URL: 'http://example.com',
+  LanURL: '', WanURL: '', Icon: '', GroupID: '', Tags: ['工作', '#常用'],
+  Pos: 1, ContainerID: '', Payload: '{}', ...extra,
+})
+let tr = await jreq('/api/changes', {
+  method: 'POST', headers: H,
+  body: JSON.stringify({ changes: [{ id: TAG_ID, op: 'upsert', rev: 1, updated_at: new Date().toISOString(), origin: 'smoke', item: tagItem() }] }),
+})
+assert.equal(tr.data.results[0].status, 'applied')
+let all = await jreq('/api/items', { headers: H })
+let tagsRow = (all.data.items || []).find((x) => x.id === TAG_ID)
+assert.ok(tagsRow, '带标签的条目必须出现在全量列表')
+assert.deepEqual(tagsRow.tags, ['工作', '常用'], '全量接口应下发规整后的标签数组（去 #）')
+
+// 增量：change.item 必须带 Tags
+const ch = await jreq('/api/changes?cursor=0&limit=200', { headers: H })
+const tagChange = (ch.data.changes || []).find((c) => c.id === TAG_ID && c.op === 'upsert')
+assert.ok(tagChange && Array.isArray(tagChange.item?.Tags), '增量 upsert 必须携带 Tags 数组')
+assert.deepEqual(tagChange.item.Tags, ['工作', '常用'])
+
+// 旧客户端：Tags 字段缺省 → 保留已有标签
+const legacy = tagItem({ Title: '标签条目-旧端改标题' })
+delete legacy.Tags
+tr = await jreq('/api/changes', {
+  method: 'POST', headers: H,
+  body: JSON.stringify({ changes: [{ id: TAG_ID, op: 'upsert', rev: 2, updated_at: new Date().toISOString(), origin: 'smoke', item: legacy }] }),
+})
+assert.equal(tr.data.results[0].status, 'applied')
+all = await jreq('/api/items', { headers: H })
+tagsRow = (all.data.items || []).find((x) => x.id === TAG_ID)
+assert.deepEqual(tagsRow.tags, ['工作', '常用'], '旧客户端缺省 Tags 时不得抹掉已有标签')
+
+// 新客户端：显式 [] → 清空
+tr = await jreq('/api/changes', {
+  method: 'POST', headers: H,
+  body: JSON.stringify({ changes: [{ id: TAG_ID, op: 'upsert', rev: 3, updated_at: new Date().toISOString(), origin: 'smoke', item: tagItem({ Tags: [] }) }] }),
+})
+assert.equal(tr.data.results[0].status, 'applied')
+all = await jreq('/api/items', { headers: H })
+tagsRow = (all.data.items || []).find((x) => x.id === TAG_ID)
+assert.deepEqual(tagsRow.tags, [], '显式空数组必须清空标签')
+ok('⑯ 标签同步：全量/增量均携带；旧端缺省保留、新端 [] 清空')
+
 console.log(`\n同步协议冒烟测试：${passed} 项全部通过`)

@@ -31,6 +31,8 @@ import {
 } from '../../shared/dock.js'
 // 内外网判断与「打开哪个地址」与插件端共用同一份（shared/net-env.js），不允许各写一份
 import { resolveNavUrl, NET_TIP_NO_URL } from '../../shared/net-env.js'
+// 标签规整/读取与插件端共用同一份（shared/tags.js）
+import { tagsOf } from '../../shared/tags.js'
 
 // ---- 状态 ----
 const items = ref([])
@@ -218,6 +220,22 @@ const visibleItems = computed(() => {
   if (activeGroup.value === '__all__') return items.value
   return items.value.filter((i) => i.group_id === activeGroup.value)
 })
+// 标签筛选：只列出「当前分类内实际出现的标签」，避免筛出空结果
+const activeTag = ref('')
+const tagOptions = computed(() => {
+  const set = new Set()
+  for (const it of visibleItems.value) for (const t of tagsOf(it)) set.add(t)
+  return [...set]
+})
+const shownItems = computed(() => {
+  if (!activeTag.value) return visibleItems.value
+  return visibleItems.value.filter((it) => tagsOf(it).includes(activeTag.value))
+})
+// 切换分类时清掉标签筛选：不同分类的标签集合不同，保留会看到"空分类"
+function pickGroup(id) {
+  activeGroup.value = id
+  activeTag.value = ''
+}
 // Docker 可用性：容器按钮 / Dock / 容器面板在不可用时**整体隐藏**，
 // 而不是让用户点了看到空面板。数据来自系统状态接口（30s 已在轮询，不额外发请求）。
 const dockerAvailable = ref(false)
@@ -395,7 +413,8 @@ async function handleGroupChange(e) {
         await pushUpsert({
           ID: it.id, Type: it.type || 'link', Title: it.title || '', URL: it.url || '',
           LanURL: it.lan_url || '', WanURL: it.wan_url || '', Icon: it.icon || '',
-          GroupID: '', Pos: it.pos || 0, ContainerID: it.container_id || '', Payload: '{}',
+          GroupID: '', Tags: tagsOf(it), Pos: it.pos || 0,
+          ContainerID: it.container_id || '', Payload: '{}',
         }, (it.rev || 0) + 1)
       }
       groups.value = groups.value.filter((x) => x.id !== e.id)
@@ -428,6 +447,43 @@ async function removeItem(it) {
   } catch (e) {
     showToast('删除失败：' + e.message)
   }
+}
+
+// ---- 移动到分类（条目操作 + 拖拽到侧栏分类，走同一条同步写入）----
+const moving = ref(null)
+function groupNameOf(gid) {
+  if (!gid) return '默认'
+  const g = groups.value.find((x) => x.id === gid)
+  return g ? g.name : '默认'
+}
+async function doMove(it, gid) {
+  if (readOnly.value) { showToast('只读分享链接不可修改'); return }
+  const target = gid || ''
+  if ((it.group_id || '') === target) { moving.value = null; return }
+  try {
+    await pushUpsert({
+      ID: it.id, Type: it.type || 'link', Title: it.title || '', URL: it.url || '',
+      LanURL: it.lan_url || '', WanURL: it.wan_url || '', Icon: it.icon || '',
+      GroupID: target, Tags: tagsOf(it), Pos: it.pos || 0,
+      ContainerID: it.container_id || '', Payload: '{}',
+    }, (it.rev || 0) + 1)
+    moving.value = null
+    await loadItems()
+    showToast(`已移动到「${groupNameOf(target)}」`)
+  } catch (e) {
+    showToast('移动失败：' + e.message)
+  }
+}
+function onTileDrag(e, it) {
+  if (readOnly.value) return
+  try {
+    e.dataTransfer.setData('text/plain', it.id)
+    e.dataTransfer.effectAllowed = 'move'
+  } catch { /* 没有 dataTransfer 的环境直接忽略 */ }
+}
+function moveByDrag({ id, groupId }) {
+  const it = items.value.find((x) => x.id === id)
+  if (it) doMove(it, groupId)
 }
 
 function onSaved() {
@@ -626,8 +682,9 @@ onBeforeUnmount(() => {
       :groups="groups"
       :active="activeGroup"
       :version="appVersion"
-      @select="activeGroup = $event"
+      @select="pickGroup"
       @change="handleGroupChange"
+      @move="moveByDrag"
     />
 
     <div class="main-area" ref="mainArea">
@@ -725,11 +782,25 @@ onBeforeUnmount(() => {
           <div class="panel-head">
             <div class="panel-title">
               <span class="panel-kicker">NAV MATRIX</span>
-              <h2>{{ activeGroupName }}<span class="panel-count">{{ visibleItems.length }}</span></h2>
+              <h2>{{ activeGroupName }}<span class="panel-count">{{ shownItems.length }}</span></h2>
             </div>
             <button v-if="!readOnly" type="button" class="panel-add" @click="openAddItem">
               <span aria-hidden="true">＋</span> 新建导航
             </button>
+          </div>
+
+          <!-- 标签筛选：只列当前分类内实际出现的标签（分类内进一步细化） -->
+          <div v-if="tagOptions.length" class="tag-bar" aria-label="按标签筛选">
+            <button type="button" class="tag-chip" :class="{ active: !activeTag }" @click="activeTag = ''">全部</button>
+            <button
+              v-for="t in tagOptions"
+              :key="t"
+              type="button"
+              class="tag-chip"
+              :class="{ active: activeTag === t }"
+              :aria-pressed="activeTag === t"
+              @click="activeTag = activeTag === t ? '' : t"
+            >#{{ t }}</button>
           </div>
 
           <!-- 🔴 空态必须自带「添加导航」入口（2026-10-23 修复）
@@ -750,6 +821,12 @@ onBeforeUnmount(() => {
               @click="openAddItem"
             >＋ 添加导航</button>
           </div>
+          <div v-else-if="shownItems.length === 0" class="empty">
+            <div class="empty-icon">#</div>
+            <p>当前标签下没有条目</p>
+            <p class="dim">标签「{{ activeTag }}」只筛这个分类里的条目</p>
+            <button class="kg-empty-add" type="button" @click="activeTag = ''">查看全部</button>
+          </div>
           <div v-else class="grid">
             <div v-if="!readOnly" class="tile tile-add" role="button" tabindex="0" aria-label="添加导航"
                  @click="openAddItem" @keydown.enter.prevent="openAddItem" @keydown.space.prevent="openAddItem">
@@ -758,17 +835,19 @@ onBeforeUnmount(() => {
               <div class="tile-host">NEW · 新建条目</div>
             </div>
             <div
-              v-for="(it, idx) in visibleItems"
+              v-for="(it, idx) in shownItems"
               :key="it.id"
               class="tile"
               :style="{ '--i': idx }"
               role="button"
               tabindex="0"
+              :draggable="!readOnly"
               :aria-label="`打开 ${it.title || '未命名'}`"
               :title="it.url"
               @click="openItem(it)"
               @keydown.enter.prevent="openItem(it)"
               @keydown.space.prevent="openItem(it)"
+              @dragstart="onTileDrag($event, it)"
             >
               <div class="tile-icon">
                 <img
@@ -785,9 +864,14 @@ onBeforeUnmount(() => {
               </div>
               <div class="tile-title">{{ it.title || '未命名' }}</div>
               <div class="tile-host">{{ hostOf(it) || '未设置地址' }}</div>
+              <div v-if="tagsOf(it).length" class="tile-tags">
+                <span v-for="t in tagsOf(it).slice(0, 2)" :key="t" class="tile-tag">#{{ t }}</span>
+                <span v-if="tagsOf(it).length > 2" class="tile-tag">+{{ tagsOf(it).length - 2 }}</span>
+              </div>
               <span v-if="it.type === 'container'" class="badge">容器</span>
               <div v-if="!readOnly" class="tile-ops">
                 <button class="op" title="编辑" @click.stop="editing = it">✎</button>
+                <button class="op" title="移动到分类" @click.stop="moving = it">⇄</button>
                 <button class="op op-danger" title="删除" @click.stop="removeItem(it)">✕</button>
               </div>
             </div>
@@ -834,6 +918,36 @@ onBeforeUnmount(() => {
       @saved="onSaved"
     />
     <DockerPanel v-if="showDocker && dockerAvailable" @close="showDocker = false" @changed="onDockerChanged" />
+
+    <!-- 移动到分类：点条目「⇄」打开；也可以直接把磁贴拖到左侧分类上 -->
+    <div v-if="moving" class="move-mask" @click.self="moving = null">
+      <div class="move-box" role="dialog" aria-modal="true" aria-label="移动到分类">
+        <header class="move-head">
+          <h3>移动到分类</h3>
+          <button type="button" class="move-close" aria-label="关闭" @click="moving = null">✕</button>
+        </header>
+        <p class="move-sub">「{{ moving.title || '未命名' }}」当前在「{{ groupNameOf(moving.group_id) }}」</p>
+        <div class="move-list">
+          <button
+            type="button"
+            class="move-item"
+            :class="{ active: !moving.group_id }"
+            :disabled="!moving.group_id"
+            @click="doMove(moving, '')"
+          >🏠 默认</button>
+          <button
+            v-for="g in groups"
+            :key="g.id"
+            type="button"
+            class="move-item"
+            :class="{ active: moving.group_id === g.id }"
+            :disabled="moving.group_id === g.id"
+            @click="doMove(moving, g.id)"
+          >{{ g.icon || '📁' }} {{ g.name }}</button>
+        </div>
+        <p class="move-tip">提示：也可以直接把磁贴拖到左侧的分类上</p>
+      </div>
+    </div>
 
     <!-- Dock 管理浮层（个人偏好，两端同步）：挑选条目 + 排序 + 数量上限 -->
     <div v-if="showDockManage" class="dock-mask" @click.self="showDockManage = false">
@@ -1457,6 +1571,81 @@ onBeforeUnmount(() => {
 }
 .op:hover { color: var(--accent); border-color: var(--accent); transform: translateY(-1px); }
 .op-danger:hover { color: var(--danger); border-color: var(--danger); }
+
+/* 标签筛选条：只列当前分类内出现的标签 */
+.tag-bar {
+  display: flex; flex-wrap: wrap; gap: 6px;
+  margin: 0 0 var(--sp-3);
+  padding: 0 2px;
+}
+.tag-chip {
+  min-height: 26px; padding: 0 10px;
+  font-size: var(--fs-caption); line-height: 1;
+  color: var(--text-dim);
+  background: var(--tile-icon-bg);
+  border: 1px solid var(--kg-hairline);
+  border-radius: 999px;
+  transition: color .15s, border-color .15s, background .15s;
+}
+.tag-chip:hover { color: var(--accent); border-color: var(--kg-accent-line); }
+.tag-chip.active {
+  color: var(--accent); background: var(--accent-weak);
+  border-color: var(--kg-accent-line); font-weight: 600;
+}
+/* 磁贴上的标签徽标：最多两条，其余折叠成 +N */
+.tile-tags {
+  display: flex; gap: 4px; justify-content: center; flex-wrap: wrap;
+  margin-top: 3px; max-width: 100%;
+}
+.tile-tag {
+  padding: 0 5px;
+  font-size: 9px; line-height: 15px;
+  color: var(--text-dim); background: var(--tile-icon-bg);
+  border: 1px solid var(--kg-hairline-soft, var(--divider));
+  border-radius: 5px;
+  max-width: 64px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* 移动到分类浮层 */
+.move-mask {
+  position: fixed; inset: 0; z-index: 80;
+  display: flex; align-items: center; justify-content: center;
+  padding: var(--sp-4);
+  background: var(--mask);
+  -webkit-backdrop-filter: blur(6px) saturate(1.1);
+  backdrop-filter: blur(6px) saturate(1.1);
+}
+.move-box {
+  width: min(420px, 100%);
+  max-height: min(72vh, 560px);
+  overflow-y: auto;
+  padding: var(--sp-5);
+  background: var(--card-solid);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-card);
+  box-shadow: var(--panel-shadow);
+}
+.move-head { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-3); }
+.move-head h3 { margin: 0; font-size: var(--fs-h1); font-weight: 650; }
+.move-close {
+  margin-left: auto; width: 32px; height: 32px;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: var(--radius-control); color: var(--text-dim);
+}
+.move-close:hover { color: var(--text); background: var(--tile-icon-bg); }
+.move-sub { margin: 0 0 var(--sp-3); font-size: var(--fs-label); color: var(--text-dim); }
+.move-list { display: flex; flex-direction: column; gap: 6px; }
+.move-item {
+  min-height: 38px; padding: 0 12px;
+  text-align: left;
+  color: var(--text); background: var(--card-solid);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  transition: color .15s, border-color .15s, background .15s;
+}
+.move-item:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); background: var(--accent-weak); }
+.move-item.active { color: var(--accent); border-color: var(--kg-accent-line); background: var(--accent-weak); }
+.move-item:disabled { opacity: .55; cursor: default; }
+.move-tip { margin: var(--sp-3) 0 0; font-size: var(--fs-caption); color: var(--text-dim); opacity: .85; }
 
 .tile-add { border-style: dashed; border-color: var(--kg-hairline); background: transparent; }
 .tile-add:hover { border-color: var(--kg-accent-line); background: var(--accent-weak); }
