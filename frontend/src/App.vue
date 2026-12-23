@@ -33,11 +33,15 @@ import {
 import { resolveNavUrl, NET_TIP_NO_URL } from '../../shared/net-env.js'
 // 标签规整/读取与插件端共用同一份（shared/tags.js）
 import { tagsOf } from '../../shared/tags.js'
+// 当前分类选中态的校正规则与插件端共用同一份（shared/active-group.js）
+import { resolveActiveGroup } from '../../shared/active-group.js'
 
 // ---- 状态 ----
 const items = ref([])
 const groups = ref([])
 const activeGroup = ref('__all__')
+// 「启动分类」只在首次加载应用一次；之后同步/刷新必须保留用户当前选中的分类
+let groupInitialized = false
 const memorials = ref([])
 const weatherEnabled = ref(false)
 const weatherCity = ref('北京')
@@ -210,9 +214,19 @@ async function loadSettings() {
     const raw = await getServerSetting('wallpaper', '')
     wallpaper.value = raw ? JSON.parse(raw) : null
   } catch { wallpaper.value = null }
-  const startup = await getServerSetting('ui.startupGroup', '__all__')
-  const list = ['__all__', ...groups.value.map((g) => g.id)]
-  if (list.includes(startup)) activeGroup.value = startup
+  // 分类选中态：首次加载才应用「启动分类」；同步/刷新保留当前选中；
+  // 仅当该分类已被删除时复位「全部」（此前无条件赋值 → 同步后从当前分类跳回全部）
+  const r = resolveActiveGroup({
+    current: activeGroup.value,
+    startup: await getServerSetting('ui.startupGroup', '__all__'),
+    groupIds: groups.value.map((g) => g.id),
+    initialized: groupInitialized,
+  })
+  groupInitialized = true
+  if (r.changed) {
+    activeGroup.value = r.active
+    activeTag.value = ''
+  }
 }
 
 // ---- 分类 ----

@@ -3,9 +3,9 @@
 > 装在飞牛 fnOS NAS 上的个人导航页：**浏览器新标签页 + NAS 网页端 + 手机浏览器**，三端同一份数据。
 > 容器起来了自动出现在导航里，插件离线加的书签会自动合并回 NAS，多端不丢、不串。
 
-[![fpk](https://img.shields.io/badge/fpk-v0.5.65-defc798?style=flat-square)](#版本与文档)
-[![插件](https://img.shields.io/badge/插件-v0.4.56-defc798?style=flat-square)](#版本与文档)
-[![Docker](https://img.shields.io/badge/Docker-v0.5.65-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/kwink/kwinkguide)
+[![fpk](https://img.shields.io/badge/fpk-v0.5.66-defc798?style=flat-square)](#版本与文档)
+[![插件](https://img.shields.io/badge/插件-v0.4.57-defc798?style=flat-square)](#版本与文档)
+[![Docker](https://img.shields.io/badge/Docker-v0.5.66-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/kwink/kwinkguide)
 [![平台](https://img.shields.io/badge/fpk-x86_%20%7C%20docker-amd64%2Barm64-6b7a90?style=flat-square)](#已知边界)
 [![Gitee](https://img.shields.io/badge/Gitee-主仓库-7352ff?logo=gitee&logoColor=white)](https://gitee.com/cool_fashion_palace_2514978304/kwink-guide)
 [![GitCode](https://img.shields.io/badge/GitCode-镜像仓库-8f4b28?logo=gitcode&logoColor=white)](https://gitcode.com/qq_38832318/kwinkGuide)
@@ -433,6 +433,7 @@ node scripts/release.mjs --show-tokens                        # 查看状态（�
 
 | 版本 | 日期 | 变更要点 |
 |---|---|---
+| 0.5.66 | 2026-12-23 | **修 bug：同步后当前分类被抢回「全部」。** 现象：在某个分类下编辑条目加标签（或点顶栏「同步」）后，侧栏选中态从当前分类跳到「全部」，页面切回全部页面。根因（实测定位，非猜测）：`loadSettings()` 末尾**无条件**把 `activeGroup` 写成「启动分类」（`ui.startupGroup`，默认 `__all__`），而「手动同步」（`doSync`）与 WebSocket 变更回调（改条目 → 推送 → 服务端广播）都会调它 → 每次都把用户选的分类覆盖掉；插件端 `doSync` 里同一写法，问题一致。修复：把分类选中态的校正规则抽成两端共用的一份 `shared/active-group.js`（`resolveActiveGroup`）——**只有首次加载**才应用「启动分类」，之后同步/刷新/设置重载一律保留用户当前选中的分类；**仅当该分类已被删除**（别的端删了分类并同步过来）才复位「全部」并清掉标签筛选，启动分类指向已删分类时同步复位。原有行为不变：切换分类仍会清标签筛选、侧栏「＋」仍切到新分类、删除分类仍迁走条目。新增 `scripts/active_group_test.mjs`（10 项：首次加载应用启动分类、同步保留选中、「全部」不被拉走、分类被删才复位、脏输入兜底、两端接入静态守卫、`groupInitialized` 只有一处置 true）。同步发布插件 0.4.57。 |
 | 0.5.65 | 2026-12-23 | **更正插件版本号**：0.5.64 误用了已经发布过的插件版本号 0.4.55（仓库里存在 `v0.4.55` 插件发行版），本版把插件改为 **0.4.56**，应用与插件重新出包，**功能与 0.5.64 完全相同**（侧栏分类可见滑块、条目多标签 + 分类内标签筛选、⇄ 移动到分类与磁贴拖拽移动），数据格式与同步协议未变。安装 0.5.65 配套插件 0.4.56 即可；0.5.64 的 fpk 与 0.4.55 插件包不再作为最新版本。 |
 | 0.5.64 | 2026-12-23 | **双端新功能：标签细化 + 移动到分类 + 侧栏可见滑块**（NAS 网页端与浏览器插件，文案与交互一致）。① 侧栏分类列表超出可视高度时显示可见细滑块（鼠标滚轮、拖动滑块、触控滑动都可用），不再隐藏滚动条；② 导航条目支持多个标签：添加/编辑弹窗新增「标签」输入（逗号分隔，最多 8 个、单个 24 字符，自动去 `#` 与重复），当前分类内出现标签条（`全部` + 各标签），点标签即可在分类内再筛选，磁贴底部显示最多 2 个 `#标签`（其余折叠 `+N`）；③ 磁贴操作新增「⇄ 移动到分类」，弹窗直接选目标分类；也支持把磁贴拖到左侧分类上松手移动。**数据与同步兼容**：`items` 表新增 `tags` 列（JSON 数组文本），旧库启动时自动补列、旧条目读出空标签；增量 `change.item.Tags` 缺省（旧客户端）时服务端**保留已有标签**、显式 `[]` 才清空，避免旧插件一次编辑抹掉标签；`content_hash` 纳入 tags 保证幂等判定不变；标签规整规则收敛到 `shared/tags.js` 单一来源（服务端 `tags.go` 兜底，常量一致性由 `scripts/tags_test.mjs` 冻结）。新增 Go 单测（规整/迁移/旧端保留/新端清空）、协议冒烟扩到 26 项（⑯ 标签同步）；本地真实浏览器已验证磁贴标签、`#工作` 筛选与移动弹窗 ||
 | 未发布（工具链） | 2026-12-21 | **buildx builder 收敛为单一 `fn-push`**（此前本机堆了 8 个 `docker-container` builder，全为 0B 缓存、纯属排障遗留）。原因：① 一个 `docker-container` builder 本身就能同时构建 `linux/amd64` + `linux/arm64`（QEMU 由 Docker Desktop 内置，`docker buildx inspect` 的 Platforms 字段已同时列出两者），按项目或按架构分建没有收益；② buildkitd 配置在 create 时固化，"换一种网络策略就再建一个"是 builder 增生的根因。做法：`scripts/build_docker.sh` 默认 builder 改为 `fn-push`，生成的 `buildkitd.toml` **新增 `[dns] nameservers`**（原先只有 mirrors + 可选 worker.proxy，DNS 污染导致的 `auth.docker.io` token 失败无法在 builder 级兜住），可用 `KG_DNS` 覆盖；同时更正 README / `docs/docker-hub-publish.md` 里过期的 `kgmulti` 示例名。本次不改构建产物与镜像内容 |
@@ -486,9 +487,9 @@ node scripts/release.mjs --show-tokens                        # 查看状态（�
 
 | 组件 | 当前版本 |
 |---|---|
-| NAS 应用（fpk，飞牛 fnOS） | **0.5.65** |
-| 浏览器插件 | **0.4.56**（Chrome / Edge / Firefox 同源） |
-| Docker 镜像（第三方 NAS / Linux） | **0.5.65**（linux/amd64 + linux/arm64） |
+| NAS 应用（fpk，飞牛 fnOS） | **0.5.66** |
+| 浏览器插件 | **0.4.57**（Chrome / Edge / Firefox 同源） |
+| Docker 镜像（第三方 NAS / Linux） | **0.5.66**（linux/amd64 + linux/arm64） |
 
 - 详细设计与开发计划：[`开发说明.md`](开发说明.md)（含架构、Roadmap、历次踩坑与取舍）
 - 发布材料：[`docs/`](docs/)

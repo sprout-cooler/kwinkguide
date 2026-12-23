@@ -29,12 +29,16 @@ import {
 import { resolveNavUrl, NET_TIP_NO_URL } from '../../../shared/net-env.js'
 // 标签规整/读取与 NAS 端共用同一份（shared/tags.js），两端输入与展示规则不允许分叉
 import { normalizeTags, tagsOf } from '../../../shared/tags.js'
+// 当前分类选中态的校正规则与 NAS 端共用同一份（shared/active-group.js）
+import { resolveActiveGroup } from '../../../shared/active-group.js'
 // 版本比较与插件包版本提取：与右键菜单「检查更新」共用同一份（shared/update-check.js）
 import { compareVer, pluginVersionOfAsset } from '../shared/update-check.js'
 
 const items = ref([])
 const groups = ref([])
 const activeGroup = ref('__all__')
+// 「启动分类」只在首次加载应用一次；之后同步/刷新必须保留用户当前选中的分类
+let groupInitialized = false
 const memorials = ref([])
 const weatherEnabled = ref(false)
 const weatherCity = ref('北京')
@@ -309,13 +313,21 @@ async function loadSettings() {
   wallpaperPreset.value = wallpaper.value && wallpaper.value.type === 'preset' ? wallpaper.value.value : ''
   wallpaperUrl.value = wallpaper.value && wallpaper.value.type === 'url' ? wallpaper.value.value : ''
   // 启动默认分类：读取后立即生效（分类不存在时回落「全部」）
-  startupGroup.value = await getSetting('ui.startupGroup', '__all__')
+  // ⚠️ 只在**首次加载**应用：此后同步/刷新/设置重载都必须保留当前选中的分类，
+  //    否则「改条目加标签 → 同步 → 跳回全部」（2026-12-23 用户报的 bug）。
   // 复用本函数开头已读到的 groups（此前这里又 loadGroups() 了一次：
   // 同一个 nav.groups 每轮 loadSettings 多打一次 GET /api/settings，纯属重复请求）
-  if (groups.value.some((g) => g.id === startupGroup.value)) {
-    activeGroup.value = startupGroup.value
-  } else {
-    startupGroup.value = '__all__'
+  const r = resolveActiveGroup({
+    current: activeGroup.value,
+    startup: await getSetting('ui.startupGroup', '__all__'),
+    groupIds: groups.value.map((g) => g.id),
+    initialized: groupInitialized,
+  })
+  groupInitialized = true
+  startupGroup.value = r.startup
+  if (r.changed) {
+    activeGroup.value = r.active
+    activeTag.value = ''
   }
 }
 
