@@ -327,7 +327,7 @@ docker buildx use fn-push
 | 脚本 | 作用 |
 |---|---|
 | `scripts/sync_smoke_test.mjs` | 同步协议冒烟测试（26 项：幂等/冲突/tombstone/游标回滚/设置乐观锁/分享/合并/标签同步与旧端兼容）。需先起本地服务：`node scripts/sync_smoke_test.mjs http://127.0.0.1:8099` |
-| `scripts/tags_test.mjs` | 标签契约守卫（8 组）：两端规整规则一致、输入切分、去重/限长/限量、两端均从 `shared/tags.js` 引入、服务端 tags 列与旧库迁移、交互入口存在 |
+| `scripts/tags_test.mjs` | 标签契约守卫（9 组）：两端规整规则一致、输入切分、去重/限长/限量、两端均从 `shared/tags.js` 引入、服务端 tags 列与旧库迁移、交互入口存在 |
 | `scripts/ui_guards_test.mjs` | 前端静态守卫（24 项）：展示格式化、主题变量、Vue API 导入、模板结构、**下线残留**、**Dock 同源与产物一致性**、**单一实现（格式化 / 分类图标 / 分类动作 / 设置读取只有一个来源）** |
 | `scripts/group_ops_test.mjs` | 分类动作单测（5 项）：`shared/group-ops.js` 的新建/重命名/换图标/删除与**重构前的内联写法逐字对比**（保证"内部重构、行为不变"） |
 | `scripts/dock_logic_test.mjs` | Dock 共享逻辑单测（18 项）：候选检索、基底保留、参数区间夹取、枚举校验 |
